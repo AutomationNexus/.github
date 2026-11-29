@@ -192,6 +192,36 @@ on:
         # steps, never to `uses: actions/upload-artifact`.
         default: ""
         type: string
+      e2e-report-when:
+        description: >-
+          When the e2e job uploads e2e-report-path: "always" (default, unchanged) or "failure"
+          (only when the e2e run failed — a green run then stores nothing).
+        required: false
+        default: "always"
+        type: string
+      e2e-report-retention-days:
+        description: "Retention (days) of the e2e report artifact on the GitHub store"
+        required: false
+        default: 7
+        type: number
+      e2e-attempts:
+        description: >-
+          How many times the e2e job runs e2e-cmd before failing (default 3, unchanged). Set
+          1 when the test runner already retries (e.g. Playwright `retries`), so a real
+          failure is not re-run whole three times.
+        required: false
+        default: 3
+        type: number
+      artifact-store:
+        description: >-
+          Where the e2e report and the security reports go: "github" (default, Actions
+          artifacts), "self-hosted" (the runners' S3-compatible self-hosted store via `rclone`, using the runner
+          env CI_S3_ENDPOINT / CI_S3_ACCESS_KEY / CI_S3_SECRET_KEY), or "auto" (self-hosted
+          when CI_S3_ENDPOINT is set on the runner, else github). The spa-dist hand-off
+          always stays on GitHub.
+        required: false
+        default: "github"
+        type: string
     secrets:
       ci-bot-app-id:
         required: false
@@ -535,7 +565,9 @@ jobs:
     name: test-standards
     runs-on: ${{ fromJSON(inputs.runner-labels) }}
     if: github.event_name == 'pull_request'
-    timeout-minutes: 3
+    # 6, not 3: setup-python downloads the interpreter on every run (the runner image has
+    # no tool cache yet), and on a slow pull that alone used to eat a 3-minute budget.
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -587,6 +619,52 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ inputs.python-version }}
+      # `pytest -n auto` counts the node's CPUs, not the runner pod's CPU limit, so on a
+      # limited pod it oversubscribes. Export the cgroup quota as xdist's auto count (only
+      # if the runner has not set one already; no quota → xdist keeps its own count).
+      # Advisory: never fails the job.
+      - name: Match pytest-xdist workers to the CPU limit
+        continue-on-error: true
+        run: |
+          set +e
+          if [ -n "${PYTEST_XDIST_AUTO_NUM_WORKERS:-}" ]; then
+            echo "PYTEST_XDIST_AUTO_NUM_WORKERS is already ${PYTEST_XDIST_AUTO_NUM_WORKERS}; leaving it."
+            exit 0
+          fi
+          quota=""
+          period=""
+          cpu_max=""
+          if [ -r /sys/fs/cgroup/cpu.max ]; then
+            cpu_max=/sys/fs/cgroup/cpu.max
+          else
+            rel=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null | head -n 1)
+            if [ -n "$rel" ] && [ -r "/sys/fs/cgroup${rel}/cpu.max" ]; then cpu_max="/sys/fs/cgroup${rel}/cpu.max"; fi
+          fi
+          if [ -n "$cpu_max" ]; then
+            read -r quota period < "$cpu_max"
+          else
+            for d in /sys/fs/cgroup/cpu /sys/fs/cgroup/cpu,cpuacct; do
+              if [ -r "$d/cpu.cfs_quota_us" ] && [ -r "$d/cpu.cfs_period_us" ]; then
+                quota=$(cat "$d/cpu.cfs_quota_us")
+                period=$(cat "$d/cpu.cfs_period_us")
+                break
+              fi
+            done
+          fi
+          case "$quota" in
+            ""|max|-1)
+              echo "No cgroup CPU quota; pytest-xdist keeps its own CPU count."
+              exit 0 ;;
+          esac
+          if ! [[ "$quota" =~ ^[0-9]+$ && "$period" =~ ^[0-9]+$ ]] || [ "$period" -eq 0 ]; then
+            echo "::warning::Unreadable cgroup CPU quota ('${quota}' / '${period}'); pytest-xdist keeps its own CPU count."
+            exit 0
+          fi
+          workers=$(( quota / period ))
+          if [ "$workers" -lt 1 ]; then workers=1; fi
+          echo "PYTEST_XDIST_AUTO_NUM_WORKERS=${workers}" >> "$GITHUB_ENV"
+          echo "cgroup CPU quota ${quota}/${period} → PYTEST_XDIST_AUTO_NUM_WORKERS=${workers}"
+          exit 0
       - if: inputs.has-frontend && inputs.spa-build-in-place
         uses: actions/setup-node@v5
         with:
@@ -620,6 +698,52 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ inputs.python-version }}
+      # `pytest -n auto` counts the node's CPUs, not the runner pod's CPU limit, so on a
+      # limited pod it oversubscribes. Export the cgroup quota as xdist's auto count (only
+      # if the runner has not set one already; no quota → xdist keeps its own count).
+      # Advisory: never fails the job.
+      - name: Match pytest-xdist workers to the CPU limit
+        continue-on-error: true
+        run: |
+          set +e
+          if [ -n "${PYTEST_XDIST_AUTO_NUM_WORKERS:-}" ]; then
+            echo "PYTEST_XDIST_AUTO_NUM_WORKERS is already ${PYTEST_XDIST_AUTO_NUM_WORKERS}; leaving it."
+            exit 0
+          fi
+          quota=""
+          period=""
+          cpu_max=""
+          if [ -r /sys/fs/cgroup/cpu.max ]; then
+            cpu_max=/sys/fs/cgroup/cpu.max
+          else
+            rel=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null | head -n 1)
+            if [ -n "$rel" ] && [ -r "/sys/fs/cgroup${rel}/cpu.max" ]; then cpu_max="/sys/fs/cgroup${rel}/cpu.max"; fi
+          fi
+          if [ -n "$cpu_max" ]; then
+            read -r quota period < "$cpu_max"
+          else
+            for d in /sys/fs/cgroup/cpu /sys/fs/cgroup/cpu,cpuacct; do
+              if [ -r "$d/cpu.cfs_quota_us" ] && [ -r "$d/cpu.cfs_period_us" ]; then
+                quota=$(cat "$d/cpu.cfs_quota_us")
+                period=$(cat "$d/cpu.cfs_period_us")
+                break
+              fi
+            done
+          fi
+          case "$quota" in
+            ""|max|-1)
+              echo "No cgroup CPU quota; pytest-xdist keeps its own CPU count."
+              exit 0 ;;
+          esac
+          if ! [[ "$quota" =~ ^[0-9]+$ && "$period" =~ ^[0-9]+$ ]] || [ "$period" -eq 0 ]; then
+            echo "::warning::Unreadable cgroup CPU quota ('${quota}' / '${period}'); pytest-xdist keeps its own CPU count."
+            exit 0
+          fi
+          workers=$(( quota / period ))
+          if [ "$workers" -lt 1 ]; then workers=1; fi
+          echo "PYTEST_XDIST_AUTO_NUM_WORKERS=${workers}" >> "$GITHUB_ENV"
+          echo "cgroup CPU quota ${quota}/${period} → PYTEST_XDIST_AUTO_NUM_WORKERS=${workers}"
+          exit 0
       - run: ${{ inputs.pip-install-cmd }}
       - name: Start service
         run: bash tools/ci-start-mosquitto.sh
@@ -639,6 +763,52 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ inputs.python-version }}
+      # `pytest -n auto` counts the node's CPUs, not the runner pod's CPU limit, so on a
+      # limited pod it oversubscribes. Export the cgroup quota as xdist's auto count (only
+      # if the runner has not set one already; no quota → xdist keeps its own count).
+      # Advisory: never fails the job.
+      - name: Match pytest-xdist workers to the CPU limit
+        continue-on-error: true
+        run: |
+          set +e
+          if [ -n "${PYTEST_XDIST_AUTO_NUM_WORKERS:-}" ]; then
+            echo "PYTEST_XDIST_AUTO_NUM_WORKERS is already ${PYTEST_XDIST_AUTO_NUM_WORKERS}; leaving it."
+            exit 0
+          fi
+          quota=""
+          period=""
+          cpu_max=""
+          if [ -r /sys/fs/cgroup/cpu.max ]; then
+            cpu_max=/sys/fs/cgroup/cpu.max
+          else
+            rel=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null | head -n 1)
+            if [ -n "$rel" ] && [ -r "/sys/fs/cgroup${rel}/cpu.max" ]; then cpu_max="/sys/fs/cgroup${rel}/cpu.max"; fi
+          fi
+          if [ -n "$cpu_max" ]; then
+            read -r quota period < "$cpu_max"
+          else
+            for d in /sys/fs/cgroup/cpu /sys/fs/cgroup/cpu,cpuacct; do
+              if [ -r "$d/cpu.cfs_quota_us" ] && [ -r "$d/cpu.cfs_period_us" ]; then
+                quota=$(cat "$d/cpu.cfs_quota_us")
+                period=$(cat "$d/cpu.cfs_period_us")
+                break
+              fi
+            done
+          fi
+          case "$quota" in
+            ""|max|-1)
+              echo "No cgroup CPU quota; pytest-xdist keeps its own CPU count."
+              exit 0 ;;
+          esac
+          if ! [[ "$quota" =~ ^[0-9]+$ && "$period" =~ ^[0-9]+$ ]] || [ "$period" -eq 0 ]; then
+            echo "::warning::Unreadable cgroup CPU quota ('${quota}' / '${period}'); pytest-xdist keeps its own CPU count."
+            exit 0
+          fi
+          workers=$(( quota / period ))
+          if [ "$workers" -lt 1 ]; then workers=1; fi
+          echo "PYTEST_XDIST_AUTO_NUM_WORKERS=${workers}" >> "$GITHUB_ENV"
+          echo "cgroup CPU quota ${quota}/${period} → PYTEST_XDIST_AUTO_NUM_WORKERS=${workers}"
+          exit 0
       - if: inputs.e2e-has-node
         uses: actions/setup-node@v5
         with:
@@ -671,27 +841,112 @@ jobs:
         run: ${{ inputs.e2e-playwright-install-cmd }}
       - name: Run E2E tests
         working-directory: ${{ inputs.e2e-working-dir || '.' }}
+        env:
+          E2E_ATTEMPTS: ${{ inputs.e2e-attempts }}
         run: |
-          for attempt in 1 2 3; do
-            echo "::group::E2E attempt ${attempt}/3"
+          if ! [[ "$E2E_ATTEMPTS" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error title=Invalid e2e-attempts::e2e-attempts must be a whole number of at least 1 (got '${E2E_ATTEMPTS}')."
+            exit 1
+          fi
+          for (( attempt = 1; attempt <= E2E_ATTEMPTS; attempt++ )); do
+            echo "::group::E2E attempt ${attempt}/${E2E_ATTEMPTS}"
             if ${{ inputs.e2e-cmd }}; then echo "::endgroup::"; exit 0; fi
             echo "::endgroup::"
-            echo "::warning::E2E attempt ${attempt}/3 failed"
-            sleep 10
+            echo "::warning::E2E attempt ${attempt}/${E2E_ATTEMPTS} failed"
+            if [ "$attempt" -lt "$E2E_ATTEMPTS" ]; then sleep 10; fi
           done
-          echo "::error::E2E tests failed after 3 attempts"
+          echo "::error::E2E tests failed after ${E2E_ATTEMPTS} attempts"
           exit 1
       # Diagnostics, not the verdict, same reasoning as security-reports-* below: it runs
       # on `always()` because the failed run is the one worth inspecting, and an upload
       # blip must never turn a green e2e job red. Nothing downstream consumes it.
+      # e2e-report-when: failure keeps green runs from storing anything at all.
+      # artifact-store picks the backend; exactly one of the next two steps stores it.
+      - name: Store E2E report on the self-hosted artifact store
+        id: e2e-report-self-hosted
+        if: always() && inputs.e2e-report-path != '' && (inputs.e2e-report-when != 'failure' || failure()) && inputs.artifact-store != 'github'
+        continue-on-error: true
+        env:
+          ARTIFACT_STORE: ${{ inputs.artifact-store }}
+          ARTIFACT_NAME: e2e-report-${{ github.run_id }}-${{ github.run_attempt }}
+          ARTIFACT_PATH: ${{ inputs.e2e-report-path }}
+          IF_NO_FILES_FOUND: ignore
+        run: |
+          case "${ARTIFACT_STORE,,}" in
+            github) kind=github ;;
+            self-hosted) kind=self-hosted ;;
+            auto) if [ -n "${CI_S3_ENDPOINT:-}" ]; then kind=self-hosted; else kind=github; fi ;;
+            *)
+              echo "::error title=Invalid artifact-store::artifact-store must be github, self-hosted or auto (got '${ARTIFACT_STORE}'); using the GitHub store."
+              exit 1 ;;
+          esac
+          echo "kind=${kind}" >> "$GITHUB_OUTPUT"
+          if [ "$kind" != self-hosted ]; then echo "Artifact store: github."; exit 0; fi
+          echo "stored=false" >> "$GITHUB_OUTPUT"
+          if ! command -v rclone >/dev/null 2>&1; then
+            echo "::warning title=Artifact not stored::rclone is not installed on this runner; ${ARTIFACT_NAME} was not stored."
+            exit 0
+          fi
+          if [ -z "${CI_S3_ENDPOINT:-}" ] || [ -z "${CI_S3_ACCESS_KEY:-}" ] || [ -z "${CI_S3_SECRET_KEY:-}" ]; then
+            echo "::warning title=Artifact not stored::CI_S3_ENDPOINT, CI_S3_ACCESS_KEY or CI_S3_SECRET_KEY is not set on this runner; ${ARTIFACT_NAME} was not stored."
+            exit 0
+          fi
+          echo "::add-mask::${CI_S3_ACCESS_KEY}"
+          echo "::add-mask::${CI_S3_SECRET_KEY}"
+          # Glob-expand each path line like upload-artifact does, without word-splitting it.
+          shopt -s nullglob
+          IFS=$'\n'
+          sources=()
+          while IFS= read -r pattern; do
+            if [ -z "$pattern" ]; then continue; fi
+            # shellcheck disable=SC2206
+            matches=( $pattern )
+            for m in "${matches[@]}"; do
+              if [ -e "$m" ]; then sources+=( "$m" ); fi
+            done
+          done <<< "$ARTIFACT_PATH"
+          if [ "${#sources[@]}" -eq 0 ]; then
+            if [ "${IF_NO_FILES_FOUND}" = error ]; then
+              echo "::error title=Artifact not stored::No files matched '${ARTIFACT_PATH}' for ${ARTIFACT_NAME}."
+              exit 1
+            elif [ "${IF_NO_FILES_FOUND}" = warn ]; then
+              echo "::warning title=Nothing to store::No files matched '${ARTIFACT_PATH}' for ${ARTIFACT_NAME}."
+            fi
+            echo "No files matched '${ARTIFACT_PATH}'; nothing to store."
+            exit 0
+          fi
+          dest="${CI_S3_BUCKET:-ci}/reports/${GITHUB_REPOSITORY#*/}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/${ARTIFACT_NAME}/"
+          # On-the-fly :s3: remote configured only through RCLONE_S3_* env on the rclone
+          # call itself: no config file is written and the keys never reach a command line.
+          # A file lands as <dest>/<file>; a directory's contents land under <dest>/.
+          # The bucket is provisioned with the store, so skip rclone's bucket check/create.
+          for src in "${sources[@]}"; do
+            RCLONE_S3_PROVIDER=Other \
+            RCLONE_S3_ENDPOINT="$CI_S3_ENDPOINT" \
+            RCLONE_S3_ACCESS_KEY_ID="$CI_S3_ACCESS_KEY" \
+            RCLONE_S3_SECRET_ACCESS_KEY="$CI_S3_SECRET_KEY" \
+            RCLONE_S3_REGION="${CI_S3_REGION:-garage}" \
+            RCLONE_S3_FORCE_PATH_STYLE=true \
+            RCLONE_S3_NO_CHECK_BUCKET=true \
+              rclone copy --no-traverse "$src" ":s3:${dest}"
+          done
+          {
+            echo "### ${ARTIFACT_NAME} stored on the self-hosted artifact store"
+            echo ""
+            echo "- Object path: \`${dest}\`"
+            if [ -n "${CI_S3_NODE:-}" ]; then echo "- Runner cluster: \`${CI_S3_NODE}\`"; fi
+            if [ -n "${CI_S3_CONSOLE_URL:-}" ]; then echo "- Console: ${CI_S3_CONSOLE_URL}"; fi
+            echo "- Expiry: the bucket's lifecycle rule (retention-days inputs apply to the GitHub store only)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "stored=true" >> "$GITHUB_OUTPUT"
       - name: Upload E2E report
-        if: always() && inputs.e2e-report-path != ''
+        if: always() && inputs.e2e-report-path != '' && (inputs.e2e-report-when != 'failure' || failure()) && steps.e2e-report-self-hosted.outputs.kind != 'self-hosted'
         uses: actions/upload-artifact@v7
         continue-on-error: true
         with:
           name: e2e-report-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ inputs.e2e-report-path }}
-          retention-days: 7
+          retention-days: ${{ inputs.e2e-report-retention-days }}
           if-no-files-found: ignore
 
   security:
@@ -713,9 +968,87 @@ jobs:
       # case is the failed run, and losing the upload is strictly less bad than losing
       # the result. Deliberately NOT applied to the artifacts a later job downloads
       # (spa-dist-*), where a silent upload failure would surface as a confusing
-      # downstream error instead.
-      - uses: actions/upload-artifact@v7
-        if: always()
+      # downstream error instead. artifact-store picks the backend, as for the e2e report.
+      - name: Store security reports on the self-hosted artifact store
+        id: security-reports-self-hosted
+        if: always() && inputs.artifact-store != 'github'
+        continue-on-error: true
+        env:
+          ARTIFACT_STORE: ${{ inputs.artifact-store }}
+          ARTIFACT_NAME: security-reports-${{ github.run_id }}
+          ARTIFACT_PATH: "*.json"
+          IF_NO_FILES_FOUND: warn
+        run: |
+          case "${ARTIFACT_STORE,,}" in
+            github) kind=github ;;
+            self-hosted) kind=self-hosted ;;
+            auto) if [ -n "${CI_S3_ENDPOINT:-}" ]; then kind=self-hosted; else kind=github; fi ;;
+            *)
+              echo "::error title=Invalid artifact-store::artifact-store must be github, self-hosted or auto (got '${ARTIFACT_STORE}'); using the GitHub store."
+              exit 1 ;;
+          esac
+          echo "kind=${kind}" >> "$GITHUB_OUTPUT"
+          if [ "$kind" != self-hosted ]; then echo "Artifact store: github."; exit 0; fi
+          echo "stored=false" >> "$GITHUB_OUTPUT"
+          if ! command -v rclone >/dev/null 2>&1; then
+            echo "::warning title=Artifact not stored::rclone is not installed on this runner; ${ARTIFACT_NAME} was not stored."
+            exit 0
+          fi
+          if [ -z "${CI_S3_ENDPOINT:-}" ] || [ -z "${CI_S3_ACCESS_KEY:-}" ] || [ -z "${CI_S3_SECRET_KEY:-}" ]; then
+            echo "::warning title=Artifact not stored::CI_S3_ENDPOINT, CI_S3_ACCESS_KEY or CI_S3_SECRET_KEY is not set on this runner; ${ARTIFACT_NAME} was not stored."
+            exit 0
+          fi
+          echo "::add-mask::${CI_S3_ACCESS_KEY}"
+          echo "::add-mask::${CI_S3_SECRET_KEY}"
+          # Glob-expand each path line like upload-artifact does, without word-splitting it.
+          shopt -s nullglob
+          IFS=$'\n'
+          sources=()
+          while IFS= read -r pattern; do
+            if [ -z "$pattern" ]; then continue; fi
+            # shellcheck disable=SC2206
+            matches=( $pattern )
+            for m in "${matches[@]}"; do
+              if [ -e "$m" ]; then sources+=( "$m" ); fi
+            done
+          done <<< "$ARTIFACT_PATH"
+          if [ "${#sources[@]}" -eq 0 ]; then
+            if [ "${IF_NO_FILES_FOUND}" = error ]; then
+              echo "::error title=Artifact not stored::No files matched '${ARTIFACT_PATH}' for ${ARTIFACT_NAME}."
+              exit 1
+            elif [ "${IF_NO_FILES_FOUND}" = warn ]; then
+              echo "::warning title=Nothing to store::No files matched '${ARTIFACT_PATH}' for ${ARTIFACT_NAME}."
+            fi
+            echo "No files matched '${ARTIFACT_PATH}'; nothing to store."
+            exit 0
+          fi
+          dest="${CI_S3_BUCKET:-ci}/reports/${GITHUB_REPOSITORY#*/}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/${ARTIFACT_NAME}/"
+          # On-the-fly :s3: remote configured only through RCLONE_S3_* env on the rclone
+          # call itself: no config file is written and the keys never reach a command line.
+          # A file lands as <dest>/<file>; a directory's contents land under <dest>/.
+          # The bucket is provisioned with the store, so skip rclone's bucket check/create.
+          for src in "${sources[@]}"; do
+            RCLONE_S3_PROVIDER=Other \
+            RCLONE_S3_ENDPOINT="$CI_S3_ENDPOINT" \
+            RCLONE_S3_ACCESS_KEY_ID="$CI_S3_ACCESS_KEY" \
+            RCLONE_S3_SECRET_ACCESS_KEY="$CI_S3_SECRET_KEY" \
+            RCLONE_S3_REGION="${CI_S3_REGION:-garage}" \
+            RCLONE_S3_FORCE_PATH_STYLE=true \
+            RCLONE_S3_NO_CHECK_BUCKET=true \
+              rclone copy --no-traverse "$src" ":s3:${dest}"
+          done
+          {
+            echo "### ${ARTIFACT_NAME} stored on the self-hosted artifact store"
+            echo ""
+            echo "- Object path: \`${dest}\`"
+            if [ -n "${CI_S3_NODE:-}" ]; then echo "- Runner cluster: \`${CI_S3_NODE}\`"; fi
+            if [ -n "${CI_S3_CONSOLE_URL:-}" ]; then echo "- Console: ${CI_S3_CONSOLE_URL}"; fi
+            echo "- Expiry: the bucket's lifecycle rule (retention-days inputs apply to the GitHub store only)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "stored=true" >> "$GITHUB_OUTPUT"
+      - name: Upload security reports
+        uses: actions/upload-artifact@v7
+        if: always() && steps.security-reports-self-hosted.outputs.kind != 'self-hosted'
         continue-on-error: true
         with:
           name: security-reports-${{ github.run_id }}

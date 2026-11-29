@@ -51,6 +51,44 @@ on:
         required: false
         default: ""
         type: string
+      build-cache:
+        description: >-
+          BuildKit layer cache for Build & Push: "none" (default; releases have always built
+          without a cache, so nothing changes unless a caller opts in), "registry" (an OCI
+          cache image on ghcr, mode=max; share it with nightly.yml's build-cache: registry so
+          a release reuses the nightly's layers), or "gha" (the GitHub Actions cache backend).
+        required: false
+        default: "none"
+        type: string
+      build-cache-ref:
+        description: >-
+          Cache image reference for build-cache: registry. Empty (default) →
+          ghcr.io/<image-name>:buildcache (the same default as nightly.yml).
+        required: false
+        default: ""
+        type: string
+      trivy-cache:
+        description: >-
+          Let trivy-action restore/save its DB through the GitHub Actions cache. Off by
+          default: from the self-hosted runners restoring the ~1 GB cache took minutes while a
+          fresh DB download takes seconds.
+        required: false
+        default: false
+        type: boolean
+      scan-report-retention-days:
+        description: "Retention (days) of the Trivy scan-report artifact on the GitHub store"
+        required: false
+        default: 14
+        type: number
+      artifact-store:
+        description: >-
+          Where the Trivy scan report goes: "github" (default, an Actions artifact),
+          "self-hosted" (the runners' S3-compatible self-hosted store via `rclone`, using the runner env
+          CI_S3_ENDPOINT / CI_S3_ACCESS_KEY / CI_S3_SECRET_KEY), or "auto" (self-hosted when
+          CI_S3_ENDPOINT is set on the runner, else github).
+        required: false
+        default: "github"
+        type: string
     outputs:
       tag_name:
         description: "Resolved release tag"
@@ -164,8 +202,46 @@ jobs:
             type=semver,pattern={{major}},value=${{ needs.prepare.outputs.tag_name }}
             type=raw,value=latest
 
+      - name: Resolve build cache
+        id: cache
+        env:
+          BUILD_CACHE: ${{ inputs.build-cache }}
+          BUILD_CACHE_REF: ${{ inputs.build-cache-ref }}
+          IMAGE_NAME: ${{ inputs.image-name }}
+        run: |
+          case "${BUILD_CACHE,,}" in
+            gha)
+              from="type=gha"
+              to="type=gha,mode=max" ;;
+            registry)
+              ref="${BUILD_CACHE_REF:-ghcr.io/${IMAGE_NAME,,}:buildcache}"
+              case "$ref" in
+                *[[:space:],]*)
+                  echo "::error title=Invalid build-cache-ref::build-cache-ref must be one image reference with no commas or whitespace."
+                  exit 1 ;;
+              esac
+              # ignore-error: a failed cache export must never fail the image push itself.
+              from="type=registry,ref=${ref}"
+              to="type=registry,ref=${ref},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true" ;;
+            none)
+              from=""
+              to="" ;;
+            *)
+              echo "::error title=Invalid build-cache::build-cache must be gha, registry or none (got '${BUILD_CACHE}')."
+              exit 1 ;;
+          esac
+          echo "Build cache: ${BUILD_CACHE,,}${from:+ (from ${from})}"
+          {
+            echo "cache-from=${from}"
+            echo "cache-to=${to}"
+          } >> "$GITHUB_OUTPUT"
+
       - id: build
         uses: docker/build-push-action@v7
+        env:
+          # No *.dockerbuildx build-record artifact per build (it counts against the
+          # Actions storage quota); the job summary (DOCKER_BUILD_SUMMARY) still renders.
+          DOCKER_BUILD_RECORD_UPLOAD: false
         with:
           context: .
           push: true
@@ -179,6 +255,8 @@ jobs:
             ${{ inputs.build-args }}
           provenance: true
           sbom: true
+          cache-from: ${{ steps.cache.outputs.cache-from }}
+          cache-to: ${{ steps.cache.outputs.cache-to }}
 
   container-scan:
     name: Container Scan
@@ -205,6 +283,7 @@ jobs:
           scanners: vuln
           severity: HIGH,CRITICAL
           exit-code: "0"
+          cache: ${{ inputs.trivy-cache }}
       - name: Create scan evidence fallback
         if: always() && steps.trivy.outcome == 'failure' && !hashFiles('trivy-report.json')
         env:
@@ -237,18 +316,104 @@ jobs:
       # downstream downloads this artifact. When storage is unavailable (for
       # example the Actions storage quota is used up) the upload must not turn the
       # job red; the next step keeps the result visible in the run summary instead.
+      # artifact-store picks the backend: the self-hosted step runs (and decides) unless the
+      # input is "github"; the GitHub upload runs whenever that step did not resolve to
+      # self-hosted, so exactly one of the two stores the report.
+      - name: Store scan report on the self-hosted artifact store
+        id: upload-report-self-hosted
+        if: always() && inputs.artifact-store != 'github'
+        continue-on-error: true
+        env:
+          ARTIFACT_STORE: ${{ inputs.artifact-store }}
+          ARTIFACT_NAME: trivy-report-${{ github.run_id }}
+          ARTIFACT_PATH: trivy-report.json
+          IF_NO_FILES_FOUND: error
+        run: |
+          case "${ARTIFACT_STORE,,}" in
+            github) kind=github ;;
+            self-hosted) kind=self-hosted ;;
+            auto) if [ -n "${CI_S3_ENDPOINT:-}" ]; then kind=self-hosted; else kind=github; fi ;;
+            *)
+              echo "::error title=Invalid artifact-store::artifact-store must be github, self-hosted or auto (got '${ARTIFACT_STORE}'); using the GitHub store."
+              exit 1 ;;
+          esac
+          echo "kind=${kind}" >> "$GITHUB_OUTPUT"
+          if [ "$kind" != self-hosted ]; then echo "Artifact store: github."; exit 0; fi
+          echo "stored=false" >> "$GITHUB_OUTPUT"
+          if ! command -v rclone >/dev/null 2>&1; then
+            echo "::warning title=Artifact not stored::rclone is not installed on this runner; ${ARTIFACT_NAME} was not stored."
+            exit 0
+          fi
+          if [ -z "${CI_S3_ENDPOINT:-}" ] || [ -z "${CI_S3_ACCESS_KEY:-}" ] || [ -z "${CI_S3_SECRET_KEY:-}" ]; then
+            echo "::warning title=Artifact not stored::CI_S3_ENDPOINT, CI_S3_ACCESS_KEY or CI_S3_SECRET_KEY is not set on this runner; ${ARTIFACT_NAME} was not stored."
+            exit 0
+          fi
+          echo "::add-mask::${CI_S3_ACCESS_KEY}"
+          echo "::add-mask::${CI_S3_SECRET_KEY}"
+          # Glob-expand each path line like upload-artifact does, without word-splitting it.
+          shopt -s nullglob
+          IFS=$'\n'
+          sources=()
+          while IFS= read -r pattern; do
+            if [ -z "$pattern" ]; then continue; fi
+            # shellcheck disable=SC2206
+            matches=( $pattern )
+            for m in "${matches[@]}"; do
+              if [ -e "$m" ]; then sources+=( "$m" ); fi
+            done
+          done <<< "$ARTIFACT_PATH"
+          if [ "${#sources[@]}" -eq 0 ]; then
+            if [ "${IF_NO_FILES_FOUND}" = error ]; then
+              echo "::error title=Artifact not stored::No files matched '${ARTIFACT_PATH}' for ${ARTIFACT_NAME}."
+              exit 1
+            elif [ "${IF_NO_FILES_FOUND}" = warn ]; then
+              echo "::warning title=Nothing to store::No files matched '${ARTIFACT_PATH}' for ${ARTIFACT_NAME}."
+            fi
+            echo "No files matched '${ARTIFACT_PATH}'; nothing to store."
+            exit 0
+          fi
+          dest="${CI_S3_BUCKET:-ci}/reports/${GITHUB_REPOSITORY#*/}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/${ARTIFACT_NAME}/"
+          # On-the-fly :s3: remote configured only through RCLONE_S3_* env on the rclone
+          # call itself: no config file is written and the keys never reach a command line.
+          # A file lands as <dest>/<file>; a directory's contents land under <dest>/.
+          # The bucket is provisioned with the store, so skip rclone's bucket check/create.
+          for src in "${sources[@]}"; do
+            RCLONE_S3_PROVIDER=Other \
+            RCLONE_S3_ENDPOINT="$CI_S3_ENDPOINT" \
+            RCLONE_S3_ACCESS_KEY_ID="$CI_S3_ACCESS_KEY" \
+            RCLONE_S3_SECRET_ACCESS_KEY="$CI_S3_SECRET_KEY" \
+            RCLONE_S3_REGION="${CI_S3_REGION:-garage}" \
+            RCLONE_S3_FORCE_PATH_STYLE=true \
+            RCLONE_S3_NO_CHECK_BUCKET=true \
+              rclone copy --no-traverse "$src" ":s3:${dest}"
+          done
+          {
+            echo "### ${ARTIFACT_NAME} stored on the self-hosted artifact store"
+            echo ""
+            echo "- Object path: \`${dest}\`"
+            if [ -n "${CI_S3_NODE:-}" ]; then echo "- Runner cluster: \`${CI_S3_NODE}\`"; fi
+            if [ -n "${CI_S3_CONSOLE_URL:-}" ]; then echo "- Console: ${CI_S3_CONSOLE_URL}"; fi
+            echo "- Expiry: the bucket's lifecycle rule (retention-days inputs apply to the GitHub store only)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "stored=true" >> "$GITHUB_OUTPUT"
       - name: Upload scan report
         id: upload-report
         uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && steps.upload-report-self-hosted.outputs.kind != 'self-hosted'
         continue-on-error: true
         with:
           name: trivy-report-${{ github.run_id }}
           path: trivy-report.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.scan-report-retention-days }}
       - name: Keep the scan result when the report could not be stored
-        if: always() && steps.upload-report.outcome == 'failure'
+        if: >-
+          always() && (
+            steps.upload-report.outcome == 'failure' || (
+              steps.upload-report-self-hosted.outputs.kind == 'self-hosted' &&
+              steps.upload-report-self-hosted.outputs.stored != 'true'
+            )
+          )
         run: |
           python3 - <<'PY'
           import json, os, sys
