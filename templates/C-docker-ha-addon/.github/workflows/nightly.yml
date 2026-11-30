@@ -29,6 +29,12 @@ jobs:
       # REPLACE_ME: must be lowercase -- Docker/GHCR rejects uppercase repository names.
       image-name: automationnexus/replace-me
       platforms: linux/amd64
+      # Layer cache in ghcr (<image>:buildcache). The GitHub Actions cache backend is
+      # slow from the self-hosted runners (one nightly spent 40 of its 43 min pulling it).
+      build-cache: registry
+      # Scan reports go to the runners' self-hosted store when it is there; a private
+      # repo's Actions artifact storage quota is small.
+      artifact-store: auto
       force_run: ${{ inputs.force_run || false }}
       has-frontend: false
       coverage-threshold: 90
