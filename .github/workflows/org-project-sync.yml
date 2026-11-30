@@ -32,7 +32,7 @@ concurrency:
 env:
   PROJECT_NUMBER: "1"
   OWNER: AutomationNexus
-  REPOS: "CognitiveSystems MediaRefinery ModelDeck Uploadarr HomeAssistant"
+  REPOS: "CognitiveSystems MediaRefinery Uploadarr HomeAssistant"
 
 jobs:
   sync:
@@ -46,7 +46,7 @@ jobs:
           app-id: ${{ secrets.CI_BOT_APP_ID }}
           private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: CognitiveSystems,MediaRefinery,ModelDeck,Uploadarr,HomeAssistant
+          repositories: CognitiveSystems,MediaRefinery,Uploadarr,HomeAssistant
           permission-pull-requests: read
           permission-issues: read  # for Area/Type on private-repo issues; no-op until the CI-Bot App is granted Issues:read
           permission-contents: read
@@ -297,7 +297,7 @@ jobs:
               # #52: decide Released vs On Dev by whether the PR's merge commit is
               # reachable from main's current tip, not by exact ancestry to the
               # latest vX.Y.Z tag. Repos whose promote step creates brand-new
-              # commits on main (e.g. ModelDeck's add-on/config-sync chores,
+              # commits on main (e.g. an in-repo add-on's config-sync chores,
               # #121) never fast-forward the dev merge OID onto a tagged commit,
               # so tag-ancestry compare permanently reports "diverged" even
               # though the change already shipped. compare(main...merge_oid)
@@ -351,7 +351,7 @@ jobs:
               if state == "MERGED" and pr["baseRefName"] == "main":
                   if pr["headRefName"].startswith("sync/publish-main-"):
                       # A promote-branch (sync/publish-main-promote-*) or any
-                      # other publish-flow branch (e.g. ModelDeck's nightly
+                      # other publish-flow branch (e.g. a nightly
                       # add-on-only sync/publish-main-<version>, or a
                       # pin-sync push) just landed on main - deliberately
                       # broader than just the "-promote-" prefix, see gap-2

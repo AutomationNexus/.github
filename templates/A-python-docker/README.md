@@ -1,7 +1,7 @@
 # Group A — Python service + Docker (main-dev)
 
 Template for a Python service that ships a Docker image to GHCR.
-Matches MediaRefinery / ModelDeck / Uploadarr.
+Matches MediaRefinery / Uploadarr.
 
 CI/CD is provided by the org reusable workflows in `automationnexus/.github@v1`
 (this repo only holds thin wrappers in `.github/workflows/`).

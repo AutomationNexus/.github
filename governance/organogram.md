@@ -69,7 +69,6 @@ and `.claude/` doesn't cascade). The link is a **handoff brief**, produced by
 | `.github` | meta | `master` | meta-core | canonical-source | automationnexus-platform | active |
 | `CognitiveSystems` | full | `dev` | full-core | consumer | automationnexus-app-maintainers | active |
 | `MediaRefinery` | full | `dev` | full-core | consumer | automationnexus-app-maintainers | active |
-| `ModelDeck` | full | `dev` | full-core | consumer | automationnexus-app-maintainers | exception |
 | `Uploadarr` | full | `dev` | full-core | consumer | automationnexus-app-maintainers | active |
 | `HomeAssistant` | config-only | `dev` | full-core | consumer | automationnexus-app-maintainers | active |
 | `template-python-docker` | template (A) | `main` | full-core | template-target | automationnexus-platform | active |
@@ -78,8 +77,7 @@ and `.claude/` doesn't cascade). The link is a **handoff brief**, produced by
 | `template-infra-main-only` | template (D) | `main` | stub | template-target | automationnexus-platform | active |
 | `template-ha-config` | template (E) | `main` | full-core | template-target | automationnexus-platform | active |
 
-Every row above is active and confirmed live, except the documented `ModelDeck`
-default-branch exception (`main`, not `dev`; see its `registry.yml` `exception:` block).
+Every row above is active and confirmed live.
 
 ## Repo-core team (every `full-core`/`meta-core` repo)
 
@@ -92,7 +90,6 @@ default-branch exception (`main`, not `dev`; see its `registry.yml` `exception:`
 
 Repo-local additions (`domain_agents`, `extra_qa_gates`, `extra_orchestration`
 in `registry.yml`) are registered orchestration profiles, not defects: e.g.
-ModelDeck's `mqtt-engineer`/`addon-engineer` + `addon-qa-gatekeeper`,
 HomeAssistant's `yaml-engineer`/`live-inspector`/`drift-sync`/`release-operator`
 + `dry-run-deploy` (the last of these names the `/deploy-dry-run` command, not
 an agent file -- `extra_orchestration` entries are not required to resolve to
@@ -133,8 +130,8 @@ repo's sibling clone (see "Resolved" #7 below).
 4. **ModelDeck default branch** — re-checked live 2026-07-14: `main`, which
    matches `ModelDeck/CLAUDE.md`'s own documented rationale (HA add-on store
    and `schedule:` triggers both read the default branch). Not drift —
-   recorded as a registered exception in `registry.yml` (see the `ModelDeck`
-   entry's `exception:` block) rather than something to change.
+   recorded as a registered exception in `registry.yml` rather than something to
+   change. (ModelDeck was retired 2026-11-30; its registry entry was removed.)
 5. **ModelDeck `.claude/settings.json`** — re-checked live 2026-07-14:
    already carries both `Bash(git push origin dev:*)` and
    `Bash(git push origin main:*)` denies. Already fixed by the time this was

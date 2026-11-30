@@ -11,6 +11,6 @@ It must: verify the target repo's `dev` CI is green; agree the bump-type with th
 (`human-confirmation-required` per `CLAUDE.md`'s "Unified authority and confirmation");
 then monitor promote run → promote PR → main CI → release tag, reporting each gate.
 
-Scope guard: only CognitiveSystems / MediaRefinery / ModelDeck / Uploadarr are
+Scope guard: only CognitiveSystems / MediaRefinery / Uploadarr are
 versioned. HomeAssistant promotes without a version bump. The `template-*` repositories
 have no promote workflow — refuse with an explanation.

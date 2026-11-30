@@ -39,7 +39,7 @@ This is the org-standard shared core (sourced from `automationnexus/.github`
 `templates/_shared/.claude/` — keep the `<!-- repo-specific -->` marker in each file
 when customizing). Add domain engineer agents (e.g. `backend-engineer`,
 `frontend-engineer`) once the repo has real scope — see a sibling repo's
-`.claude/agents/` (MediaRefinery, ModelDeck, Uploadarr) for the pattern.
+`.claude/agents/` (MediaRefinery, Uploadarr) for the pattern.
 
 ## Slash commands
 

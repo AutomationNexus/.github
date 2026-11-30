@@ -153,7 +153,7 @@ of the lean default set.)
 `org-project-sync.yml` reads issues (and their linked PRs) with a scoped
 CI-Bot App token and writes org-Project fields; `GITHUB_TOKEN` is retained
 with `contents: read` but cannot write org Projects. The App token is
-restricted to `CognitiveSystems`, `MediaRefinery`, `ModelDeck`, `Uploadarr`,
+restricted to `CognitiveSystems`, `MediaRefinery`, `Uploadarr`,
 `HomeAssistant`, with pull-requests read, issues read,
 contents read, and organization-projects write.
 

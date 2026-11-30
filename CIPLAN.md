@@ -7,7 +7,6 @@
 | CognitiveSystems | main-dev | `[linux,x64,k3s,ubuntu-latest]` | ✓ | ✓ | - | ✓ | +Add | - | - | pypi |
 | HomeAssistant | main-dev | `[linux,x64,k3s,ubuntu-latest]` | - | - | - | - | - | - | - | none (addon-validate) |
 | MediaRefinery | main-dev | `[linux,x64,k3s,ubuntu-latest]` | ✓ | ✓ | - | ✓ | ✓ | ✓ | ✓ | docker |
-| ModelDeck | main-dev | `[linux,x64,k3s,ubuntu-latest]` | - | - | ✓(mosquitto) | ✓ | ✓ | ✓(bespoke, +addon) | ✓ | docker + in-repo HA add-on (modeldeck/, modeldeck-nightly/) |
 | Uploadarr | main-dev | `[linux,x64,k3s,ubuntu-latest]` | ✓ | ✓ | - | ✓ | ✓ | ✓ | ✓ | docker |
 
 ## Reusable Workflows (`automationnexus/.github`)

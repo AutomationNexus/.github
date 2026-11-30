@@ -257,7 +257,7 @@ repositories:
       since ci.yml/semgrep.yml here are workflow_call-only definitions, not
       triggered on .github itself (organogram.md open items #10, resolved).
       2026-07-16 (#35): native `allow_auto_merge` repo setting normalized to off
-      across all 12 org repos, including this one -- it is unused (auto-merge.yml's
+      across all 11 org repos, including this one -- it is unused (auto-merge.yml's
       CI-Bot App does an immediate `gh pr merge` after green checks, not GitHub's
       native auto-merge queue) and can never be enabled uniformly on the org's
       GitHub Free plan anyway (private repos need a paid plan). scripts/bootstrap-repo.sh
@@ -356,36 +356,6 @@ repositories:
       (src/mediarefinery/ FastAPI/Immich/ONNX/OCR pipeline) and frontend-engineer
       (frontend/ React dashboard) as real, routed domain agents. Registry data was
       simply never recorded, not a repo-side defect.
-
-  - repo: ModelDeck
-    class: full
-    default_branch: main
-    branch_flow: >-
-      feature -> PR -> dev -> auto-merge -> dev -> promote-dev-to-main -> PR -> main ->
-      release.yml (+ push-triggered add-on-only path on modeldeck/**, bump-type=none)
-    team_policy: full-core
-    domain_agents: [mqtt-engineer, addon-engineer]
-    extra_qa_gates: [addon-qa-gatekeeper]
-    dev_only_files: true
-    sync_role: consumer
-    owning_team: automationnexus-app-maintainers
-    state: exception
-    exception:
-      rationale: >
-        Unlike its 3 sibling app repos (default dev), ModelDeck's live default branch is
-        deliberately main -- documented in ModelDeck/CLAUDE.md: the HA add-on store reads
-        the add-on manifest from the default branch, and GitHub Actions `schedule:`
-        triggers always evaluate the workflow file version on the default branch, never
-        dev's copy. Re-verified live 2026-07-14 (gh repo view): confirmed main, matches
-        the documented rationale -- not drift.
-      owner: automationnexus-app-maintainers
-      review_trigger: HA add-on discovery mechanism changes, or ModelDeck drops its add-on
-        channels and becomes a pure Python service.
-    notes: >
-      architect existed locally but was missing from the repo's visible routing table --
-      fixed (ModelDeck PR #107). .claude/settings.json already carries the
-      Bash(git push origin dev:*) / Bash(git push origin main:*) denies -- re-verified live
-      2026-07-14, no action needed (was already fixed by the time this was re-checked).
 
   - repo: Uploadarr
     class: full
@@ -617,14 +587,6 @@ exceptions:
       confirmation before each run.
     owner: automationnexus-platform
     review_trigger: never automate further -- confirmation-per-run is permanent by design.
-
-  - id: modeldeck-addon-auto-promote
-    description: >
-      ModelDeck's push-triggered add-on-only promote path auto-promotes modeldeck/**
-      changes with bump-type=none, bypassing the human-confirmed dispatch every other
-      promotion requires.
-    owner: automationnexus-app-maintainers
-    review_trigger: scope of the push-triggered path expands beyond modeldeck/**.
 
   - id: board-sync-cross-repo-dispatch
     description: >

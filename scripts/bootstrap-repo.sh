@@ -38,7 +38,7 @@ fi
 #    with no way for a user to pin a ref, so Group C's in-repo HA add-on folder(s) require
 #    default = main (see templates/C-docker-ha-addon/README.md, "Why one repo, not two").
 #    Setting default = dev on a Group C repo silently ships stale/wrong add-on metadata to
-#    every HA instance that adds the repo (found live on ModelDeck — dev's copy of the
+#    every HA instance that adds the repo (found live on a group-C repo — dev's copy of the
 #    nightly add-on pointer had gone stale because that pointer is only ever written to
 #    main by nightly.yml's roll-nightly-addon job).
 if [ "$GROUP" != "D" ]; then

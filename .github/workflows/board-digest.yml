@@ -24,7 +24,7 @@ concurrency:
 env:
   PROJECT_NUMBER: "1"
   OWNER: AutomationNexus
-  REPOS: "CognitiveSystems MediaRefinery ModelDeck Uploadarr HomeAssistant"
+  REPOS: "CognitiveSystems MediaRefinery Uploadarr HomeAssistant"
 
 jobs:
   digest:
@@ -38,7 +38,7 @@ jobs:
           app-id: ${{ secrets.CI_BOT_APP_ID }}
           private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: CognitiveSystems,MediaRefinery,ModelDeck,Uploadarr,HomeAssistant
+          repositories: CognitiveSystems,MediaRefinery,Uploadarr,HomeAssistant
           permission-organization-projects: read
           permission-pull-requests: read
           permission-issues: read

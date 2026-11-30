@@ -425,7 +425,7 @@ def check_settings_denylist(repos: dict[str, dict[str, Any]], workspace_root: Pa
     """Compare each full-core/meta-core repo's actual .claude/settings.json deny list against
     the mandatory baseline in templates/_shared/.claude/settings.json.template. Repos may add
     domain-specific secret-path denies on top -- only a MISSING baseline entry is a finding
-    (this is how ModelDeck's now-fixed missing push-deny would have been caught automatically)."""
+    (a missing push-deny in any full-core repo is caught automatically)."""
     baseline = load_settings_deny(REPO_ROOT / "templates" / "_shared" / ".claude" / "settings.json.template")
     if baseline is None:
         report.warn("settings-denylist", "could not load templates/_shared/.claude/settings.json.template -- skipped")
@@ -553,7 +553,7 @@ def check_workspace_sync_drift(workspace_root: Path, report: Report) -> None:
     a separate, human-confirmed sync-workspace.sh run, so this reports pending-rollout state
     like the other not-yet-synced findings in this script."""
     src = REPO_ROOT / "workspace"
-    sentinel_repos = ["CognitiveSystems", "MediaRefinery", "ModelDeck", "Uploadarr"]
+    sentinel_repos = ["CognitiveSystems", "MediaRefinery", "Uploadarr"]
     if not all((workspace_root / r).is_dir() for r in sentinel_repos):
         report.warn("workspace-sync", "no full org workspace checkout found (sibling repo clones absent) -- skipped, expected in an isolated .github-only clone")
         return

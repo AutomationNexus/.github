@@ -32,7 +32,7 @@ repository was subsequently retired and removed from the live registry.
 | `.github` | meta | meta-core | conformant | Full roster (architect, workflow-engineer, reviewer, security-auditor, qa-gatekeeper) present; this audit's own subject. |
 | `CognitiveSystems` | full | full-core | conformant | `/pr` routing defect (PR #56) confirmed fixed live. |
 | `MediaRefinery` | full | full-core | conformant | `domain_agents` registry correction confirmed live. Org-team CODEOWNERS active on `dev` (PR #35) and `main` (2026-07-14 promote). |
-| `ModelDeck` | full | full-core | exception (confirmed) | `main` default branch is a documented, re-verified exception. Architect routing + settings.json denies confirmed fixed live. |
+| `ModelDeck` *(historical)* | full | full-core | exception (confirmed) | Retired 2026-11-30 (repository deleted, HAOS add-on discontinued); audit record kept fixed live. |
 | `Uploadarr` | full | full-core | conformant | `domain_agents` registry correction confirmed live. |
 | `HomeAssistant` | config-only | full-core | conformant | Full 8-role roster + `dry-run-deploy` orchestration entry confirmed live, exact match. |
 | `ARCRunner` *(historical)* | minimal | minimal | exception (confirmed) | Historical audit result; repository subsequently retired and removed from the live registry. |
@@ -69,8 +69,10 @@ settings -- is tracked separately; see "Still open" in `organogram.md`.)
 - `.github/CODEOWNERS` carries active org-team ownership (superseding the prior fully-commented-out placeholder this record previously called "inert") -- merged to `dev` via PR #35, and to `main` via the 2026-07-14 patch-bump promote.
 - Status: **conformant**.
 
-## ModelDeck
+## ModelDeck (historical)
 
+- Retired 2026-11-30: repository deleted and the HAOS add-on discontinued at the user's
+  request. The findings below are the historical audit record.
 - Core roster + domain agents (`mqtt-engineer`, `addon-engineer`) + `extra_qa_gates: [addon-qa-gatekeeper]` present, 1:1 match. `architect` confirmed present in the routing table (PR #107 fix live).
 - 8 commands split cleanly across the Python/MQTT side (`execute`, `prepush`, `qa`, `release`) and the HA add-on side (`addon-execute`, `addon-prepush`, `addon-qa`, `sync-schema`) -- no broken references.
 - `.claude/settings.json` confirmed carrying both required denies verbatim: `"Bash(git push origin dev:*)"` and `"Bash(git push origin main:*)"`.
