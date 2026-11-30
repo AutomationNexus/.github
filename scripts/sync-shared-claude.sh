@@ -33,7 +33,6 @@ repo_prefix() {
   case "$1" in
     CognitiveSystems) echo "cs" ;;
     MediaRefinery)    echo "mr" ;;
-    ModelDeck)        echo "md" ;;
     Uploadarr)        echo "ua" ;;
     HomeAssistant)    echo "ha" ;;
     MikroTik_Systems) echo "mt" ;;
@@ -86,7 +85,7 @@ merge_file() {
 }
 
 if [ "$#" -eq 0 ]; then
-  TARGETS=(CognitiveSystems MediaRefinery ModelDeck Uploadarr HomeAssistant MikroTik_Systems)
+  TARGETS=(CognitiveSystems MediaRefinery Uploadarr HomeAssistant MikroTik_Systems)
 else
   TARGETS=("$@")
 fi
@@ -109,9 +108,9 @@ for NAME in "${TARGETS[@]}"; do
 
   (
     cd "$CLONE_DIR"
-    # App repos keep .claude/ on dev (dev-only convention). NOTE: ModelDeck's default
-    # branch is main (stripped of .claude/) -- never use the clone default. Resume the
-    # same-day remote sync branch if it already exists; otherwise branch from origin/dev.
+    # App repos keep .claude/ on dev (dev-only convention) -- never use the clone
+    # default. Resume the same-day remote sync branch if it already exists; otherwise
+    # branch from origin/dev.
     if git show-ref --verify --quiet "refs/remotes/origin/${BRANCH}"; then
       git checkout -q -b "$BRANCH" "origin/${BRANCH}"
     else

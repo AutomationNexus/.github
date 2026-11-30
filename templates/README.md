@@ -7,7 +7,7 @@ replace the `REPLACE_ME*` placeholders, then add the required secrets.
 |-------|---------|--------------|---------|---------|
 | **A — python-docker** | Python service shipping a Docker image | main-dev | `release-docker` + `nightly` | `["linux","x64","k3s","ubuntu-latest"]` |
 | **B — python-pypi** | Python package published to PyPI | main-dev | `release-pypi` | `["linux","x64","k3s","ubuntu-latest"]` |
-| **C — docker-ha-addon** | Docker app + in-repo HA add-on folder(s) (proven pattern: ModelDeck) | main-dev | `release-docker` + `nightly` (in-repo pointer bumps, no separate add-on release) | `["linux","x64","k3s","ubuntu-latest"]` |
+| **C — docker-ha-addon** | Docker app + in-repo HA add-on folder(s) (proven pattern: a Docker app shipping its own HA add-on) | main-dev | `release-docker` + `nightly` (in-repo pointer bumps, no separate add-on release) | `["linux","x64","k3s","ubuntu-latest"]` |
 | **D — infra-main-only** | Image/infra builder, single branch | main-only | custom build | `["linux","x64","k3s","ubuntu-latest"]` |
 | **E — ha-config** | Home Assistant config repo | main-dev | none | `["linux","x64","k3s","ubuntu-latest"]` |
 

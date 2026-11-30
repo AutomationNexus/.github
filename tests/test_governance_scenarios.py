@@ -70,13 +70,13 @@ class GovernanceScenarioTests(unittest.TestCase):
     def test_multi_domain_feature_routes_track_c_full_roster(self) -> None:
         cmd = self.repo_core_commands_by_name["/execute"]
         self.assertIn("C", cmd["risk_tracks"])
-        roster = self.repo_roster("ModelDeck")
-        for required in ("architect", "mqtt-engineer", "addon-engineer", "reviewer", "qa-gatekeeper", "security-auditor"):
-            self.assertIn(required, roster, f"{required} not registered for ModelDeck")
-        self.assertIn("addon-qa-gatekeeper", self.repos_by_name["ModelDeck"].get("extra_qa_gates", []))
+        # ModelDeck was the only live repo exercising Track C; it was retired 2026-11-30.
+        # The routing contract itself must still exist for the next multi-domain repo.
         execute_doc = EXECUTE_MD.read_text(encoding="utf-8")
         self.assertIn("Track C", execute_doc)
         self.assertIn("dispatch `architect` first", execute_doc)
+        template_doc = SHARED_CLAUDE_TEMPLATE.read_text(encoding="utf-8")
+        self.assertIn("Track C", template_doc)
 
     # 3. Shared-workflow + two-consumer rollout --------------------------------
     def test_shared_workflow_rollout_routes_through_dispatch_to_consumers(self) -> None:

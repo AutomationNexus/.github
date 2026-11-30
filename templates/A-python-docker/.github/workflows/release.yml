@@ -5,7 +5,7 @@ on:
     branches: [main]
     tags: ["v*.*.*"]
     # Docs/pointer-only commits to main must not rebuild Docker. If this repo also ships
-    # an in-repo HA add-on, add its folders here too (e.g. 'modeldeck/**').
+    # an in-repo HA add-on, add its folders here too (e.g. 'addon/**').
     paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
     inputs:

@@ -185,7 +185,7 @@ only `human_teams` do), then [`governance/organogram.md`](governance/organogram.
 the rendered hierarchy and repo/team/task matrix, and
 [`governance/conformance.md`](governance/conformance.md) for the full per-repo
 conformance record (expected vs. actual agents/commands, routing correctness, drift,
-and confirmed exceptions across all 12 repos). Validate the registry and every
+and confirmed exceptions across all 11 repos). Validate the registry and every
 agent/command file against it with:
 
 ```bash

@@ -13,8 +13,8 @@ via `automationnexus/.github@v1` reusable workflows.
   Each `config.yaml` defines `options`/`schema`/`version`/`slug` (slug must match the
   folder name); mirror every `options` key in `schema` with the correct HA type.
 - **Never hand-edit `version:` or `CHANGELOG.md` in an add-on folder** once versioning
-  automation is wired up (see ModelDeck's CLAUDE.md for the full versioning-cascade
-  pattern to copy once this repo has real release automation).
+  automation is wired up (see `automationnexus/.github`'s `workspace/CLAUDE.md` and the shared
+  workflows' README for the full versioning-cascade pattern).
 
 ## Branch policy
 
@@ -47,8 +47,8 @@ folder(s)), also run: `python tools/validate_ha_addon.py`, `python tools/check_b
 This is the org-standard shared core (sourced from `automationnexus/.github`
 `templates/_shared/.claude/`; this group overlays its own add-on-aware
 `qa-gatekeeper`/`qa`). Add domain engineers (`addon-engineer`, and e.g. `mqtt-engineer`)
-once the repo has real scope — see ModelDeck's `CLAUDE.md` and `.claude/agents/` for the
-dual-domain (app + add-on) pattern to copy.
+once the repo has real scope — this bundle's own `.claude/agents/` is the dual-domain
+(app + add-on) pattern to copy.
 
 ## Slash commands
 

@@ -4,8 +4,8 @@ One frontend stack, one token layer, one widget policy, one accessibility gate a
 the org's web UIs. Approved by the operator on 2026-11-24. This file is normative for
 every repo that ships a React SPA; `design/tokens.shared.css` is its machine-readable half.
 
-**Wave 1:** CognitiveSystems + Uploadarr. ModelDeck follows at near-zero cost (it has no
-widget library). MediaRefinery is a registered `exceptions:` entry in `registry.yml`.
+**Wave 1:** CognitiveSystems + Uploadarr. MediaRefinery is a registered `exceptions:`
+entry in `registry.yml`.
 
 ## 1. The fixed stack
 
@@ -72,7 +72,6 @@ contract unifies the substrate, not the screens.
 |---|---|---|---|---|---|
 | CognitiveSystems | canonical source; vendored and shipped at v1.5.1 (`00bd29d2…`) | Inter + JetBrains Mono Variable, latin slice | native today; Radix per-widget going forward | Playwright + axe, green | `active` |
 | Uploadarr | vendored + aliased onto the shared names (#110); palette is the shared **Glacier** (operator decision 2026-11-24 — no override) | Inter + JetBrains Mono Variable, latin slice | **Native-first migration complete** (§1 rule 1, one widget per PR — Uploadarr #126, #128–#134): Dialog, ConfirmDialog, Drawer, Sheet and the command palette are native `<dialog>`; Checkbox and Switch are native `<input type="checkbox">`. Radix remains for DropdownMenu, Tabs and Tooltip only, each behind `components/primitives/` (boundary test-enforced), with the Tabs widget need stated in its wrapper and in Uploadarr's ADR 0006. No `exceptions:` entry was needed | CI-enforced axe gate in the shared `ci / e2e` job (#114): every dashboard route × 1440/1024/390 × both themes at **zero violations** (`axe-playwright-python`, WCAG 2.1 AA tags), with the allowlist in `tests/e2e_frontend/test_a11y_axe.py` empty by design (a new entry must name the milestone that deletes it, and a stale entry fails the run); green on merged `dev` since 2026-11-24. Each migrated widget also has its own scan of its interactive states (`test_a11y_widget_*.py`: same rule set, widths and themes, no deferral list) | `active` |
-| ModelDeck | to vendor | to adopt | no library | to add | `desired` |
 | MediaRefinery | Tailwind today — registered exception | — | Headless UI — registered exception | — | `exception` |
 
 ## 6. Reference implementation

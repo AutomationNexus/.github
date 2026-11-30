@@ -2,8 +2,8 @@
 
 Template for a repo that is **both** a Docker app **and** a Home Assistant add-on
 repository — the add-on folder(s) are thin wrappers (`FROM` your own published image) that
-live directly in this repo, not a separate repo. Matches ModelDeck's proven pattern
-(`automationnexus/ModelDeck`), not the older separate-addon-repo pattern.
+live directly in this repo, not a separate repo. This is the pattern proven in
+production before it became a template, not the older separate-addon-repo layout.
 
 CI/CD is provided by the org reusable workflows in `automationnexus/.github@v1`
 (this repo only holds thin wrappers in `.github/workflows/`).
@@ -14,7 +14,7 @@ Home Assistant reads only a repository's default branch (`main`) and discovers *
 add-on folder in it as a separately installable add-on — a repo can hold more than one
 add-on. There's no way for a user to "subscribe to a different branch" for nightly vs.
 stable, so both channels have to be folders on `main`, not separate repos or branches. See
-`docs/getting-started/haos-addon.md` in ModelDeck for the end-user-facing explanation.
+Home Assistant's own add-on documentation for the end-user-facing explanation.
 
 ## 1. Create your repo from this template
 

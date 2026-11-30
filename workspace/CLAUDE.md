@@ -27,9 +27,9 @@ convenience summary; the registry is authoritative if they ever disagree.
   automationnexus/.github/.github/workflows/<name>.yml@v1`), the 5
   `templates/<group>/` starter bundles, and `scripts/sync-templates.sh`. Uses
   `master` as its trunk (no `dev`/`main` split — it isn't an application).
-- **Real app repos**: `CognitiveSystems`, `MediaRefinery`, `ModelDeck`,
+- **Real app repos**: `CognitiveSystems`, `MediaRefinery`,
   `Uploadarr` — each has `dev`/`main`, a `pyproject.toml`, and a
-  `release.yml` that tags `vX.Y.Z`. These 4 are the full auto-versioning
+  `release.yml` that tags `vX.Y.Z`. These 3 are the full auto-versioning
   scope (see below). `HomeAssistant` also has `dev`/`main` and a promote
   workflow but no `pyproject.toml` — it's a Home Assistant config repo, not
   a versioned package.
@@ -50,10 +50,7 @@ repo. Always: feature branch → PR → `dev` → CI green →
 `auto-merge.yml`/CI-Bot merges automatically → `dev` → (green) →
 `promote-dev-to-main.yml` → PR → `main` → `release.yml` publishes.
 
-- `promote-dev-to-main.yml` is normally a manual `workflow_dispatch`. ModelDeck
-  additionally has a `push`-triggered add-on-only path (see its own
-  `CLAUDE.md`) that auto-promotes `modeldeck/**` changes without a version
-  bump.
+- `promote-dev-to-main.yml` is a manual `workflow_dispatch` in every repo.
 - The five `template-*` repositories have no `dev` branch and use feature
   branch → PR → `main` directly instead.
 - **One documented, narrow exception**: `scripts/sync-templates.sh`
@@ -66,7 +63,7 @@ repo. Always: feature branch → PR → `dev` → CI green →
   a CI-Bot App token, waits for PR checks to go green, then immediately runs
   `gh pr merge`. It is not GitHub's native auto-merge queue. That native
   repo setting (**Allow auto-merge**) is unused org-wide and intentionally
-  kept **off** on all 12 repos (it can only be enabled on public repos on the
+  kept **off** on all 11 repos (it can only be enabled on public repos on the
   org's Free plan anyway, so it could never be turned on uniformly) — see
   `automationnexus/.github`'s `README.md` ("Auto-merge mechanism (org-wide)
   and the native `allow_auto_merge` setting") for the full record.
@@ -103,8 +100,7 @@ themes, 1440/1024/390.
   Uploadarr (tokens, fonts, Radix boundary, and the CI axe gate at zero
   violations — `.github` #83; its native-first migration is complete: dialogs,
   checkbox and switch are native elements, and Radix remains only for
-  DropdownMenu, Tabs and Tooltip — Uploadarr #126, #128–#134). ModelDeck is
-  next at near-zero cost.
+  DropdownMenu, Tabs and Tooltip — Uploadarr #126, #128–#134).
 - Change it in `.github` by PR (human-merged) and re-vendor — not in a consumer
   repo, and not as a local override. `scripts/sync-design.sh --check` is the
   desired automation; until it exists, re-vendoring is a manual copy with a
@@ -141,10 +137,9 @@ visibility (the dispatch input, not the title text, is what actually drives
 the bump). **Never hand-edit a version in `pyproject.toml` or `VERSION`** —
 both are fully automated now.
 
-Scope: CognitiveSystems, MediaRefinery, ModelDeck, Uploadarr,
+Scope: CognitiveSystems, MediaRefinery, Uploadarr,
 `template-python-docker`, `template-python-pypi` (all pyproject-scoped).
-ModelDeck's `push`-triggered add-on-only promote path always passes
-`bump-type: none` — it must never bump the app version. HomeAssistant is
+HomeAssistant is
 version-file-scoped (tracked via issue #68): its own
 `promote-dev-to-main.yml` wrapper sets `version-file: VERSION` and calls the
 new `release-tag.yml` on `main` pushes. (Sequencing note: the shared-workflow

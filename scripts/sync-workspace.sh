@@ -22,7 +22,7 @@ SRC="${REPO_DIR}/workspace"
 WORKSPACE_ROOT="$(cd "${REPO_DIR}/.." && pwd)"
 
 # Sanity: refuse to touch anything unless the parent dir looks like the org workspace.
-for expected in CognitiveSystems MediaRefinery ModelDeck Uploadarr; do
+for expected in CognitiveSystems MediaRefinery Uploadarr; do
   if [ ! -d "${WORKSPACE_ROOT}/${expected}" ]; then
     echo "ERROR: ${WORKSPACE_ROOT} does not look like the AutomationNexus workspace root" >&2
     echo "       (missing ${expected}/). Refusing to touch anything." >&2
