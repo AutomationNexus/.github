@@ -48,7 +48,7 @@ Other changes with no input:
 - The same jobs then preload `libeatmydata` (input `skip-fsync`, default on) when the runner image has it, which the ARC runner image does. It writes `LD_PRELOAD` to `$GITHUB_ENV` for the rest of the job, so `fsync`/`fdatasync` return at once. Job storage is ephemeral, so nothing durable is lost. On the home runner pool (6-8 ms per fsync), SQLite's commit syncs made Uploadarr's suite 4x slower than on the cloud pool. A job that really needs syncs (for example a durability test) sets `skip-fsync: false`.
 - The `test-standards` timeout is 6 minutes (was 3).
 
-**Self-hosted artifact store contract (an S3-compatible self-hosted store).** The runner pod supplies `CI_S3_ENDPOINT`, `CI_S3_ACCESS_KEY` and `CI_S3_SECRET_KEY`. It can optionally set `CI_S3_BUCKET` (default `ci`), `CI_S3_REGION`, `CI_S3_NODE` and `CI_S3_CONSOLE_URL`. The runner image must also have `rclone` installed.
+**Self-hosted artifact store contract (an S3-compatible self-hosted store).** The runner pod supplies `CI_S3_ENDPOINT`, `CI_S3_ACCESS_KEY` and `CI_S3_SECRET_KEY`. It can optionally set `CI_S3_BUCKET` (default `ci-artifacts`; S3 bucket names need at least 3 characters), `CI_S3_REGION`, `CI_S3_NODE` and `CI_S3_CONSOLE_URL`. The runner image must also have `rclone` installed.
 
 - The step masks both keys and copies with `rclone copy --no-traverse` to an on-the-fly `:s3:` remote.
   - The remote is configured only through `RCLONE_S3_*` env on the rclone call: provider `Other`, path-style addressing, and no bucket check or create.

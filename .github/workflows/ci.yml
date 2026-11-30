@@ -975,7 +975,7 @@ jobs:
             echo "No files matched '${ARTIFACT_PATH}'; nothing to store."
             exit 0
           fi
-          dest="${CI_S3_BUCKET:-ci}/reports/${GITHUB_REPOSITORY#*/}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/${ARTIFACT_NAME}/"
+          dest="${CI_S3_BUCKET:-ci-artifacts}/reports/${GITHUB_REPOSITORY#*/}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/${ARTIFACT_NAME}/"
           # On-the-fly :s3: remote configured only through RCLONE_S3_* env on the rclone
           # call itself: no config file is written and the keys never reach a command line.
           # A file lands as <dest>/<file>; a directory's contents land under <dest>/.
@@ -1082,7 +1082,7 @@ jobs:
             echo "No files matched '${ARTIFACT_PATH}'; nothing to store."
             exit 0
           fi
-          dest="${CI_S3_BUCKET:-ci}/reports/${GITHUB_REPOSITORY#*/}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/${ARTIFACT_NAME}/"
+          dest="${CI_S3_BUCKET:-ci-artifacts}/reports/${GITHUB_REPOSITORY#*/}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/${ARTIFACT_NAME}/"
           # On-the-fly :s3: remote configured only through RCLONE_S3_* env on the rclone
           # call itself: no config file is written and the keys never reach a command line.
           # A file lands as <dest>/<file>; a directory's contents land under <dest>/.

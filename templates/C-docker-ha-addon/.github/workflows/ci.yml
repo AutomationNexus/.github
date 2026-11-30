@@ -33,6 +33,9 @@ jobs:
       has-e2e: false
       has-integration: false
       has-security: true
+      # Security (and e2e) reports go to the runners' self-hosted store when it is there;
+      # a private repo's Actions artifact storage quota is small.
+      artifact-store: auto
       security-paths: src/REPLACE_ME
       lint-paths: src tests tools
       pip-install-cmd: 'pip install -e ".[dev]"'
