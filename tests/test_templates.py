@@ -1,0 +1,163 @@
+"""Validate the templates/ starter bundles in this repo's own CI.
+
+Actions are disabled on the five template-* repos themselves (docs/new-repo-guide.md: a
+scaffold shouldn't run its own CI, and their release/nightly would try to publish
+`replace-me` images). So nothing ever ran a template's workflows, lint or tests: a broken
+template only surfaced on a freshly bootstrapped repo's first PR. These tests run on every
+PR here instead, before scripts/sync-templates.sh pushes a bundle anywhere.
+
+- Every caller of a shared workflow passes only inputs/secrets that workflow declares and
+  every input it requires (GitHub otherwise fails the run at startup).
+- The Python bundles (A, B, C) pass their own ruff config on their own lint-paths, with the
+  ruff version the shared lint job pins, and their smoke tests pass.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+TEMPLATES = ROOT / "templates"
+SHARED_WORKFLOWS = ROOT / ".github" / "workflows"
+PYTHON_BUNDLES = ("A-python-docker", "B-python-pypi", "C-docker-ha-addon")
+USES_RE = re.compile(
+    r"^automationnexus/\.github/\.github/workflows/(?P<name>[A-Za-z0-9_.-]+\.ya?ml)@\S+$",
+    re.IGNORECASE,
+)
+IN_CI = os.environ.get("CI") == "true"
+
+
+def load_yaml(path: Path) -> dict:
+    with path.open(encoding="utf-8") as fh:
+        doc = yaml.safe_load(fh)
+    assert isinstance(doc, dict), f"{path} is not a YAML mapping"
+    return doc
+
+
+def triggers(doc: dict) -> dict:
+    # PyYAML (YAML 1.1) reads a bare `on:` key as the boolean True.
+    on = doc.get("on", doc.get(True))
+    return on if isinstance(on, dict) else {}
+
+
+def template_workflows() -> list[Path]:
+    files = []
+    for pattern in ("*.yml", "*.yaml", "*.yml.example"):
+        files.extend(TEMPLATES.glob(f"*/.github/workflows/{pattern}"))
+    return sorted(files)
+
+
+def ruff_version_pin() -> str:
+    """The ruff version the shared lint job installs (ci.yml's ruff-version default)."""
+    inputs = triggers(load_yaml(SHARED_WORKFLOWS / "ci.yml"))["workflow_call"]["inputs"]
+    return str(inputs["ruff-version"]["default"])
+
+
+def bundle_ci_inputs(bundle: str) -> dict:
+    doc = load_yaml(TEMPLATES / bundle / ".github" / "workflows" / "ci.yml")
+    for job in doc.get("jobs", {}).values():
+        if USES_RE.match(str(job.get("uses", ""))):
+            return job.get("with") or {}
+    raise AssertionError(f"{bundle} ci.yml has no shared-workflow caller job")
+
+
+class SharedWorkflowCallers(unittest.TestCase):
+    def test_template_workflows_found(self) -> None:
+        self.assertGreaterEqual(len(template_workflows()), 20)
+
+    def test_callers_match_the_shared_workflow_interface(self) -> None:
+        callers = 0
+        for path in template_workflows():
+            rel = path.relative_to(ROOT).as_posix()
+            for job_id, job in (load_yaml(path).get("jobs") or {}).items():
+                match = USES_RE.match(str(job.get("uses", "")))
+                if not match:
+                    continue
+                callers += 1
+                with self.subTest(workflow=rel, job=job_id):
+                    target = SHARED_WORKFLOWS / match["name"]
+                    self.assertTrue(target.is_file(), f"{rel}:{job_id} calls missing {match['name']}")
+                    on = triggers(load_yaml(target))
+                    self.assertIn("workflow_call", on, f"{match['name']} is not a reusable workflow")
+                    # A bare `workflow_call:` (no inputs or secrets) parses as None.
+                    call = on["workflow_call"] or {}
+                    declared = call.get("inputs") or {}
+                    passed = job.get("with") or {}
+                    unknown = sorted(set(passed) - set(declared))
+                    self.assertEqual(unknown, [], f"{rel}:{job_id} passes undeclared inputs to {match['name']}")
+                    missing = sorted(
+                        name
+                        for name, spec in declared.items()
+                        if (spec or {}).get("required") and "default" not in (spec or {}) and name not in passed
+                    )
+                    self.assertEqual(missing, [], f"{rel}:{job_id} omits required inputs of {match['name']}")
+                    secrets = job.get("secrets")
+                    if isinstance(secrets, dict):
+                        declared_secrets = call.get("secrets") or {}
+                        unknown_secrets = sorted(set(secrets) - set(declared_secrets))
+                        self.assertEqual(
+                            unknown_secrets, [], f"{rel}:{job_id} passes undeclared secrets to {match['name']}"
+                        )
+        self.assertGreater(callers, 0, "no shared-workflow callers found in templates/")
+
+
+class PythonBundles(unittest.TestCase):
+    def test_ruff_clean_with_the_pinned_version(self) -> None:
+        pin = ruff_version_pin()
+        probe = subprocess.run(
+            (sys.executable, "-m", "ruff", "--version"), capture_output=True, text=True, check=False
+        )
+        if probe.returncode != 0:
+            if IN_CI:
+                self.fail(f"ruff is not installed; install ruff=={pin} (self-ci.yml pip-install-cmd)")
+            self.skipTest("ruff is not installed")
+        installed = probe.stdout.split()[-1]
+        if IN_CI:
+            # self-ci.yml installs ruff by hand; keep it on the shared lint job's pin.
+            self.assertEqual(installed, pin, "self-ci.yml's ruff pin drifted from ci.yml's ruff-version")
+        for bundle in PYTHON_BUNDLES:
+            paths = str(bundle_ci_inputs(bundle).get("lint-paths", "src tests")).split()
+            with self.subTest(bundle=bundle):
+                # Run from inside the bundle so its own pyproject.toml ruff config applies.
+                result = subprocess.run(
+                    (sys.executable, "-m", "ruff", "check", "--no-cache", *paths),
+                    cwd=TEMPLATES / bundle,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_smoke_tests_pass(self) -> None:
+        for bundle in PYTHON_BUNDLES:
+            with self.subTest(bundle=bundle), tempfile.TemporaryDirectory() as tmp:
+                # A copy, so no __pycache__ lands in the bundle that sync-templates.sh copies.
+                work = Path(tmp) / bundle
+                shutil.copytree(
+                    TEMPLATES / bundle,
+                    work,
+                    ignore=shutil.ignore_patterns(".ruff_cache", "__pycache__", ".pytest_cache"),
+                )
+                env = dict(os.environ, PYTHONPATH=str(work / "src"), PYTHONDONTWRITEBYTECODE="1")
+                result = subprocess.run(
+                    (sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"),
+                    cwd=work,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-2000:])
+
+
+if __name__ == "__main__":
+    unittest.main()
