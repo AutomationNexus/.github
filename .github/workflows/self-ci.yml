@@ -30,5 +30,8 @@ jobs:
       # the docs and test-standards jobs already pip-install. jsonschema is deliberately
       # left out: the validator treats it as optional and its hand-rolled checks are the
       # authoritative ones.
-      pip-install-cmd: 'python -m pip install --quiet pytest pyyaml'
+      # ruff is for tests/test_templates.py, which lints the Python template bundles
+      # (Actions are off on the template-* repos, so this is the only CI they get). Keep
+      # it equal to ci.yml's ruff-version default; the test fails in CI if they drift.
+      pip-install-cmd: 'python -m pip install --quiet pytest pyyaml ruff==0.16.2'
       test-cmd: 'python -m pytest tests -q'

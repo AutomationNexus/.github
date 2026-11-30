@@ -44,6 +44,9 @@ We maintain one **private template repository per group** (marked as GitHub *tem
 >
 > Actions are **disabled** on the template repos themselves (a scaffold shouldn't run its own CI).
 > A new repo created from a template has Actions **enabled** by default, so its CI runs normally.
+> The bundles are checked here instead, on every `.github` PR (`tests/test_templates.py`).
+> Each shared-workflow call is checked against that workflow's declared inputs and secrets.
+> The Python bundles (A/B/C) also get ruff, at the pinned version, and their smoke tests.
 
 The templates are rebuilt from the canonical starter bundles in `templates/<group>/` of this
 repo via `scripts/sync-templates.sh` — run `scripts/sync-templates.sh --check` first, then
