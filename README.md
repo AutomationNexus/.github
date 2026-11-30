@@ -6,11 +6,11 @@ Org-wide GitHub Actions reusable workflows, repo templates, and shared config fo
 
 | Workflow | Purpose | Key inputs / secrets |
 |----------|---------|----------------------|
-| `ci.yml` | Unified CI: guards + hygiene + lint + test + optional frontend/e2e/integration/security/ha/addon | `branch-model`, `auto-revert`, `runner-labels`, `has-*`, `lint-paths`, `security-paths`, `pip-install-cmd`, `test-cmd`, `pre/post-test-cmd`, e2e-*, `spa-build-in-place` (build the SPA in test/e2e, no artifact) · secrets: `ci-bot-app-id`, `ci-bot-app-private-key` |
+| `ci.yml` | Unified CI: guards + hygiene + lint + test + optional frontend/e2e/integration/security/ha/addon | `branch-model`, `auto-revert`, `runner-labels`, `has-*`, `lint-paths`, `security-paths`, `pip-install-cmd`, `test-cmd`, `pre/post-test-cmd`, e2e-* (incl. `e2e-attempts`, `e2e-report-when`, `e2e-report-retention-days`), `spa-build-in-place` (build the SPA in test/e2e, no artifact), `artifact-store` · secrets: `ci-bot-app-id`, `ci-bot-app-private-key` |
 | `auto-merge.yml` | Waits for PR checks, then merges via CI-Bot App | `main-only` (bool, default `false`; repo has no `dev` branch, so `feature→main` PRs are squash-merged the same way `feature→dev` PRs are), `runner-labels` · secrets: `ci-bot-app-id`, `ci-bot-app-private-key`. Also fires best-effort delivery-board fast-path dispatches: on a PR opened/reopened against `dev` (In Review) and after a successful merge (per-issue for a `dev` merge, full-sweep for a `main` merge) |
 | `promote-dev-to-main.yml` | Verifies dev CI, opens dev→main PR, waits for its CI, merges | `runner-labels`, `exclude-paths` (main-owned paths restored after a throwaway branch based on current main merges dev), `strip-dev-only-paths` (bool; deletes files matching `.github/dev-only-paths` from the promote branch, e.g. `CLAUDE.md`/`.claude/`), `bump-type` (`patch`/`minor`/`major`/`none`, default `patch`; bumps `pyproject.toml`'s version off the latest `vX.Y.Z` tag reachable on main, folded into the promote branch) · CI-Bot secrets. Also fires best-effort delivery-board full-sweep dispatches (Promote Pending, then Released) |
-| `nightly.yml` | Nightly Docker build from dev | `image-name`, `platforms`, `force_run`, `has-frontend`, `spa-artifact-path`, `spa-build-in-place` (build the SPA in the test job, no artifact), `node-version`, `python-version`, `coverage-threshold`, `pip-install-cmd`, `test-cmd` |
-| `release-docker.yml` | Tag (from pyproject) → build/push GHCR → Release → Trivy | `image-name`, `platforms`, `tag_name`, `has-frontend`, `has-validation` |
+| `nightly.yml` | Nightly Docker build from dev | `image-name`, `platforms`, `force_run`, `has-frontend`, `spa-artifact-path`, `spa-build-in-place` (build the SPA in the test job, no artifact), `node-version`, `python-version`, `coverage-threshold`, `pip-install-cmd`, `test-cmd`, `build-cache`, `build-cache-ref`, `trivy-cache`, `scan-report-retention-days`, `artifact-store` |
+| `release-docker.yml` | Tag (from pyproject) → build/push GHCR → Release → Trivy | `image-name`, `platforms`, `tag_name`, `has-frontend`, `has-validation`, `build-cache`, `build-cache-ref`, `trivy-cache`, `scan-report-retention-days`, `artifact-store` |
 | `release-pypi.yml` | Tag (from pyproject) → build wheel → PyPI upload (token) → Release | `has-frontend`, `spa-build-in-publish` (build the SPA in the publish job, no artifact), `tag_name` · secret: `pypi-api-token` |
 | `semgrep.yml` | SAST scan | `runner-labels`. Semgrep is pip-installed into a venv (PEP 668) rather than run as a `container:` job — a job-level container buys nothing for a single pip package |
 | `docs.yml` | MkDocs Material → GitHub Pages | none |
@@ -24,6 +24,38 @@ this org — public and private repos alike run on ARC. Label matching requires 
 labels, so a bare `runs-on: ubuntu-latest` silently resolves to GitHub's hosted pool
 instead; always use the JSON-array form. `release-docker.yml` keeps a separate
 `publish-runner` input for the image build/push job.
+
+### Build cache, scan, e2e and artifact-store inputs
+
+Every input below defaults to the behaviour that existed before it, unless the table says otherwise.
+
+| Input | Workflows | Default | Values / effect |
+|-------|-----------|---------|-----------------|
+| `build-cache` | `nightly.yml`, `release-docker.yml` | `gha` (nightly), `none` (release) | `gha` = `type=gha` / `type=gha,mode=max` (nightly's old behaviour). `registry` = `type=registry,ref=<ref>`, exported with `mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true`. `none` = no cache (release's old behaviour). An unknown value fails the build step. |
+| `build-cache-ref` | same | empty → `ghcr.io/<image-name>:buildcache` | The cache image for `registry`. The default is a tag on the package the job already pushes, so the existing `packages: write` covers it. Nightly and release share it by default, so a release reuses the nightly's layers. |
+| `trivy-cache` | same | `false` | Passed to trivy-action's `cache`. **Behaviour change:** it used to be on (the action's default). From the ARC runners, restoring the ~1 GB GHA cache took ~4.6 min, while a fresh DB download takes ~23 s. |
+| `scan-report-retention-days` | same | `14` | Retention of the Trivy report artifact on GitHub. |
+| `e2e-attempts` | `ci.yml` | `3` | How many times the e2e job runs `e2e-cmd`. Set `1` when the runner retries itself (Playwright `retries`). |
+| `e2e-report-when` | `ci.yml` | `always` | `failure` uploads the e2e report only from a failed run. |
+| `e2e-report-retention-days` | `ci.yml` | `7` | Retention of the e2e report artifact on GitHub. |
+| `artifact-store` | `ci.yml` (e2e + security reports), `nightly.yml` and `release-docker.yml` (Trivy report) | `github` | `self-hosted` stores the report in the runners' S3-compatible self-hosted store. `auto` does that when `CI_S3_ENDPOINT` is set on the runner, else uses GitHub. Never used for the `spa-dist` hand-off. |
+
+Other changes with no input:
+
+- `docker/build-push-action` runs with `DOCKER_BUILD_RECORD_UPLOAD=false`, so it no longer uploads a `*.dockerbuildx` build-record artifact. The build summary still renders.
+- The `test`, `integration` and `e2e` jobs export `PYTEST_XDIST_AUTO_NUM_WORKERS` from the runner's cgroup CPU quota: `floor(quota/period)`, minimum 1, read from cgroup v2 `cpu.max` with a v1 `cpu.cfs_*` fallback. `pytest -n auto` then matches the pod limit instead of the node's CPUs. Nothing is exported when there is no quota, or when the variable is already set. The step never fails the job.
+- The `test-standards` timeout is 6 minutes (was 3).
+
+**Self-hosted artifact store contract (an S3-compatible self-hosted store).** The runner pod supplies `CI_S3_ENDPOINT`, `CI_S3_ACCESS_KEY` and `CI_S3_SECRET_KEY`. It can optionally set `CI_S3_BUCKET` (default `ci`), `CI_S3_REGION`, `CI_S3_NODE` and `CI_S3_CONSOLE_URL`. The runner image must also have `rclone` installed.
+
+- The step masks both keys and copies with `rclone copy --no-traverse` to an on-the-fly `:s3:` remote.
+  - The remote is configured only through `RCLONE_S3_*` env on the rclone call: provider `Other`, path-style addressing, and no bucket check or create.
+  - So no config file is written, and the keys never appear on a command line.
+- Files go to `<bucket>/reports/<repo>/<run_id>-<run_attempt>/<artifact-name>/`. A single file lands as a file in that prefix; a directory's contents land under it.
+- The step then writes the object path, the node and the console URL to the job summary.
+- Expiry comes from the bucket's lifecycle rule. The `*-retention-days` inputs apply to the GitHub store only.
+- When `rclone` or the credentials are missing, the step emits a warning and stores nothing. It does not fall back to GitHub. For the Trivy report, the scan result is then summarized in the run summary, as on a failed GitHub upload.
+- Like the GitHub upload it replaces, the step is `continue-on-error`.
 
 ## Composite actions (`.github/actions/`)
 
