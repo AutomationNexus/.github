@@ -212,6 +212,15 @@ on:
         required: false
         default: 3
         type: number
+      skip-fsync:
+        description: >-
+          Preload libeatmydata (when the runner image ships it) in the test, integration and
+          e2e jobs, so fsync/fdatasync are no-ops for the rest of the job. Job storage is
+          throwaway; on a runner with slow sync writes this cut a SQLite-heavy suite 4x.
+          No effect on runners without the library (e.g. GitHub-hosted).
+        required: false
+        default: true
+        type: boolean
       artifact-store:
         description: >-
           Where the e2e report and the security reports go: "github" (default, Actions
@@ -665,6 +674,23 @@ jobs:
           echo "PYTEST_XDIST_AUTO_NUM_WORKERS=${workers}" >> "$GITHUB_ENV"
           echo "cgroup CPU quota ${quota}/${period} → PYTEST_XDIST_AUTO_NUM_WORKERS=${workers}"
           exit 0
+      # Test databases and temp files never need to survive a crash, and one runner pool's
+      # disk takes 6-8 ms per fsync. If the runner image ships libeatmydata, preload it for
+      # the rest of the job so fsync/fdatasync are no-ops. Advisory: never fails the job.
+      - name: Skip fsync for test processes
+        if: inputs.skip-fsync
+        continue-on-error: true
+        run: |
+          lib=""
+          for c in /usr/lib/x86_64-linux-gnu/libeatmydata.so /usr/lib/aarch64-linux-gnu/libeatmydata.so /usr/lib/libeatmydata.so; do
+            if [ -r "$c" ]; then lib="$c"; break; fi
+          done
+          if [ -z "$lib" ]; then
+            echo "libeatmydata is not on this runner; fsync unchanged."
+            exit 0
+          fi
+          echo "LD_PRELOAD=${LD_PRELOAD:+${LD_PRELOAD}:}${lib}" >> "$GITHUB_ENV"
+          echo "Preloading ${lib}: fsync is a no-op for the rest of this job."
       - if: inputs.has-frontend && inputs.spa-build-in-place
         uses: actions/setup-node@v5
         with:
@@ -744,6 +770,23 @@ jobs:
           echo "PYTEST_XDIST_AUTO_NUM_WORKERS=${workers}" >> "$GITHUB_ENV"
           echo "cgroup CPU quota ${quota}/${period} → PYTEST_XDIST_AUTO_NUM_WORKERS=${workers}"
           exit 0
+      # Test databases and temp files never need to survive a crash, and one runner pool's
+      # disk takes 6-8 ms per fsync. If the runner image ships libeatmydata, preload it for
+      # the rest of the job so fsync/fdatasync are no-ops. Advisory: never fails the job.
+      - name: Skip fsync for test processes
+        if: inputs.skip-fsync
+        continue-on-error: true
+        run: |
+          lib=""
+          for c in /usr/lib/x86_64-linux-gnu/libeatmydata.so /usr/lib/aarch64-linux-gnu/libeatmydata.so /usr/lib/libeatmydata.so; do
+            if [ -r "$c" ]; then lib="$c"; break; fi
+          done
+          if [ -z "$lib" ]; then
+            echo "libeatmydata is not on this runner; fsync unchanged."
+            exit 0
+          fi
+          echo "LD_PRELOAD=${LD_PRELOAD:+${LD_PRELOAD}:}${lib}" >> "$GITHUB_ENV"
+          echo "Preloading ${lib}: fsync is a no-op for the rest of this job."
       - run: ${{ inputs.pip-install-cmd }}
       - name: Start service
         run: bash tools/ci-start-mosquitto.sh
@@ -809,6 +852,23 @@ jobs:
           echo "PYTEST_XDIST_AUTO_NUM_WORKERS=${workers}" >> "$GITHUB_ENV"
           echo "cgroup CPU quota ${quota}/${period} → PYTEST_XDIST_AUTO_NUM_WORKERS=${workers}"
           exit 0
+      # Test databases and temp files never need to survive a crash, and one runner pool's
+      # disk takes 6-8 ms per fsync. If the runner image ships libeatmydata, preload it for
+      # the rest of the job so fsync/fdatasync are no-ops. Advisory: never fails the job.
+      - name: Skip fsync for test processes
+        if: inputs.skip-fsync
+        continue-on-error: true
+        run: |
+          lib=""
+          for c in /usr/lib/x86_64-linux-gnu/libeatmydata.so /usr/lib/aarch64-linux-gnu/libeatmydata.so /usr/lib/libeatmydata.so; do
+            if [ -r "$c" ]; then lib="$c"; break; fi
+          done
+          if [ -z "$lib" ]; then
+            echo "libeatmydata is not on this runner; fsync unchanged."
+            exit 0
+          fi
+          echo "LD_PRELOAD=${LD_PRELOAD:+${LD_PRELOAD}:}${lib}" >> "$GITHUB_ENV"
+          echo "Preloading ${lib}: fsync is a no-op for the rest of this job."
       - if: inputs.e2e-has-node
         uses: actions/setup-node@v5
         with:

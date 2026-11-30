@@ -36,6 +36,7 @@ Every input below defaults to the behaviour that existed before it, unless the t
 | `trivy-cache` | same | `false` | Passed to trivy-action's `cache`. **Behaviour change:** it used to be on (the action's default). From the ARC runners, restoring the ~1 GB GHA cache took ~4.6 min, while a fresh DB download takes ~23 s. |
 | `scan-report-retention-days` | same | `14` | Retention of the Trivy report artifact on GitHub. |
 | `e2e-attempts` | `ci.yml` | `3` | How many times the e2e job runs `e2e-cmd`. Set `1` when the runner retries itself (Playwright `retries`). |
+| `skip-fsync` | `ci.yml` | `true` | Preload libeatmydata (if the runner image ships it) in `test`, `integration` and `e2e`, so fsync is a no-op there. No effect where the library is absent. |
 | `e2e-report-when` | `ci.yml` | `always` | `failure` uploads the e2e report only from a failed run. |
 | `e2e-report-retention-days` | `ci.yml` | `7` | Retention of the e2e report artifact on GitHub. |
 | `artifact-store` | `ci.yml` (e2e + security reports), `nightly.yml` and `release-docker.yml` (Trivy report) | `github` | `self-hosted` stores the report in the runners' S3-compatible self-hosted store. `auto` does that when `CI_S3_ENDPOINT` is set on the runner, else uses GitHub. Never used for the `spa-dist` hand-off. |
@@ -44,6 +45,7 @@ Other changes with no input:
 
 - `docker/build-push-action` runs with `DOCKER_BUILD_RECORD_UPLOAD=false`, so it no longer uploads a `*.dockerbuildx` build-record artifact. The build summary still renders.
 - The `test`, `integration` and `e2e` jobs export `PYTEST_XDIST_AUTO_NUM_WORKERS` from the runner's cgroup CPU quota: `floor(quota/period)`, minimum 1, read from cgroup v2 `cpu.max` with a v1 `cpu.cfs_*` fallback. `pytest -n auto` then matches the pod limit instead of the node's CPUs. Nothing is exported when there is no quota, or when the variable is already set. The step never fails the job.
+- The same jobs then preload `libeatmydata` (input `skip-fsync`, default on) when the runner image has it, which the ARC runner image does. It writes `LD_PRELOAD` to `$GITHUB_ENV` for the rest of the job, so `fsync`/`fdatasync` return at once. Job storage is ephemeral, so nothing durable is lost. On the home runner pool (6-8 ms per fsync), SQLite's commit syncs made Uploadarr's suite 4x slower than on the cloud pool. A job that really needs syncs (for example a durability test) sets `skip-fsync: false`.
 - The `test-standards` timeout is 6 minutes (was 3).
 
 **Self-hosted artifact store contract (an S3-compatible self-hosted store).** The runner pod supplies `CI_S3_ENDPOINT`, `CI_S3_ACCESS_KEY` and `CI_S3_SECRET_KEY`. It can optionally set `CI_S3_BUCKET` (default `ci`), `CI_S3_REGION`, `CI_S3_NODE` and `CI_S3_CONSOLE_URL`. The runner image must also have `rclone` installed.
