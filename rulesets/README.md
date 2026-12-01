@@ -12,8 +12,15 @@ gh api repos/AutomationNexus/<repo>/rulesets -X POST --input protect-main.json
 gh api repos/AutomationNexus/<repo>/rulesets -X POST --input protect-dev.json   # skip for main-only repos
 ```
 
-Required checks are the universally-present ones (`ci / hygiene`, `ci / lint`,
+Required checks are the universally-present ones (`ci / quick-checks`,
 `semgrep / Semgrep`) so a skipped optional job never blocks merges.
+
+`ci / quick-checks` merged the old `ci / hygiene`, `ci / lint` and
+`ci / test-standards` jobs on 2026-12-01 (one pod instead of three);
+`ci / guards` merged the five `ci / Guard …` jobs at the same time. A ruleset
+that still lists an old context never sees it reported and blocks every PR —
+when a job that is a required check is renamed, update `protect-*.json` and
+every live ruleset in the same window as the `v1` move.
 
 ## `.github` itself (`protect-master.json`)
 
@@ -26,7 +33,7 @@ gh api repos/AutomationNexus/.github/rulesets -X POST --input protect-master.jso
 `workflow_call`-only reusable-workflow *definitions* for consumer repos — `.github` never
 triggered them on itself, so before this ruleset existed its own PRs reported zero status
 checks. `self-ci.yml` and `self-semgrep.yml` are the thin caller wrappers that give
-`.github` the same `ci / hygiene`, `ci / lint`, `semgrep / Semgrep` checks every consumer
+`.github` the same `ci / quick-checks`, `semgrep / Semgrep` checks every consumer
 repo already has (the standard `main-only` CI pattern)
 branch model and `CognitiveSystems/.github/workflows/semgrep.yml`) — named `self-*` only
 because `ci.yml`/`semgrep.yml` are already taken by the reusable-workflow source files in

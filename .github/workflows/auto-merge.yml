@@ -1,6 +1,6 @@
 name: Auto-merge
 
-# Merges qualifying PRs using the CI-Bot GitHub App after PR checks are green.
+# Merges qualifying PRs using the CI-Bot GitHub App once PR checks are green.
 # Because the App performs the merge (not GITHUB_TOKEN), the resulting push
 # WILL trigger downstream workflows (nightly on dev push, release on main push).
 #
@@ -8,6 +8,22 @@ name: Auto-merge
 #   feature → dev             : squash merge
 #   dev → main                : merge commit (preserves history for releases)
 #   feature → main (main-only): squash merge (only when caller passes main-only: true)
+#
+# EVENT-DRIVEN, SINGLE-SHOT (since v1 2026-12-01; see the .github README).
+# This workflow never waits for checks on a runner. Each invocation resolves the
+# PR, evaluates the gate workflows' runs for its current head SHA exactly once,
+# and exits:
+#   - all gate runs green        → merge
+#   - any gate run failed        → fail (visible red check)
+#   - any gate run still pending → exit 0; a later completion event re-invokes
+#   - stale event (SHA moved)    → exit 0; a newer event re-invokes
+# Callers MUST therefore re-invoke on completion of every gate workflow — see
+# the consumer wrapper shape in README.md ("Auto-merge mechanism (org-wide)"):
+#   pull_request_target: [opened, reopened, synchronize, ready_for_review]
+#   workflow_run: { workflows: [...gate workflow names...], types: [completed] }
+# `gate-workflow-paths` (default ci.yml + semgrep.yml) is what the evaluation
+# treats as the gate: a PR workflow outside that list can neither block nor
+# authorize a merge, and a NEW required check must be added here by its caller.
 #
 # Also fires best-effort delivery-board fast-path dispatches (never fails
 # this workflow) via dispatch-project-sync -- see docs/org-project.md's
@@ -31,6 +47,30 @@ on:
         required: false
         default: '["linux","x64","k3s","ubuntu-latest"]'
         type: string
+      # Explicit PR/SHA for callers whose triggering event is not a
+      # pull_request_target payload (workflow_run completion events). Empty
+      # values fall back to the pull_request payload, then to resolving the
+      # open PR from the SHA, so a plain pull_request_target caller needs
+      # neither input.
+      pr-number:
+        description: "PR number to evaluate (empty -> derive from the event or head-sha)"
+        required: false
+        default: ""
+        type: string
+      head-sha:
+        description: "Head commit SHA this event is about (empty -> derive from the event)"
+        required: false
+        default: ""
+        type: string
+      gate-workflow-paths:
+        description: >-
+          JSON array of workflow file paths whose runs gate the merge. A run whose
+          path is not in this list can neither block nor authorize a merge; add a
+          path here (and the workflow's name to the caller's workflow_run trigger)
+          when a repo gains a new required PR check.
+        required: false
+        default: '[".github/workflows/ci.yml",".github/workflows/semgrep.yml"]'
+        type: string
     secrets:
       ci-bot-app-id:
         required: true
@@ -45,18 +85,26 @@ jobs:
   enable:
     name: Auto-merge after checks (CI-Bot)
     runs-on: ${{ fromJSON(inputs.runner-labels) }}
-    timeout-minutes: 60
+    # Single-shot: mint, a handful of API calls, maybe a merge. 10 minutes is a
+    # generous ceiling; the old design polled for up to 60 and held the runner.
+    timeout-minutes: 10
+    # A completion event only matters when the run it reports was itself
+    # triggered by a pull_request (a push-to-dev run cannot merge anything).
+    # The pull_request_target branch keeps the original qualification guard so
+    # draft / cross-branch events never start a runner at all.
     if: >-
-      !github.event.pull_request.draft && (
-        (github.event.pull_request.base.ref == 'dev' &&
-         github.event.pull_request.head.ref != 'dev' &&
-         github.event.pull_request.head.ref != 'main') ||
-        (github.event.pull_request.base.ref == 'main' &&
-         github.event.pull_request.head.ref == 'dev') ||
-        (inputs.main-only == true &&
-         github.event.pull_request.base.ref == 'main' &&
-         github.event.pull_request.head.ref != 'main')
-      )
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request') ||
+      (github.event_name == 'pull_request_target' &&
+        !github.event.pull_request.draft && (
+          (github.event.pull_request.base.ref == 'dev' &&
+           github.event.pull_request.head.ref != 'dev' &&
+           github.event.pull_request.head.ref != 'main') ||
+          (github.event.pull_request.base.ref == 'main' &&
+           github.event.pull_request.head.ref == 'dev') ||
+          (inputs.main-only == true &&
+           github.event.pull_request.base.ref == 'main' &&
+           github.event.pull_request.head.ref != 'main')
+        ))
     steps:
       - name: Mint CI-Bot token
         id: bot-token
@@ -73,7 +121,7 @@ jobs:
           # this pre-existing mint from an unscoped, installation-wide token
           # (which would silently inherit the new org-installation-level
           # Contents:write on .github once that's granted) down to just this
-          # repo, with only the permissions the Wait-for-checks/Merge steps
+          # repo, with only the permissions the Resolve/Evaluate/Merge steps
           # below actually need. The post-merge closingIssuesReferences
           # lookup deliberately does NOT reuse this token -- see its own
           # dedicated read-only mint below, matching dispatch-in-review's
@@ -83,55 +131,155 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - name: Wait for PR checks
+      - name: Resolve the pull request
+        id: resolve
         env:
           GH_TOKEN: ${{ steps.bot-token.outputs.token }}
           REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_INPUT: ${{ inputs.pr-number }}
+          SHA_INPUT: ${{ inputs.head-sha }}
+          EVENT_PR: ${{ github.event.pull_request.number }}
+          EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
+          MAIN_ONLY: ${{ inputs.main-only }}
         run: |
           set -euo pipefail
 
-          for attempt in $(seq 1 120); do
-            runs_json=$(gh api "repos/${REPO}/actions/runs" \
-              --method GET \
-              --field event=pull_request \
-              --field head_sha="${HEAD_SHA}" \
-              --field per_page=100 \
-              --jq '[.workflow_runs[] | select(.path != ".github/workflows/auto-merge.yml")]')
+          pr="${PR_INPUT}"
+          sha="${SHA_INPUT}"
+          [ -n "$pr" ] || pr="${EVENT_PR:-}"
+          [ -n "$sha" ] || sha="${EVENT_SHA:-}"
 
-            ci_count=$(jq '[.[] | select(.path == ".github/workflows/ci.yml")] | length' <<<"${runs_json}")
-            total=$(jq 'length' <<<"${runs_json}")
-            pending=$(jq '[.[] | select(.status != "completed")] | length' <<<"${runs_json}")
-            failing=$(jq '[.[] | select(.status == "completed" and (.conclusion | IN("success", "skipped", "neutral") | not))] | length' <<<"${runs_json}")
+          # A workflow_run payload carries the head SHA but not always the PR
+          # (fork PRs, older payload shapes). Resolve it from the commit's
+          # associated open PRs instead.
+          if [ -z "$pr" ] && [ -n "$sha" ]; then
+            pr=$(gh api "repos/${REPO}/commits/${sha}/pulls" \
+              --jq '[.[] | select(.state == "open")] | sort_by(.number) | last | .number // empty' 2>/dev/null || true)
+          fi
 
-            echo "attempt=${attempt} ci_count=${ci_count} total=${total} pending=${pending} failing=${failing}"
-            jq -r '.[] | "- \(.name) [\(.path)] status=\(.status) conclusion=\(.conclusion // "")"' <<<"${runs_json}"
+          if [ -z "$pr" ]; then
+            echo "::notice::No open pull request for this event; nothing to auto-merge."
+            echo "qualified=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
 
-            if [ "${ci_count}" -gt 0 ] && [ "${pending}" -eq 0 ] && [ "${failing}" -eq 0 ]; then
-              echo "All PR checks are green for ${HEAD_SHA}."
-              exit 0
+          meta=$(gh api "repos/${REPO}/pulls/${pr}")
+          base=$(jq -r '.base.ref' <<<"${meta}")
+          head=$(jq -r '.head.ref' <<<"${meta}")
+          head_sha=$(jq -r '.head.sha' <<<"${meta}")
+          draft=$(jq -r '.draft' <<<"${meta}")
+          state=$(jq -r '.state' <<<"${meta}")
+          merged=$(jq -r '.merged // false' <<<"${meta}")
+
+          qualified=false
+          if [ "$state" = "open" ] && [ "$draft" = "false" ] && [ "$merged" = "false" ]; then
+            if [ "$base" = "dev" ] && [ "$head" != "dev" ] && [ "$head" != "main" ]; then
+              qualified=true
+            elif [ "$base" = "main" ] && [ "$head" = "dev" ]; then
+              qualified=true
+            elif [ "${MAIN_ONLY:-false}" = "true" ] && [ "$base" = "main" ] && [ "$head" != "main" ]; then
+              qualified=true
             fi
+          fi
 
-            if [ "${failing}" -gt 0 ]; then
-              echo "::error::One or more PR checks failed for ${HEAD_SHA}."
-              exit 1
-            fi
+          {
+            echo "number=${pr}"
+            echo "base=${base}"
+            echo "head=${head}"
+            echo "head_sha=${head_sha}"
+            echo "qualified=${qualified}"
+          } >> "$GITHUB_OUTPUT"
 
-            sleep 30
-          done
+          if [ "$qualified" != "true" ]; then
+            echo "::notice::PR #${pr} (${base} <- ${head}, state=${state}, draft=${draft}, merged=${merged}) is not an auto-merge candidate."
+          fi
 
-          echo "::error::Timed out waiting for PR checks for ${HEAD_SHA}."
-          exit 1
-
-      - name: Merge PR
+      - name: Evaluate PR checks
+        id: evaluate
+        if: steps.resolve.outputs.qualified == 'true'
         env:
           GH_TOKEN: ${{ steps.bot-token.outputs.token }}
-          PR: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
-          BASE: ${{ github.event.pull_request.base.ref }}
-          HEAD: ${{ github.event.pull_request.head.ref }}
+          PR: ${{ steps.resolve.outputs.number }}
+          PR_SHA: ${{ steps.resolve.outputs.head_sha }}
+          TRIGGER_SHA_INPUT: ${{ inputs.head-sha }}
+          EVENT_PR_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          GATE_PATHS: ${{ inputs.gate-workflow-paths }}
+        run: |
+          set -euo pipefail
+
+          if ! jq -e 'type == "array" and length > 0' >/dev/null <<<"${GATE_PATHS}"; then
+            echo "::error::gate-workflow-paths must be a non-empty JSON array of workflow paths."
+            exit 1
+          fi
+
+          trigger_sha="${TRIGGER_SHA_INPUT}"
+          [ -n "$trigger_sha" ] || trigger_sha="${EVENT_PR_SHA:-}"
+          [ -n "$trigger_sha" ] || trigger_sha="${EVENT_RUN_SHA:-}"
+
+          # A late event about an old commit must not merge a newer head.
+          if [ -n "$trigger_sha" ] && [ "$trigger_sha" != "$PR_SHA" ]; then
+            echo "::notice::Event is for ${trigger_sha}, but PR #${PR} is now at ${PR_SHA}; a newer event will evaluate it."
+            exit 0
+          fi
+
+          runs_json=$(gh api "repos/${REPO}/actions/runs" \
+            --method GET \
+            --field event=pull_request \
+            --field head_sha="${PR_SHA}" \
+            --field per_page=100 \
+            --jq '[.workflow_runs[]]')
+
+          gate_json=$(jq --argjson paths "${GATE_PATHS}" \
+            '[.[] | select(.path as $p | $paths | index($p))]' <<<"${runs_json}")
+
+          ci_count=$(jq '[.[] | select(.path == ".github/workflows/ci.yml")] | length' <<<"${runs_json}")
+          total=$(jq 'length' <<<"${gate_json}")
+          pending=$(jq '[.[] | select(.status != "completed")] | length' <<<"${gate_json}")
+          failing=$(jq '[.[] | select(.status == "completed" and (.conclusion | IN("success", "skipped", "neutral") | not))] | length' <<<"${gate_json}")
+
+          echo "PR #${PR} @ ${PR_SHA}: gate_runs=${total} gate_pending=${pending} gate_failing=${failing} ci_runs=${ci_count}"
+          jq -r '.[] | "- \(.name) [\(.path)] status=\(.status) conclusion=\(.conclusion // "")"' <<<"${gate_json}"
+
+          if [ "${failing}" -gt 0 ]; then
+            echo "::error::One or more gate checks failed for PR #${PR} (${PR_SHA})."
+            exit 1
+          fi
+
+          if [ "${ci_count}" -eq 0 ] || [ "${pending}" -gt 0 ]; then
+            echo "::notice::Gate checks are not all in yet; the next completed gate workflow re-evaluates this PR. This run exits green either way."
+            exit 0
+          fi
+
+          echo "All gate checks are green for ${PR_SHA}."
+          echo "merge=true" >> "$GITHUB_OUTPUT"
+
+      - name: Merge PR
+        if: steps.evaluate.outputs.merge == 'true'
+        env:
+          GH_TOKEN: ${{ steps.bot-token.outputs.token }}
+          PR: ${{ steps.resolve.outputs.number }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ steps.resolve.outputs.base }}
+          HEAD: ${{ steps.resolve.outputs.head }}
           MAIN_ONLY: ${{ inputs.main-only }}
         run: |
+          # Re-check just before the mutation: the PR may have been merged,
+          # closed or pushed to while this job was starting (concurrent-agent
+          # protocol -- never act on a stale view).
+          state=$(gh pr view "$PR" --repo "$REPO" --json state,isDraft,headRefOid \
+            --jq '"\(.state) \(.isDraft) \(.headRefOid)"')
+          read -r pr_state pr_draft pr_sha <<<"${state}"
+          if [ "$pr_state" != "OPEN" ] || [ "$pr_draft" != "false" ]; then
+            echo "::notice::PR #${PR} is now ${pr_state} (draft=${pr_draft}); not merging."
+            exit 0
+          fi
+          if [ "$pr_sha" != "${{ steps.resolve.outputs.head_sha }}" ]; then
+            echo "::notice::PR #${PR} moved to ${pr_sha} while this job was starting; a newer event will evaluate it."
+            exit 0
+          fi
+
           if [ "$BASE" = "main" ] && [ "$HEAD" = "dev" ]; then
             # dev → main: keep merge commit so history is linear for releases
             gh pr merge "$PR" --repo "$REPO" --merge
@@ -151,7 +299,7 @@ jobs:
       # resolution.
       - name: Mint read-only token for post-merge dispatch
         id: post-merge-read-token
-        if: success() && github.event.pull_request.base.ref == 'dev'
+        if: success() && steps.evaluate.outputs.merge == 'true' && steps.resolve.outputs.base == 'dev'
         uses: actions/create-github-app-token@v1
         with:
           app-id: ${{ secrets.ci-bot-app-id }}
@@ -168,11 +316,11 @@ jobs:
 
       - name: Resolve linked issues for post-merge dispatch
         id: post-merge-linked
-        if: success() && github.event.pull_request.base.ref == 'dev'
+        if: success() && steps.evaluate.outputs.merge == 'true' && steps.resolve.outputs.base == 'dev'
         env:
           GH_TOKEN: ${{ steps.post-merge-read-token.outputs.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
+          PR: ${{ steps.resolve.outputs.number }}
         run: |
           set -uo pipefail
           owner="${REPO%%/*}"
@@ -190,7 +338,7 @@ jobs:
           fi
 
       - name: Dispatch fast-path sync (dev merge, per-issue)
-        if: success() && github.event.pull_request.base.ref == 'dev' && steps.post-merge-linked.outputs.numbers != ''
+        if: success() && steps.evaluate.outputs.merge == 'true' && steps.resolve.outputs.base == 'dev' && steps.post-merge-linked.outputs.numbers != ''
         uses: automationnexus/.github/.github/actions/dispatch-project-sync@v1
         with:
           ci-bot-app-id: ${{ secrets.ci-bot-app-id }}
@@ -199,7 +347,7 @@ jobs:
           issue-numbers: ${{ steps.post-merge-linked.outputs.numbers }}
 
       - name: Dispatch fast-path sync (main merge, full sweep)
-        if: success() && github.event.pull_request.base.ref == 'main'
+        if: success() && steps.evaluate.outputs.merge == 'true' && steps.resolve.outputs.base == 'main'
         uses: automationnexus/.github/.github/actions/dispatch-project-sync@v1
         with:
           ci-bot-app-id: ${{ secrets.ci-bot-app-id }}
@@ -214,7 +362,10 @@ jobs:
     # Only a genuinely new open-against-dev PR should trigger this -- not
     # `synchronize` (an issue already In Review stays In Review; no rank
     # change), and not a draft (not yet ready for the In Review stage).
+    # Explicitly pull_request_target-only: completion events have no
+    # pull_request payload.
     if: >-
+      github.event_name == 'pull_request_target' &&
       !github.event.pull_request.draft &&
       github.event.pull_request.base.ref == 'dev' &&
       (github.event.action == 'opened' || github.event.action == 'reopened')

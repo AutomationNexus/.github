@@ -43,6 +43,16 @@ on:
         required: false
         default: '["linux","x64","k3s","ubuntu-latest"]'
         type: string
+      heavy-runner-labels:
+        description: >-
+          JSON array of runner labels for the heavy jobs (test, frontend, e2e,
+          integration). Empty (default) -> they use runner-labels, exactly the
+          old behaviour. Set it to route CPU/IO-heavy work to a larger pool,
+          e.g. '["linux","x64","k3s","gh-runner-home"]'. No automatic fallback:
+          labels no runner matches leave the job queued until one appears.
+        required: false
+        default: ""
+        type: string
       python-version:
         required: false
         default: "3.11"
@@ -252,13 +262,36 @@ jobs:
   # always SUCCESS) so branch-protection required-checks never block on them.
   # ═══════════════════════════════════════════════════════════════════════════
 
-  guard-dev-direct-push:
-    # Only meaningful in main-dev model; skips silently for main-only.
-    name: Guard Dev Direct Push
+  # One job for all five branch guards. They used to be five separate jobs
+  # (five runner pods, five ~40-60 s cold starts per run) whose only output is a
+  # pass/fail step log. Merging them keeps the same checks — each guard still
+  # no-ops on events that don't apply to it, so a push-event run is green on
+  # the PR-only guards and vice versa — while costing one pod.
+  #
+  # NOTE: this job's name is the check context (`ci / guards`). It replaced
+  # `ci / Guard Dev Direct Push`, `ci / Guard Main Direct Push`,
+  # `ci / Guard Dev Source Branch`, `ci / Guard Main Source Branch` and
+  # `ci / Guard Main Files` on 2026-12-01; update any ruleset that lists one of
+  # those old contexts (see rulesets/README.md).
+  guards:
+    name: guards
     runs-on: ${{ fromJSON(inputs.runner-labels) }}
-    if: inputs.branch-model == 'main-dev'
+    timeout-minutes: 10
     steps:
-      - name: Allow or reject
+      # Only Guard Main Files reads the checkout (it diffs against origin/main),
+      # and it only applies to main-target PRs — so every other event skips the
+      # clone entirely. Keep this condition identical to that step's `if`.
+      - name: Check out for the dev-only-path guard
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.base_ref == 'main' &&
+          inputs.branch-model == 'main-dev' &&
+          github.head_ref != 'dev'
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Guard Dev Direct Push
+        if: inputs.branch-model == 'main-dev'
         uses: actions/github-script@v8
         with:
           script: |
@@ -287,12 +320,7 @@ jobs:
               if (prs.some(pr => pr.merged_at)) { core.info("Allowed PR-merge push to dev."); return; }
             }
             core.setFailed("Direct pushes to dev are not allowed. Open a PR from a feature branch.");
-
-  guard-main-direct-push:
-    name: Guard Main Direct Push
-    runs-on: ${{ fromJSON(inputs.runner-labels) }}
-    steps:
-      - name: Allow or reject
+      - name: Guard Main Direct Push
         uses: actions/github-script@v8
         env:
           MAIN_DIRECT_PUSH_ALLOW_PATTERN: ${{ inputs.main-direct-push-allow-pattern }}
@@ -341,13 +369,9 @@ jobs:
               }
             }
             core.setFailed("Direct pushes to main are not allowed. Promote dev → main with the workflow.");
-
-  guard-dev-source:
-    name: Guard Dev Source Branch
-    runs-on: ${{ fromJSON(inputs.runner-labels) }}
-    if: inputs.branch-model == 'main-dev'
-    steps:
-      - env:
+      - name: Guard Dev Source Branch
+        if: inputs.branch-model == 'main-dev'
+        env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
           HEAD_REF: ${{ github.head_ref }}
@@ -359,14 +383,10 @@ jobs:
             echo "::error::PRs to dev must come from a feature branch, not '$HEAD_REF'."; exit 1
           fi
           echo "OK — source branch is a feature branch."
-
-  guard-main-source:
-    # main-dev: PRs to main must come from dev.
-    # main-only: PRs to main must come from a feature branch (not main itself).
-    name: Guard Main Source Branch
-    runs-on: ${{ fromJSON(inputs.runner-labels) }}
-    steps:
-      - env:
+      - name: Guard Main Source Branch
+        # main-dev: PRs to main must come from dev.
+        # main-only: PRs to main must come from a feature branch (not main itself).
+        env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
           HEAD_REF: ${{ github.head_ref }}
@@ -401,20 +421,13 @@ jobs:
             echo "::error::PRs to main must come from 'dev'${ALLOW_GLOB:+ or '$ALLOW_GLOB'}. Got: $HEAD_REF"; exit 1
           fi
           echo "OK — source branch is $HEAD_REF."
-
-  guard-main-files:
-    name: Guard Main Files
-    runs-on: ${{ fromJSON(inputs.runner-labels) }}
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.base_ref == 'main' &&
-      inputs.branch-model == 'main-dev' &&
-      github.head_ref != 'dev'
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - run: |
+      - name: Guard Main Files
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.base_ref == 'main' &&
+          inputs.branch-model == 'main-dev' &&
+          github.head_ref != 'dev'
+        run: |
           base_manifest="$RUNNER_TEMP/dev-only-paths-main"
           if git cat-file -e origin/main:.github/dev-only-paths 2>/dev/null; then
             git show origin/main:.github/dev-only-paths > "$base_manifest"
@@ -504,10 +517,22 @@ jobs:
   # CHECKS — only on pull_request events (avoids duplicate runs on push-to-dev)
   # ═══════════════════════════════════════════════════════════════════════════
 
-  hygiene:
-    name: hygiene
+  # The always-on cheap PR checks — hygiene + lint + test-standards — in one
+  # job. They share a checkout and one Python setup, so merging them saves two
+  # runner pods and two cold starts per PR run with no loss of signal.
+  #
+  # NOTE: this job's name is the check context (`ci / quick-checks`). It
+  # replaced `ci / hygiene`, `ci / lint` and `ci / test-standards` on 2026-12-01;
+  # update any ruleset that lists one of those old contexts (see
+  # rulesets/README.md).
+  quick-checks:
+    name: quick-checks
     runs-on: ${{ fromJSON(inputs.runner-labels) }}
     if: github.event_name == 'pull_request'
+    # 15, not the old 3+6+10: setup-python downloads the interpreter on every
+    # run (the runner image has no tool cache yet) and all three checks now
+    # share that one download, sequentially.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
@@ -538,18 +563,11 @@ jobs:
             echo "::error::Dev-only tooling files on main: $bad"; exit 1
           fi
           echo "ok — no dev-only files on main"
-
-  lint:
-    name: lint
-    runs-on: ${{ fromJSON(inputs.runner-labels) }}
-    if: github.event_name == 'pull_request'
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ inputs.python-version }}
-      - run: |
+      - name: Install lint tooling
+        run: |
           pkgs="ruff"
           [ -z "${{ inputs.ruff-version }}" ] || pkgs="ruff==${{ inputs.ruff-version }}"
           ${{ inputs.has-yaml-lint }} && pkgs="$pkgs yamllint"
@@ -569,20 +587,8 @@ jobs:
           if [ -f tools/check-operator-env-gates.sh ]; then
             bash tools/check-operator-env-gates.sh
           fi
-
-  test-standards:
-    name: test-standards
-    runs-on: ${{ fromJSON(inputs.runner-labels) }}
-    if: github.event_name == 'pull_request'
-    # 6, not 3: setup-python downloads the interpreter on every run (the runner image has
-    # no tool cache yet), and on a slow pull that alone used to eat a 3-minute budget.
-    timeout-minutes: 6
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
-        with:
-          python-version: ${{ inputs.python-version }}
-      - run: |
+      - name: Test standards
+        run: |
           if [ -f tests/check_test_standards.py ]; then
             pip install pyyaml -q 2>/dev/null || true
             python tests/check_test_standards.py
@@ -593,7 +599,7 @@ jobs:
   frontend:
     if: inputs.has-frontend && github.event_name == 'pull_request'
     name: frontend
-    runs-on: ${{ fromJSON(inputs.runner-labels) }}
+    runs-on: ${{ fromJSON(inputs.heavy-runner-labels || inputs.runner-labels) }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
@@ -621,7 +627,7 @@ jobs:
   test:
     name: test
     if: inputs.pip-install-cmd != '' && inputs.test-cmd != '' && github.event_name == 'pull_request'
-    runs-on: ${{ fromJSON(inputs.runner-labels) }}
+    runs-on: ${{ fromJSON(inputs.heavy-runner-labels || inputs.runner-labels) }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
@@ -717,7 +723,7 @@ jobs:
   integration:
     if: inputs.has-integration && inputs.pip-install-cmd != '' && github.event_name == 'pull_request'
     name: integration
-    runs-on: ${{ fromJSON(inputs.runner-labels) }}
+    runs-on: ${{ fromJSON(inputs.heavy-runner-labels || inputs.runner-labels) }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
@@ -798,7 +804,7 @@ jobs:
   e2e:
     if: inputs.has-e2e && github.event_name == 'pull_request'
     name: e2e
-    runs-on: ${{ fromJSON(inputs.runner-labels) }}
+    runs-on: ${{ fromJSON(inputs.heavy-runner-labels || inputs.runner-labels) }}
     needs: [frontend]
     timeout-minutes: 30
     steps:
