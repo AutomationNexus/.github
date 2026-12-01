@@ -14,9 +14,10 @@ concurrency:
 
 jobs:
   ci:
-    uses: automationnexus/.github/.github/workflows/ci.yml@v1
+    uses: automationnexus/.github/.github/workflows/ci.yml@platform/auto-merge-event-driven-runners
     with:
       branch-model: main-only
+      heavy-runner-labels: '["linux","x64","k3s","gh-runner-home"]'
       has-security: false
       lint-paths: 'scripts'
       has-yaml-lint: true
