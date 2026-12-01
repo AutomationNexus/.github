@@ -126,11 +126,14 @@ concurrency:
 jobs:
   auto-merge:
     uses: automationnexus/.github/.github/workflows/auto-merge.yml@v1
-    with:
-      pr-number: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || '' }}
-      head-sha: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || '' }}
     secrets: { ci-bot-app-id: ..., ci-bot-app-private-key: ... }
 ```
+
+No `with:` is needed: the shared workflow derives the PR and head SHA from the
+caller's event payload (`pull_request.head.sha` or `workflow_run.head_sha`, then
+`commits/{sha}/pulls`). The `pr-number` / `head-sha` inputs exist only for a
+caller whose event carries neither — passing them against an older `@v1` fails
+at workflow startup because that version does not declare them.
 
 `gate-workflow-paths` is what the evaluation treats as the gate (default
 `.github/workflows/ci.yml` + `.github/workflows/semgrep.yml`): a PR workflow outside it

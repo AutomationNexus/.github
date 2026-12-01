@@ -27,11 +27,12 @@ concurrency:
 
 jobs:
   auto-merge:
+    # No pr-number/head-sha inputs on purpose: the shared workflow derives them
+    # from the caller's own event payload, so this wrapper is valid against both
+    # the pre-2026-12-01 @v1 (pull_request_target only) and the event-driven one.
     uses: automationnexus/.github/.github/workflows/auto-merge.yml@v1
     with:
       main-only: true
-      pr-number: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || '' }}
-      head-sha: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || '' }}
     secrets:
       ci-bot-app-id: ${{ secrets.CI_BOT_APP_ID }}
       ci-bot-app-private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
