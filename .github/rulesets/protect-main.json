@@ -16,10 +16,8 @@
       "parameters": {
         "strict_required_status_checks_policy": false,
         "required_status_checks": [
-          {"context": "ci / Guard Main Source Branch"},
-          {"context": "ci / hygiene"},
-          {"context": "ci / lint"},
-          {"context": "ci / test-standards"},
+          {"context": "ci / guards"},
+          {"context": "ci / quick-checks"},
           {"context": "ci / test"},
           {"context": "semgrep / Semgrep"}
         ]

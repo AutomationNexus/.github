@@ -6,8 +6,8 @@ Org-wide GitHub Actions reusable workflows, repo templates, and shared config fo
 
 | Workflow | Purpose | Key inputs / secrets |
 |----------|---------|----------------------|
-| `ci.yml` | Unified CI: guards + hygiene + lint + test + optional frontend/e2e/integration/security/ha/addon | `branch-model`, `auto-revert`, `runner-labels`, `has-*`, `lint-paths`, `security-paths`, `pip-install-cmd`, `test-cmd`, `pre/post-test-cmd`, e2e-* (incl. `e2e-attempts`, `e2e-report-when`, `e2e-report-retention-days`), `spa-build-in-place` (build the SPA in test/e2e, no artifact), `artifact-store` · secrets: `ci-bot-app-id`, `ci-bot-app-private-key` |
-| `auto-merge.yml` | Waits for PR checks, then merges via CI-Bot App | `main-only` (bool, default `false`; repo has no `dev` branch, so `feature→main` PRs are squash-merged the same way `feature→dev` PRs are), `runner-labels` · secrets: `ci-bot-app-id`, `ci-bot-app-private-key`. Also fires best-effort delivery-board fast-path dispatches: on a PR opened/reopened against `dev` (In Review) and after a successful merge (per-issue for a `dev` merge, full-sweep for a `main` merge) |
+| `ci.yml` | Unified CI: guards + quick-checks + test + optional frontend/e2e/integration/security/ha/addon | `branch-model`, `auto-revert`, `runner-labels`, `heavy-runner-labels` (runner labels for test/frontend/e2e/integration; empty → `runner-labels`), `has-*`, `lint-paths`, `security-paths`, `pip-install-cmd`, `test-cmd`, `pre/post-test-cmd`, e2e-* (incl. `e2e-attempts`, `e2e-report-when`, `e2e-report-retention-days`), `spa-build-in-place` (build the SPA in test/e2e, no artifact), `artifact-store` · secrets: `ci-bot-app-id`, `ci-bot-app-private-key` |
+| `auto-merge.yml` | Event-driven, single-shot merge via CI-Bot App once the gate workflows are green (never holds a runner waiting) | `main-only` (bool, default `false`; repo has no `dev` branch, so `feature→main` PRs are squash-merged the same way `feature→dev` PRs are), `runner-labels`, `pr-number` / `head-sha` (for `workflow_run` callers; empty → derive from the event), `gate-workflow-paths` (default: ci.yml + semgrep.yml) · secrets: `ci-bot-app-id`, `ci-bot-app-private-key`. Also fires best-effort delivery-board fast-path dispatches: on a PR opened/reopened against `dev` (In Review) and after a successful merge (per-issue for a `dev` merge, full-sweep for a `main` merge) |
 | `promote-dev-to-main.yml` | Verifies dev CI, opens dev→main PR, waits for its CI, merges | `runner-labels`, `exclude-paths` (main-owned paths restored after a throwaway branch based on current main merges dev), `strip-dev-only-paths` (bool; deletes files matching `.github/dev-only-paths` from the promote branch, e.g. `CLAUDE.md`/`.claude/`), `bump-type` (`patch`/`minor`/`major`/`none`, default `patch`; bumps `pyproject.toml`'s version off the latest `vX.Y.Z` tag reachable on main, folded into the promote branch) · CI-Bot secrets. Also fires best-effort delivery-board full-sweep dispatches (Promote Pending, then Released) |
 | `nightly.yml` | Nightly Docker build from dev | `image-name`, `platforms`, `force_run`, `has-frontend`, `spa-artifact-path`, `spa-build-in-place` (build the SPA in the test job, no artifact), `node-version`, `python-version`, `coverage-threshold`, `pip-install-cmd`, `test-cmd`, `build-cache`, `build-cache-ref`, `trivy-cache`, `scan-report-retention-days`, `artifact-store` |
 | `release-docker.yml` | Tag (from pyproject) → build/push GHCR → Release → Trivy | `image-name`, `platforms`, `tag_name`, `has-frontend`, `has-validation`, `build-cache`, `build-cache-ref`, `trivy-cache`, `scan-report-retention-days`, `artifact-store` |
@@ -37,6 +37,7 @@ Every input below defaults to the behaviour that existed before it, unless the t
 | `scan-report-retention-days` | same | `14` | Retention of the Trivy report artifact on GitHub. |
 | `e2e-attempts` | `ci.yml` | `3` | How many times the e2e job runs `e2e-cmd`. Set `1` when the runner retries itself (Playwright `retries`). |
 | `skip-fsync` | `ci.yml` | `true` | Preload libeatmydata (if the runner image ships it) in `test`, `integration` and `e2e`, so fsync is a no-op there. No effect where the library is absent. |
+| `heavy-runner-labels` | `ci.yml` | empty → `runner-labels` | JSON label array for `test`, `frontend`, `e2e` and `integration`. Routing them to a larger pool (e.g. `["linux","x64","k3s","gh-runner-home"]`) keeps the small cloud pool free for the light jobs. There is **no automatic fallback**: if no runner matches, those jobs wait until one does. |
 | `e2e-report-when` | `ci.yml` | `always` | `failure` uploads the e2e report only from a failed run. |
 | `e2e-report-retention-days` | `ci.yml` | `7` | Retention of the e2e report artifact on GitHub. |
 | `artifact-store` | `ci.yml` (e2e + security reports), `nightly.yml` and `release-docker.yml` (Trivy report) | `github` | `self-hosted` stores the report in the runners' S3-compatible self-hosted store. `auto` does that when `CI_S3_ENDPOINT` is set on the runner, else uses GitHub. Never used for the `spa-dist` hand-off. |
@@ -89,15 +90,55 @@ Full delivery-board reference: [`docs/org-project.md`](docs/org-project.md); hum
 ## Branch protection
 
 - **Public repos**: rulesets `protect-dev` / `protect-main` with the CI-Bot App as bypass actor — see
-  `.github/rulesets/`.
+  `rulesets/` (canonical; `.github/rulesets/` is the original copy kept for reference).
 - **Private repos** (GitHub Free can't use rulesets): CI guards + `auto-revert: true` in `ci.yml`.
 
 ### Auto-merge mechanism (org-wide) and the native `allow_auto_merge` setting
 
-Consumer-repo PRs are merged by `auto-merge.yml`: it mints a CI-Bot GitHub App token, waits
-for PR checks to go green, then immediately runs `gh pr merge --squash`/`--merge` — this is
-a direct CI-Bot-driven merge, **not** GitHub's native auto-merge queue. That path works
-uniformly across public and private repos on the org's **GitHub Free** plan.
+Consumer-repo PRs are merged by `auto-merge.yml`: it mints a CI-Bot GitHub App token,
+evaluates the gate workflows' runs for the PR's current head SHA **once**, and — if they
+are all green — immediately runs `gh pr merge --squash`/`--merge`. This is a direct
+CI-Bot-driven merge, **not** GitHub's native auto-merge queue. That path works uniformly
+across public and private repos on the org's **GitHub Free** plan.
+
+**Event-driven, single-shot (2026-12-01).** The job no longer polls while holding a
+self-hosted runner for the whole CI duration (8–20 min per qualifying PR). Each invocation
+resolves the PR, evaluates once, and exits: merge when green, fail when any gate run
+failed, exit 0 when something is still pending (a later completion re-invokes it) or when
+the event is stale (PR head moved). So the consumer wrapper **must** re-invoke on gate
+completion — this is the canonical wrapper shape:
+
+```yaml
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [dev, main]
+  workflow_run:
+    # The run `name` of each gate workflow: an unnamed ci.yml reports its path,
+    # a file with `name: Semgrep` reports "Semgrep". Callers may list both forms.
+    workflows: ["CI", "Semgrep", ".github/workflows/ci.yml"]
+    types: [completed]
+
+concurrency:
+  group: auto-merge-${{ github.event.pull_request.number || github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  auto-merge:
+    uses: automationnexus/.github/.github/workflows/auto-merge.yml@v1
+    with:
+      pr-number: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || '' }}
+      head-sha: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || '' }}
+    secrets: { ci-bot-app-id: ..., ci-bot-app-private-key: ... }
+```
+
+`gate-workflow-paths` is what the evaluation treats as the gate (default
+`.github/workflows/ci.yml` + `.github/workflows/semgrep.yml`): a PR workflow outside it
+can neither block nor authorize a merge. A repo that adds a new required PR check must
+add that workflow to both the wrapper's `workflow_run.workflows` and
+`gate-workflow-paths`. Callers that only trigger on `pull_request_target` (the pre-2026-12-01
+shape) still evaluate early but will simply never re-evaluate after checks finish — they
+must add the completion trigger.
 
 The GitHub-native **Allow auto-merge** repo setting (Settings → General → Pull Requests) is
 a different thing entirely, and is intentionally kept **off and unmanaged** org-wide:

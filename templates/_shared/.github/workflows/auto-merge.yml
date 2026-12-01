@@ -1,15 +1,36 @@
+name: Auto-merge
+
+# The shared auto-merge workflow is single-shot: it evaluates the gate
+# workflows once and exits (merge when green, fail on failure, no-op while
+# pending). It never holds a runner waiting, so the completion event below is
+# what re-invokes it after CI/Semgrep finish. Without it, a PR would only be
+# evaluated before its checks completed and would never merge.
 on:
   pull_request_target:
     types: [opened, reopened, synchronize, ready_for_review]
     branches: [dev, main]
+  workflow_run:
+    # Workflow *names*: an unnamed ci.yml reports its path, a `name:`d file
+    # reports the name. Listing both forms is harmless and keeps this bundle
+    # working whichever way a derived repo names its CI file. Add any new
+    # required PR check's workflow here too (and to gate-workflow-paths).
+    workflows: ["CI", "Semgrep", ".github/workflows/ci.yml"]
+    types: [completed]
 
 permissions:
   contents: write
   pull-requests: write
 
+concurrency:
+  group: auto-merge-${{ github.event.pull_request.number || github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
 jobs:
   auto-merge:
     uses: automationnexus/.github/.github/workflows/auto-merge.yml@v1
+    with:
+      pr-number: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || '' }}
+      head-sha: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || '' }}
     secrets:
       ci-bot-app-id: ${{ secrets.CI_BOT_APP_ID }}
       ci-bot-app-private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
