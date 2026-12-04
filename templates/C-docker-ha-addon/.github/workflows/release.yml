@@ -39,7 +39,6 @@ jobs:
       artifact-store: auto
       tag_name: ${{ inputs.tag_name || '' }}
       has-frontend: false
-      has-validation: false
 
   # Delete this job entirely if this repo has no stable-channel add-on folder
   # (REPLACE_ME_ADDON_DIR/). Only needed for the app-plus-HA-add-on pattern.
