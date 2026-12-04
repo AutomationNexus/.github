@@ -27,6 +27,11 @@ on:
         default: false
         type: boolean
       has-validation:
+        description: >-
+          Deprecated, no effect (#95). It used to let Build & Push run after a failed
+          Prepare Release Tag, which pushed an untagged :latest. Build & Push now always
+          requires a resolved tag (and, with has-frontend, a successful frontend build).
+          Kept declared only so callers that still pass it do not fail at startup.
         required: false
         default: true
         type: boolean
@@ -145,9 +150,15 @@ jobs:
   frontend:
     if: inputs.has-frontend
     name: Frontend (release)
+    # Build the SPA from the release tag, not the dispatch/push ref: Build & Push is gated
+    # on this job, so a dispatch rebuild of an old tag started from `dev` must not be
+    # blocked (or passed) by dev's frontend.
+    needs: prepare
     runs-on: ${{ fromJSON(inputs.runner-labels) }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.tag_name }}
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ inputs.node-version }}
@@ -172,15 +183,28 @@ jobs:
     runs-on: ${{ fromJSON(inputs.publish-runner) }}
     outputs:
       digest: ${{ steps.build.outputs.digest }}
-    # Always build (tag_push, dispatch, main_push → validation already passed)
-    if: |
-      !cancelled() && (
-        inputs.has-validation == false ||
-        needs.prepare.result == 'success'
-      )
+    # Build only from a resolved release tag (#95). A failed Prepare leaves tag_name
+    # empty: checkout would fall back to the triggering ref and metadata-action would
+    # keep only `latest`, overwriting :latest with an untagged build. !cancelled()
+    # (not the implicit success()) so a skipped frontend (has-frontend: false) does
+    # not skip the build; a failed frontend does. Same intent as release-pypi.yml's
+    # publish gate.
+    if: >-
+      !cancelled() &&
+      needs.prepare.result == 'success' &&
+      (inputs.has-frontend == false || needs.frontend.result == 'success')
     needs: [prepare, frontend]
     timeout-minutes: 45
     steps:
+      - name: Require a resolved release tag
+        env:
+          TAG: ${{ needs.prepare.outputs.tag_name }}
+        run: |
+          if [ -z "$TAG" ]; then
+            echo "::error title=No release tag::Prepare Release Tag produced no tag_name; refusing to build and push (only :latest would be tagged)."
+            exit 1
+          fi
+          echo "Release tag: $TAG"
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.prepare.outputs.tag_name }}
@@ -261,6 +285,9 @@ jobs:
   container-scan:
     name: Container Scan
     needs: [prepare, build-and-push]
+    # Explicit: the implicit success() also looks at the skipped frontend job upstream
+    # (has-frontend: false), which could skip the scan of an image that was pushed.
+    if: ${{ !cancelled() && needs.build-and-push.result == 'success' }}
     runs-on: ${{ fromJSON(inputs.runner-labels) }}
     continue-on-error: true
     env:
