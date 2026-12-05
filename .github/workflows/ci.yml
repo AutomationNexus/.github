@@ -53,6 +53,16 @@ on:
         required: false
         default: ""
         type: string
+      frontend-runner-labels:
+        description: >-
+          JSON array of runner labels for the frontend and e2e jobs only.
+          Empty (default) -> they use heavy-runner-labels, then runner-labels.
+          Set it to split heavy work across pools, e.g. frontend/e2e on
+          '["linux","x64","k3s","gh-runner-cloud"]' while test/integration
+          stay on heavy-runner-labels. No automatic fallback either.
+        required: false
+        default: ""
+        type: string
       python-version:
         required: false
         default: "3.11"
@@ -599,7 +609,7 @@ jobs:
   frontend:
     if: inputs.has-frontend && github.event_name == 'pull_request'
     name: frontend
-    runs-on: ${{ fromJSON(inputs.heavy-runner-labels || inputs.runner-labels) }}
+    runs-on: ${{ fromJSON(inputs.frontend-runner-labels || inputs.heavy-runner-labels || inputs.runner-labels) }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
@@ -804,7 +814,7 @@ jobs:
   e2e:
     if: inputs.has-e2e && github.event_name == 'pull_request'
     name: e2e
-    runs-on: ${{ fromJSON(inputs.heavy-runner-labels || inputs.runner-labels) }}
+    runs-on: ${{ fromJSON(inputs.frontend-runner-labels || inputs.heavy-runner-labels || inputs.runner-labels) }}
     needs: [frontend]
     timeout-minutes: 30
     steps:
