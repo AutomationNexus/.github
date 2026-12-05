@@ -15,6 +15,11 @@ keep the gates strict:
 
 from __future__ import annotations
 
+import os
+import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -88,6 +93,61 @@ class ReleasePypiGate(unittest.TestCase):
     def test_publish_requires_successful_prepare(self) -> None:
         cond = condition(load("release-pypi.yml")["jobs"]["publish"])
         self.assertIn("needs.prepare.result == 'success'", cond)
+
+
+# Full path: a bare "bash" lets Windows CreateProcess pick System32's WSL bash, which
+# does not pass the environment through.
+BASH = shutil.which("bash")
+RELEASE_WORKFLOWS = ("release-docker.yml", "release-pypi.yml", "release-tag.yml")
+# Contexts a dispatcher or tag pusher controls. Inside a `run:` script they must arrive
+# through env, never as ${{ }} text (which is pasted into the script before bash parses it).
+UNTRUSTED_IN_RUN = re.compile(
+    r"\$\{\{\s*(inputs\.tag_name|github\.(ref|ref_name|head_ref|event_name)|github\.event\.|needs\.[\w-]+\.outputs\.tag_name)"
+)
+
+
+def resolve_step(workflow: dict) -> dict:
+    for job in workflow["jobs"].values():
+        for step in job.get("steps") or []:
+            if step.get("id") == "resolve":
+                return step
+    raise AssertionError("no step with id: resolve")
+
+
+class ReleaseScriptsTakeUntrustedValuesThroughEnv(unittest.TestCase):
+    def test_no_untrusted_expression_inside_run(self) -> None:
+        for name in RELEASE_WORKFLOWS:
+            for job_id, job in load(name)["jobs"].items():
+                for i, step in enumerate(job.get("steps") or []):
+                    with self.subTest(workflow=name, job=job_id, step=step.get("name", i)):
+                        self.assertIsNone(UNTRUSTED_IN_RUN.search(str(step.get("run", ""))))
+
+    @unittest.skipUnless(BASH, "bash not available")
+    def test_resolve_script_rejects_injection_and_accepts_a_normal_tag(self) -> None:
+        for name in RELEASE_WORKFLOWS:
+            script = resolve_step(load(name))["run"]
+            for tag, ok in (("v1.2.3", True), ('v1$(touch PWNED)', False), ("v1;touch PWNED", False)):
+                with self.subTest(workflow=name, tag=tag), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+                    out = Path(tmp) / "out"
+                    out.touch()
+                    env = {
+                        **os.environ,
+                        "EVENT_NAME": "workflow_dispatch",
+                        "GIT_REF": "refs/heads/dev",
+                        "REF_NAME": "dev",
+                        "DISPATCH_TAG": tag,
+                        "GITHUB_OUTPUT": str(out),
+                    }
+                    run = subprocess.run(
+                        [BASH, "-s"], input=script.encode(), cwd=tmp, env=env, capture_output=True, check=False
+                    )
+                    self.assertFalse((Path(tmp) / "PWNED").exists(), "payload executed")
+                    if ok:
+                        self.assertEqual(run.returncode, 0, (run.stdout + run.stderr).decode(errors="replace"))
+                        self.assertIn(f"tag_name={tag}", out.read_text())
+                    else:
+                        self.assertNotEqual(run.returncode, 0)
+                        self.assertNotIn("tag_name=", out.read_text())
 
 
 if __name__ == "__main__":

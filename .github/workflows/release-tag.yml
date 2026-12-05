@@ -42,22 +42,28 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
       - name: Resolve tag
         id: resolve
+        # Untrusted values (the dispatch input, the pushed tag name) reach the script only
+        # through env, never as ${{ }} text inside it, so they cannot inject shell code.
         env:
           VERSION_FILE: ${{ inputs.version-file }}
           HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          DISPATCH_TAG: ${{ inputs.tag_name }}
         run: |
           set -e
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ inputs.tag_name }}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$DISPATCH_TAG"
             if [ -z "$TAG" ]; then
               echo "tag_name is required for manual dispatch rebuilds"
               exit 1
             fi
             KIND="dispatch"
-          elif [ "${{ github.event_name }}" = "push" ] && [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG="${{ github.ref_name }}"
+          elif [ "$EVENT_NAME" = "push" ] && [[ "$GIT_REF" == refs/tags/* ]]; then
+            TAG="$REF_NAME"
             KIND="tag_push"
-          elif [ "${{ github.event_name }}" = "push" ] && [[ "${{ github.ref }}" == refs/heads/main ]]; then
+          elif [ "$EVENT_NAME" = "push" ] && [[ "$GIT_REF" == refs/heads/main ]]; then
             # Single source of truth = the bare VERSION_FILE (no pyproject.toml in this
             # repo). The git tag follows that file's version so tag and release agree.
             if [ ! -f "${VERSION_FILE}" ]; then
@@ -76,9 +82,16 @@ jobs:
             git tag -a "$TAG" -m "${HEAD_COMMIT_MESSAGE:0:72}"
             git push origin "$TAG"
           else
-            echo "Unsupported trigger: ${{ github.event_name }} ${{ github.ref }}"
+            echo "Unsupported trigger: ${EVENT_NAME} ${GIT_REF}"
             exit 1
           fi
+          # The tag is reused in later steps' `with:` values and as a git ref: allow only
+          # tag-safe characters.
+          case "$TAG" in
+            *[!A-Za-z0-9._+-]*)
+              echo "::error title=Invalid release tag::Release tag must contain only A-Z a-z 0-9 . _ + - characters."
+              exit 1 ;;
+          esac
           echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
           echo "event_kind=$KIND" >> "$GITHUB_OUTPUT"
 
