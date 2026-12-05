@@ -64,35 +64,49 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
       - name: Resolve tag
         id: resolve
+        # Untrusted values (the dispatch input, the pushed tag name) reach the script only
+        # through env, never as ${{ }} text inside it, so they cannot inject shell code.
         env:
           HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          EVENT_NAME: ${{ github.event_name }}
+          TRIGGER_REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          DISPATCH_TAG: ${{ inputs.tag_name }}
         run: |
           set -e
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ inputs.tag_name }}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$DISPATCH_TAG"
             if [ -z "$TAG" ]; then
               echo "tag_name is required for manual dispatch rebuilds"
               exit 1
             fi
             KIND="dispatch"
-          elif [ "${{ github.event_name }}" = "push" ] && [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG="${{ github.ref_name }}"; KIND="tag_push"
-          elif [ "${{ github.event_name }}" = "push" ] && [[ "${{ github.ref }}" == refs/heads/main ]]; then
+          elif [ "$EVENT_NAME" = "push" ] && [[ "$TRIGGER_REF" == refs/tags/* ]]; then
+            TAG="$REF_NAME"; KIND="tag_push"
+          elif [ "$EVENT_NAME" = "push" ] && [[ "$TRIGGER_REF" == refs/heads/main ]]; then
             # Single source of truth = pyproject.toml version. The git tag follows
             # the package version so tag, wheel and PyPI release always agree.
             VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
             TAG="v${VERSION}"
             KIND="main_push"
-            if git rev-parse "$TAG" >/dev/null 2>&1; then
-              echo "Tag $TAG already exists — version not bumped in pyproject.toml; nothing to release."
-              echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
-              echo "event_kind=noop" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            git tag -a "$TAG" -m "${HEAD_COMMIT_MESSAGE:0:72}"
-            git push origin "$TAG"
           else
             echo "Unsupported trigger"; exit 1
+          fi
+          # The tag becomes a git ref and is reused in later steps' `with:` values: allow
+          # only tag-safe characters, and check before anything is tagged or pushed.
+          case "$TAG" in
+            ''|-*|*[!A-Za-z0-9._+-]*)
+              echo "::error title=Invalid release tag::Release tag must be non-empty, must not start with '-', and may contain only A-Z a-z 0-9 . _ + - characters."
+              exit 1 ;;
+          esac
+          if [ "$KIND" = "main_push" ]; then
+            if git rev-parse "$TAG" >/dev/null 2>&1; then
+              echo "Tag $TAG already exists — version not bumped in pyproject.toml; nothing to release."
+              KIND="noop"
+            else
+              git tag -a "$TAG" -m "${HEAD_COMMIT_MESSAGE:0:72}"
+              git push origin "$TAG"
+            fi
           fi
           echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
           echo "event_kind=$KIND" >> "$GITHUB_OUTPUT"
