@@ -48,7 +48,7 @@ jobs:
           VERSION_FILE: ${{ inputs.version-file }}
           HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
           EVENT_NAME: ${{ github.event_name }}
-          GIT_REF: ${{ github.ref }}
+          TRIGGER_REF: ${{ github.ref }}
           REF_NAME: ${{ github.ref_name }}
           DISPATCH_TAG: ${{ inputs.tag_name }}
         run: |
@@ -60,10 +60,10 @@ jobs:
               exit 1
             fi
             KIND="dispatch"
-          elif [ "$EVENT_NAME" = "push" ] && [[ "$GIT_REF" == refs/tags/* ]]; then
+          elif [ "$EVENT_NAME" = "push" ] && [[ "$TRIGGER_REF" == refs/tags/* ]]; then
             TAG="$REF_NAME"
             KIND="tag_push"
-          elif [ "$EVENT_NAME" = "push" ] && [[ "$GIT_REF" == refs/heads/main ]]; then
+          elif [ "$EVENT_NAME" = "push" ] && [[ "$TRIGGER_REF" == refs/heads/main ]]; then
             # Single source of truth = the bare VERSION_FILE (no pyproject.toml in this
             # repo). The git tag follows that file's version so tag and release agree.
             if [ ! -f "${VERSION_FILE}" ]; then
@@ -73,25 +73,26 @@ jobs:
             VERSION=$(tr -d '[:space:]' < "${VERSION_FILE}")
             TAG="v${VERSION}"
             KIND="main_push"
-            if git rev-parse "$TAG" >/dev/null 2>&1; then
-              echo "Tag $TAG already exists — version not bumped in ${VERSION_FILE}; nothing to release."
-              echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
-              echo "event_kind=noop" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            git tag -a "$TAG" -m "${HEAD_COMMIT_MESSAGE:0:72}"
-            git push origin "$TAG"
           else
-            echo "Unsupported trigger: ${EVENT_NAME} ${GIT_REF}"
+            echo "Unsupported trigger: ${EVENT_NAME} ${TRIGGER_REF}"
             exit 1
           fi
-          # The tag is reused in later steps' `with:` values and as a git ref: allow only
-          # tag-safe characters.
+          # The tag becomes a git ref and is reused in later steps' `with:` values: allow
+          # only tag-safe characters, and check before anything is tagged or pushed.
           case "$TAG" in
-            *[!A-Za-z0-9._+-]*)
-              echo "::error title=Invalid release tag::Release tag must contain only A-Z a-z 0-9 . _ + - characters."
+            ''|-*|*[!A-Za-z0-9._+-]*)
+              echo "::error title=Invalid release tag::Release tag must be non-empty, must not start with '-', and may contain only A-Z a-z 0-9 . _ + - characters."
               exit 1 ;;
           esac
+          if [ "$KIND" = "main_push" ]; then
+            if git rev-parse "$TAG" >/dev/null 2>&1; then
+              echo "Tag $TAG already exists — version not bumped in ${VERSION_FILE}; nothing to release."
+              KIND="noop"
+            else
+              git tag -a "$TAG" -m "${HEAD_COMMIT_MESSAGE:0:72}"
+              git push origin "$TAG"
+            fi
+          fi
           echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
           echo "event_kind=$KIND" >> "$GITHUB_OUTPUT"
 

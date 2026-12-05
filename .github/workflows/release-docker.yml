@@ -124,7 +124,7 @@ jobs:
         # through env, never as ${{ }} text inside it, so they cannot inject shell code.
         env:
           EVENT_NAME: ${{ github.event_name }}
-          GIT_REF: ${{ github.ref }}
+          TRIGGER_REF: ${{ github.ref }}
           REF_NAME: ${{ github.ref_name }}
           DISPATCH_TAG: ${{ inputs.tag_name }}
         run: |
@@ -136,28 +136,28 @@ jobs:
               exit 1
             fi
             KIND="dispatch"
-          elif [ "$EVENT_NAME" = "push" ] && [[ "$GIT_REF" == refs/tags/* ]]; then
+          elif [ "$EVENT_NAME" = "push" ] && [[ "$TRIGGER_REF" == refs/tags/* ]]; then
             TAG="$REF_NAME"
             KIND="tag_push"
-          elif [ "$EVENT_NAME" = "push" ] && [[ "$GIT_REF" == refs/heads/main ]]; then
+          elif [ "$EVENT_NAME" = "push" ] && [[ "$TRIGGER_REF" == refs/heads/main ]]; then
             VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
             TAG="v${VERSION}"
             KIND="main_push"
-            if ! git rev-parse "$TAG" >/dev/null 2>&1; then
-              git tag -a "$TAG" -m "Release $TAG"
-              git push origin "$TAG"
-            fi
           else
-            echo "Unsupported trigger: ${EVENT_NAME} ${GIT_REF}"
+            echo "Unsupported trigger: ${EVENT_NAME} ${TRIGGER_REF}"
             exit 1
           fi
-          # The tag is reused in later steps' `with:` values and as a git ref: allow only
-          # tag-safe characters.
+          # The tag becomes a git ref and is reused in later steps' `with:` values: allow
+          # only tag-safe characters, and check before anything is tagged or pushed.
           case "$TAG" in
-            *[!A-Za-z0-9._+-]*)
-              echo "::error title=Invalid release tag::Release tag must contain only A-Z a-z 0-9 . _ + - characters."
+            ''|-*|*[!A-Za-z0-9._+-]*)
+              echo "::error title=Invalid release tag::Release tag must be non-empty, must not start with '-', and may contain only A-Z a-z 0-9 . _ + - characters."
               exit 1 ;;
           esac
+          if [ "$KIND" = "main_push" ] && ! git rev-parse "$TAG" >/dev/null 2>&1; then
+            git tag -a "$TAG" -m "Release $TAG"
+            git push origin "$TAG"
+          fi
           echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
           echo "event_kind=$KIND" >> "$GITHUB_OUTPUT"
 
@@ -347,8 +347,10 @@ jobs:
           PY
       - name: Summarize scan outcome
         if: always()
+        env:
+          TRIVY_OUTCOME: ${{ steps.trivy.outcome }}
         run: |
-          if [ "${{ steps.trivy.outcome }}" = "failure" ]; then
+          if [ "$TRIVY_OUTCOME" = "failure" ]; then
             echo "::warning::Trivy scanner runtime failure; fallback evidence was generated. Review Container Scan logs." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Trivy completed; HIGH/CRITICAL vulnerability findings remain advisory (exit-code=0)." >> "$GITHUB_STEP_SUMMARY"
@@ -497,11 +499,12 @@ jobs:
           ref: ${{ needs.prepare.outputs.tag_name }}
       - env:
           TAG: ${{ needs.prepare.outputs.tag_name }}
+          IMAGE_NAME: ${{ inputs.image-name }}
         run: |
           cat > release-body.md <<EOF
           ## Docker
           \`\`\`
-          docker pull ghcr.io/${{ inputs.image-name }}:$TAG
+          docker pull ghcr.io/${IMAGE_NAME}:$TAG
           \`\`\`
           **Tags:** \`$TAG\`, \`latest\`, \`v{major}\`
           EOF

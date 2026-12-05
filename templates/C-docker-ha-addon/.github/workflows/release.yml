@@ -82,9 +82,10 @@ jobs:
       - name: Check if sync is needed
         if: steps.check.outputs.exists == 'true'
         id: sync_check
+        env:
+          TAG: ${{ needs.docker-release.outputs.tag_name }}
         run: |
           set -euo pipefail
-          TAG="${{ needs.docker-release.outputs.tag_name }}"
           if [ -z "$TAG" ] || [ "$TAG" = "v0.0.0" ]; then
             echo "::error::Addon sync aborted: resolved tag is empty or sentinel '${TAG}'. Check docker-release job outputs."
             exit 1
@@ -97,9 +98,10 @@ jobs:
           fi
       - name: Apply stable pin
         if: steps.check.outputs.exists == 'true' && steps.sync_check.outputs.needed == 'true'
+        env:
+          TAG: ${{ needs.docker-release.outputs.tag_name }}
         run: |
           set -euo pipefail
-          TAG="${{ needs.docker-release.outputs.tag_name }}"
           pip install pyyaml -q
           ADDON_NEW_PARENT="${TAG#v}" python tools/sync_haos_addon.py . "$TAG"
           python tools/validate_ha_addon.py

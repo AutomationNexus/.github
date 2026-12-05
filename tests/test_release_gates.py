@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -98,11 +99,25 @@ class ReleasePypiGate(unittest.TestCase):
 # Full path: a bare "bash" lets Windows CreateProcess pick System32's WSL bash, which
 # does not pass the environment through.
 BASH = shutil.which("bash")
+GIT = shutil.which("git")
 RELEASE_WORKFLOWS = ("release-docker.yml", "release-pypi.yml", "release-tag.yml")
-# Contexts a dispatcher or tag pusher controls. Inside a `run:` script they must arrive
-# through env, never as ${{ }} text (which is pasted into the script before bash parses it).
+# Contexts a dispatcher or tag pusher controls, and anything carrying the resolved tag.
+# Inside a `run:` script they must arrive through env, never as ${{ }} text (which is
+# pasted into the script before bash parses it).
 UNTRUSTED_IN_RUN = re.compile(
-    r"\$\{\{\s*(inputs\.tag_name|github\.(ref|ref_name|head_ref|event_name)|github\.event\.|needs\.[\w-]+\.outputs\.tag_name)"
+    r"\$\{\{[^}]*(tag_name|github\.(ref|ref_name|head_ref|event_name)\b|github\.event\.|env\.IMAGE_TAG)"
+)
+GOOD = "v1.2.3"
+# ${IFS} instead of a space keeps a payload a valid git ref name, so only the script's own
+# check can stop it (git refuses a space by itself).
+INJECTIONS = (
+    "v1$(touch${IFS}PWNED)",
+    "v1;touch${IFS}PWNED",
+    "v1`touch${IFS}PWNED`",
+    "v1$(touch PWNED)",
+    "v1.2.3\nevent_kind=noop",
+    "-v1",
+    "",
 )
 
 
@@ -114,40 +129,160 @@ def resolve_step(workflow: dict) -> dict:
     raise AssertionError("no step with id: resolve")
 
 
+def run_steps() -> list[tuple[str, str, str, str]]:
+    """(file, job, step, run) for every step of every shared and template release workflow."""
+    files = [WORKFLOWS / n for n in RELEASE_WORKFLOWS] + sorted(ROOT.glob("templates/*/.github/workflows/release.yml"))
+    found = []
+    for path in files:
+        with path.open(encoding="utf-8") as fh:
+            workflow = yaml.safe_load(fh)
+        for job_id, job in workflow["jobs"].items():
+            for i, step in enumerate(job.get("steps") or []):
+                found.append((str(path.relative_to(ROOT)), job_id, str(step.get("name", i)), str(step.get("run", ""))))
+    return found
+
+
+def git(*args: str, cwd: Path, env: dict) -> str:
+    return subprocess.run([GIT, *args], cwd=cwd, env=env, capture_output=True, text=True, check=True).stdout
+
+
+class ResolveHarness:
+    """Runs a workflow's real Resolve tag script in bash, the way the runner does."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        gitconfig = self.tmp / "gitconfig"
+        gitconfig.write_text("")
+        # The main-push branch calls python3; point it at this interpreter on any OS.
+        shim_dir = self.tmp / "bin"
+        shim_dir.mkdir()
+        shim = shim_dir / "python3"
+        with shim.open("w", newline="\n") as fh:
+            fh.write(f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "$@"\n')
+        shim.chmod(0o755)
+        self.env = {
+            **os.environ,
+            "PATH": f"{shim_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+            "GIT_CONFIG_GLOBAL": str(gitconfig),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@example.invalid",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@example.invalid",
+            "HEAD_COMMIT_MESSAGE": "release",
+            "VERSION_FILE": "VERSION",
+        }
+
+    def resolve(self, workflow: str, cwd: Path, **env: str) -> tuple[int, dict, str]:
+        out = self.tmp / "github_output"
+        out.write_text("")
+        run = subprocess.run(
+            [BASH, "-s"],
+            input=resolve_step(load(workflow))["run"].encode(),
+            cwd=cwd,
+            env={**self.env, "GITHUB_OUTPUT": str(out), **env},
+            capture_output=True,
+            check=False,
+        )
+        lines = out.read_text().splitlines()
+        outputs = dict(line.split("=", 1) for line in lines if "=" in line)
+        self.assertEqual(len(outputs), len(lines), f"unparseable output: {lines!r}")
+        self.assertFalse(any(self.tmp.rglob("PWNED")), "payload executed")
+        return run.returncode, outputs, (run.stdout + run.stderr).decode(errors="replace")
+
+    def assert_resolves(self, result: tuple[int, dict, str], kind: str) -> None:
+        rc, outputs, log = result
+        self.assertEqual((rc, outputs), (0, {"tag_name": GOOD, "event_kind": kind}), log)
+
+    def assert_rejected(self, result: tuple[int, dict, str]) -> None:
+        rc, outputs, _ = result
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(outputs, {})
+
+
+@unittest.skipUnless(BASH, "bash is required")
+class ResolveScriptEvents(ResolveHarness, unittest.TestCase):
+    def test_dispatch(self) -> None:
+        for name in RELEASE_WORKFLOWS:
+            for tag in (GOOD, *INJECTIONS):
+                with self.subTest(workflow=name, tag=tag):
+                    result = self.resolve(name, self.tmp, EVENT_NAME="workflow_dispatch", DISPATCH_TAG=tag)
+                    if tag == GOOD:
+                        self.assert_resolves(result, "dispatch")
+                    else:
+                        self.assert_rejected(result)
+
+    def test_tag_push(self) -> None:
+        for name in RELEASE_WORKFLOWS:
+            for tag in (GOOD, *INJECTIONS):
+                with self.subTest(workflow=name, tag=tag):
+                    result = self.resolve(
+                        name, self.tmp, EVENT_NAME="push", TRIGGER_REF=f"refs/tags/{tag}", REF_NAME=tag
+                    )
+                    if tag == GOOD:
+                        self.assert_resolves(result, "tag_push")
+                    else:
+                        self.assert_rejected(result)
+
+    def test_unsupported_trigger_fails(self) -> None:
+        for name in RELEASE_WORKFLOWS:
+            with self.subTest(workflow=name):
+                self.assert_rejected(self.resolve(name, self.tmp, EVENT_NAME="push", TRIGGER_REF="refs/heads/dev"))
+
+
+@unittest.skipUnless(BASH and GIT, "bash and git are required")
+class ResolveScriptMainPush(ResolveHarness, unittest.TestCase):
+    """Main push: the tag comes from pyproject.toml / VERSION and is created and pushed."""
+
+    def main_push(self, name: str, version: str, existing_tag: str | None = None) -> tuple[tuple[int, dict, str], str]:
+        base = Path(tempfile.mkdtemp(dir=self.tmp))
+        origin, work = base / "origin.git", base / "work"
+        git("init", "-q", "--bare", str(origin), cwd=base, env=self.env)
+        git("init", "-q", "-b", "main", str(work), cwd=base, env=self.env)
+        (work / "pyproject.toml").write_text(f'[project]\nname = "x"\nversion = "{version}"\n', encoding="utf-8")
+        (work / "VERSION").write_text(version + "\n", encoding="utf-8")
+        git("add", "-A", cwd=work, env=self.env)
+        git("commit", "-q", "-m", "init", cwd=work, env=self.env)
+        git("remote", "add", "origin", str(origin), cwd=work, env=self.env)
+        git("push", "-q", "origin", "main", cwd=work, env=self.env)
+        if existing_tag:
+            git("tag", "-a", existing_tag, "-m", "old", cwd=work, env=self.env)
+            git("push", "-q", "origin", existing_tag, cwd=work, env=self.env)
+        result = self.resolve(name, work, EVENT_NAME="push", TRIGGER_REF="refs/heads/main", REF_NAME="main")
+        return result, git("ls-remote", "--tags", str(origin), cwd=work, env=self.env)
+
+    def test_new_version_is_tagged_and_pushed(self) -> None:
+        for name in RELEASE_WORKFLOWS:
+            with self.subTest(workflow=name):
+                result, remote_tags = self.main_push(name, "1.2.3")
+                self.assert_resolves(result, "main_push")
+                self.assertIn(f"refs/tags/{GOOD}", remote_tags)
+
+    def test_existing_tag(self) -> None:
+        # pypi and tag report noop (nothing to release); docker rebuilds the existing tag.
+        for name in RELEASE_WORKFLOWS:
+            with self.subTest(workflow=name):
+                result, _ = self.main_push(name, "1.2.3", existing_tag=GOOD)
+                self.assert_resolves(result, "main_push" if name == "release-docker.yml" else "noop")
+
+    def test_unsafe_version_fails_before_anything_is_pushed(self) -> None:
+        for name in RELEASE_WORKFLOWS:
+            for version in ("1.2.3$(touch${IFS}PWNED)", "1.2.3;touch${IFS}PWNED"):
+                with self.subTest(workflow=name, version=version):
+                    result, remote_tags = self.main_push(name, version)
+                    self.assert_rejected(result)
+                    self.assertEqual(remote_tags.strip(), "")
+
+
 class ReleaseScriptsTakeUntrustedValuesThroughEnv(unittest.TestCase):
     def test_no_untrusted_expression_inside_run(self) -> None:
-        for name in RELEASE_WORKFLOWS:
-            for job_id, job in load(name)["jobs"].items():
-                for i, step in enumerate(job.get("steps") or []):
-                    with self.subTest(workflow=name, job=job_id, step=step.get("name", i)):
-                        self.assertIsNone(UNTRUSTED_IN_RUN.search(str(step.get("run", ""))))
-
-    @unittest.skipUnless(BASH, "bash not available")
-    def test_resolve_script_rejects_injection_and_accepts_a_normal_tag(self) -> None:
-        for name in RELEASE_WORKFLOWS:
-            script = resolve_step(load(name))["run"]
-            for tag, ok in (("v1.2.3", True), ('v1$(touch PWNED)', False), ("v1;touch PWNED", False)):
-                with self.subTest(workflow=name, tag=tag), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-                    out = Path(tmp) / "out"
-                    out.touch()
-                    env = {
-                        **os.environ,
-                        "EVENT_NAME": "workflow_dispatch",
-                        "GIT_REF": "refs/heads/dev",
-                        "REF_NAME": "dev",
-                        "DISPATCH_TAG": tag,
-                        "GITHUB_OUTPUT": str(out),
-                    }
-                    run = subprocess.run(
-                        [BASH, "-s"], input=script.encode(), cwd=tmp, env=env, capture_output=True, check=False
-                    )
-                    self.assertFalse((Path(tmp) / "PWNED").exists(), "payload executed")
-                    if ok:
-                        self.assertEqual(run.returncode, 0, (run.stdout + run.stderr).decode(errors="replace"))
-                        self.assertIn(f"tag_name={tag}", out.read_text())
-                    else:
-                        self.assertNotEqual(run.returncode, 0)
-                        self.assertNotIn("tag_name=", out.read_text())
+        steps = run_steps()
+        self.assertGreater(len(steps), 10)
+        for path, job_id, step, script in steps:
+            with self.subTest(workflow=path, job=job_id, step=step):
+                self.assertIsNone(UNTRUSTED_IN_RUN.search(script))
 
 
 if __name__ == "__main__":
