@@ -143,6 +143,17 @@ on:
         required: false
         default: "0.16.2"
         type: string
+      pyright-version:
+        description: >-
+          Exact pyright version installed for the optional type-check step (empty →
+          pyright skipped, the default). pyright's diagnostics and rule defaults move
+          between releases, so pin it exactly like ruff; a consumer opts in by setting
+          this input. Runs `python -m pyright` in quick-checks (PRs only), reading the
+          repo's own [tool.pyright] config. The pip package downloads its node runtime
+          at install, so expect a few extra seconds on the first run.
+        required: false
+        default: ""
+        type: string
       test-cmd:
         description: "Full pytest command (empty → test job skipped)"
         required: false
@@ -580,12 +591,17 @@ jobs:
         run: |
           pkgs="ruff"
           [ -z "${{ inputs.ruff-version }}" ] || pkgs="ruff==${{ inputs.ruff-version }}"
+          [ -z "${{ inputs.pyright-version }}" ] || pkgs="$pkgs pyright==${{ inputs.pyright-version }}"
           ${{ inputs.has-yaml-lint }} && pkgs="$pkgs yamllint"
           ${{ inputs.has-shellcheck }} && pkgs="$pkgs shellcheck-py"
           pip install $pkgs
           ruff --version
+          [ -z "${{ inputs.pyright-version }}" ] || python -m pyright --version
       - if: inputs.lint-paths != ''
         run: ruff check ${{ inputs.lint-paths }}
+      - name: Type check (pyright)
+        if: inputs.pyright-version != ''
+        run: python -m pyright
       - if: inputs.has-yaml-lint
         run: yamllint .
       - if: inputs.has-shellcheck
