@@ -42,6 +42,11 @@ Precedence differs by setting:
 
 `test` and `integration` routing deliberately stays input-only (no `vars`) for now.
 
+Sharding adds informational check names: every PR now shows `ci / shard-plan`, and a
+sharded caller also shows `ci / test-shard (n)` / `ci / e2e-shard (n)`. The gating names
+stay `ci / test` and `ci / e2e` — those are the aggregate jobs, and rulesets and
+`auto-merge.yml` should reference only them.
+
 ### Build cache, scan, e2e and artifact-store inputs
 
 Every input below defaults to the behaviour that existed before it, unless the table says otherwise.
