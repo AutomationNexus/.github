@@ -174,6 +174,8 @@ class SharedCiShardingContract(unittest.TestCase):
                 self.assertEqual(self.inputs[name]["type"], "number")
                 self.assertEqual(self.inputs[name]["default"], 1)
         self.assertEqual(self.inputs["shard-coverage-path"]["default"], "")
+        self.assertEqual(self.inputs["shard-coverage-fail-under"]["type"], "number")
+        self.assertEqual(self.inputs["shard-coverage-fail-under"]["default"], 0)
 
     def test_aggregates_keep_the_check_contexts(self) -> None:
         # Rulesets and auto-merge.yml key on `ci / test` and `ci / e2e`.
@@ -185,24 +187,45 @@ class SharedCiShardingContract(unittest.TestCase):
                 self.assertIn("always()", str(job["if"]))
                 self.assertIn(f"needs.{matrix_job}.result", str(job["if"]))
                 self.assertIn("fromJSON(inputs.runner-labels)", str(job["runs-on"]))
+        # A failed shard-plan must be red, not silently skipped, for e2e.
+        self.assertIn("needs.shard-plan.result", str(self.jobs["e2e"]["if"]))
 
     def test_matrix_jobs_fan_out_from_shard_plan(self) -> None:
         self.assertIn("shard-plan", self.jobs)
+        expected_needs = {
+            "test-shard": ["shard-plan"],
+            "e2e-shard": ["shard-plan", "frontend"],
+        }
         for job_id, output in (("test-shard", "test-matrix"), ("e2e-shard", "e2e-matrix")):
             with self.subTest(job=job_id):
                 job = self.jobs[job_id]
-                self.assertEqual(job["needs"], ["shard-plan"])
+                self.assertEqual(job["needs"], expected_needs[job_id])
                 self.assertEqual(job["strategy"]["fail-fast"], False)
                 self.assertIn(f"needs.shard-plan.outputs.{output}", str(job["strategy"]["matrix"]))
 
-    def test_frontend_gate_is_gone_and_legacy_mode_waits(self) -> None:
+    def test_e2e_keeps_the_frontend_gate(self) -> None:
+        # Dropping `needs: [frontend]` is deferred to its own follow-up PR: a
+        # called workflow cannot elevate caller permissions, so an Actions API
+        # wait would 403 for callers that grant only contents/pull-requests.
         e2e = self.jobs["e2e-shard"]
-        self.assertNotIn("frontend", e2e.get("needs", []))
+        self.assertIn("frontend", e2e["needs"])
         step_names = [step.get("name", "") for step in e2e["steps"]]
-        wait = next(i for i, name in enumerate(step_names) if name == "Wait for the SPA artifact from the frontend job")
-        download = next(i for i, step in enumerate(e2e["steps"]) if str(step.get("uses", "")).startswith("actions/download-artifact"))
-        self.assertLess(wait, download, "the bounded wait must run before the artifact download")
-        self.assertIn("gh api", "\n".join(str(step.get("run", "")) for step in e2e["steps"]))
+        self.assertNotIn("Wait for the SPA artifact from the frontend job", step_names)
+        self.assertNotIn("gh api", "\n".join(str(step.get("run", "")) for step in e2e["steps"]))
+        self.assertNotIn("actions", self.doc["permissions"])
+
+    def test_coverage_aggregate_enforces_the_optional_threshold(self) -> None:
+        for job_id in ("test", "e2e"):
+            with self.subTest(job=job_id):
+                combine = next(
+                    step for step in self.jobs[job_id]["steps"]
+                    if step.get("name") == "Combine shard coverage"
+                )
+                self.assertIn("FAIL_UNDER", str(combine.get("env")))
+                self.assertIn("inputs.shard-coverage-fail-under", str(combine.get("env")))
+                script = str(combine["run"])
+                self.assertIn("--fail-under=", script)
+                self.assertIn("coverage report", script)
 
     def test_frontend_and_e2e_read_the_runtime_vars_override(self) -> None:
         for job_id in ("frontend", "e2e-shard"):

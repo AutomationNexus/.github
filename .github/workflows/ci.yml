@@ -96,6 +96,15 @@ on:
         required: false
         default: ""
         type: string
+      shard-coverage-fail-under:
+        description: >-
+          Minimum combined coverage percentage enforced by the aggregate test/e2e
+          job (0 = report only, no failure). Only used with shard-coverage-path.
+          Sharded callers move their `--cov-fail-under` here and drop it from the
+          per-shard command, so the threshold still gates the whole suite.
+        required: false
+        default: 0
+        type: number
       python-version:
         required: false
         default: "3.11"
@@ -314,10 +323,6 @@ on:
 permissions:
   contents: read
   pull-requests: read
-  # The e2e artifact-mode wait step reads this run's jobs and artifacts through
-  # the Actions API (gh api) to fail fast when the frontend job died and to stop
-  # as soon as spa-dist appears. Everything else only reads contents/PRs.
-  actions: read
 
 defaults:
   run:
@@ -1026,15 +1031,26 @@ jobs:
         run: python -m pip install --quiet coverage
       - name: Combine shard coverage
         if: success() && inputs.shard-coverage-path != ''
+        env:
+          FAIL_UNDER: ${{ inputs.shard-coverage-fail-under }}
         run: |
           shopt -s nullglob
           files=(.coverage.*)
           if [ "${#files[@]}" -eq 0 ]; then
+            if [ "${FAIL_UNDER:-0}" -gt 0 ]; then
+              echo "::error title=Coverage not combined::No .coverage.* data files were downloaded, so the requested --fail-under=${FAIL_UNDER} gate cannot run."
+              exit 1
+            fi
             echo "::warning title=Coverage not combined::No .coverage.* data files were downloaded; nothing to combine."
             exit 0
           fi
           python -m coverage combine
           echo "Combined ${#files[@]} shard coverage file(s) into .coverage."
+          if [ "${FAIL_UNDER:-0}" -gt 0 ]; then
+            python -m coverage report --fail-under="${FAIL_UNDER}"
+          else
+            python -m coverage report
+          fi
 
   integration:
     if: inputs.has-integration && inputs.pip-install-cmd != '' && github.event_name == 'pull_request'
@@ -1117,18 +1133,18 @@ jobs:
       - if: always()
         run: docker rm -f "${CI_MOSQUITTO_CONTAINER:-}" 2>/dev/null || true
 
-  # The e2e body, fanned out over the shard matrix. The `needs: [frontend]`
-  # gate is gone: with spa-build-in-place it was only a serialising gate, and
-  # with the artifact hand-off the bounded wait step below replaces it. The
-  # aggregate `e2e` job keeps the check context.
+  # The e2e body, fanned out over the shard matrix. It keeps `needs: [frontend]`
+  # so legacy artifact mode (`spa-build-in-place: false`) still downloads a
+  # completed spa-dist. Dropping that gate needs caller-wrapper permission and
+  # ordering changes (an Actions API wait), so it is deferred to its own
+  # follow-up PR; do not remove the edge here. The aggregate `e2e` job keeps the
+  # check context.
   e2e-shard:
     if: inputs.has-e2e && github.event_name == 'pull_request'
     name: e2e-shard
     runs-on: ${{ fromJSON(inputs.frontend-runner-labels || vars.CI_FRONTEND_RUNNER_LABELS || inputs.heavy-runner-labels || inputs.runner-labels) }}
-    needs: [shard-plan]
-    # 30 minutes of tests plus up to 20 minutes waiting for the legacy SPA
-    # artifact; the wait exits as soon as the artifact exists.
-    timeout-minutes: 50
+    needs: [shard-plan, frontend]
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -1217,38 +1233,6 @@ jobs:
         name: Build SPA in place (no artifact hand-off)
         working-directory: frontend
         run: npm ci && npm run build
-      # Legacy artifact mode only. This replaces the old `needs: [frontend]`
-      # gate: it starts immediately (e2e shards and frontend now run side by
-      # side), waits at most 20 minutes for spa-dist-<run_id>, and fails fast
-      # when this run's frontend job has already finished unsuccessfully so a
-      # dead frontend does not cost the full wait.
-      - name: Wait for the SPA artifact from the frontend job
-        if: inputs.has-frontend && !inputs.spa-build-in-place
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.run_id }}
-          ARTIFACT_NAME: spa-dist-${{ github.run_id }}
-        run: |
-          deadline=$(( SECONDS + 1200 ))
-          while [ "$SECONDS" -lt "$deadline" ]; do
-            conclusions=$(gh api --paginate \
-              "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs?per_page=100" \
-              --jq '.jobs[] | select(.name == "frontend") | (.conclusion // "")' 2>/dev/null || true)
-            if printf '%s\n' "$conclusions" | grep -Eq '^(failure|cancelled|timed_out|skipped)$'; then
-              echo "::error title=SPA artifact unavailable::The frontend job for this run finished unsuccessfully (${conclusions//$'\n'/, }), so ${ARTIFACT_NAME} will never be uploaded."
-              exit 1
-            fi
-            count=$(gh api \
-              "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts?name=${ARTIFACT_NAME}&per_page=100" \
-              --jq "[.artifacts[] | select(.name == \"${ARTIFACT_NAME}\")] | length" 2>/dev/null || echo 0)
-            if [ "${count:-0}" -gt 0 ]; then
-              echo "SPA artifact ${ARTIFACT_NAME} is available."
-              exit 0
-            fi
-            sleep 10
-          done
-          echo "::error title=SPA artifact timeout::Timed out after 20 minutes waiting for ${ARTIFACT_NAME}."
-          exit 1
       - if: inputs.has-frontend && !inputs.spa-build-in-place
         uses: actions/download-artifact@v8
         with:
@@ -1457,13 +1441,15 @@ jobs:
   e2e:
     name: e2e
     needs: [shard-plan, e2e-shard]
-    # Same skip semantics as the test aggregate: run on a failed shard, skip
-    # when e2e-shard was skipped because e2e is disabled for this caller or the
-    # event is not a PR.
+    # Runs when any e2e shard ran (success/failure/cancelled), and also when
+    # shard-plan itself failed, so a broken shard configuration is red instead
+    # of silently skipped. Otherwise it is skipped exactly like the old single
+    # `e2e` job: e2e disabled for this caller, a non-PR event, or the restored
+    # `needs: [frontend]` gate skipped it because frontend skipped/failed.
     if: >-
       always() && (
         needs.e2e-shard.result != 'skipped' ||
-        (inputs.has-e2e && github.event_name == 'pull_request')
+        (inputs.has-e2e && github.event_name == 'pull_request' && needs.shard-plan.result != 'success')
       )
     runs-on: ${{ fromJSON(inputs.runner-labels) }}
     timeout-minutes: 10
@@ -1541,15 +1527,26 @@ jobs:
         run: python -m pip install --quiet coverage
       - name: Combine shard coverage
         if: success() && inputs.shard-coverage-path != ''
+        env:
+          FAIL_UNDER: ${{ inputs.shard-coverage-fail-under }}
         run: |
           shopt -s nullglob
           files=(.coverage.*)
           if [ "${#files[@]}" -eq 0 ]; then
+            if [ "${FAIL_UNDER:-0}" -gt 0 ]; then
+              echo "::error title=Coverage not combined::No .coverage.* data files were downloaded, so the requested --fail-under=${FAIL_UNDER} gate cannot run."
+              exit 1
+            fi
             echo "::warning title=Coverage not combined::No .coverage.* data files were downloaded; nothing to combine."
             exit 0
           fi
           python -m coverage combine
           echo "Combined ${#files[@]} shard coverage file(s) into .coverage."
+          if [ "${FAIL_UNDER:-0}" -gt 0 ]; then
+            python -m coverage report --fail-under="${FAIL_UNDER}"
+          else
+            python -m coverage report
+          fi
 
   security:
     if: inputs.has-security && github.event_name == 'pull_request'
