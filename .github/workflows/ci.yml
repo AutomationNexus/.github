@@ -1143,7 +1143,12 @@ jobs:
     if: inputs.has-e2e && github.event_name == 'pull_request'
     name: e2e-shard
     runs-on: ${{ fromJSON(inputs.frontend-runner-labels || vars.CI_FRONTEND_RUNNER_LABELS || inputs.heavy-runner-labels || inputs.runner-labels) }}
-    needs: [shard-plan, frontend]
+    # Deliberately no `frontend` gate: e2e and frontend are independent work.
+    # With `spa-build-in-place` e2e builds the SPA itself; otherwise it
+    # downloads the frontend job's artifact, and if that artifact is not there
+    # yet it builds the SPA itself (see the fallback step). The worst case is
+    # one extra build, which costs far less than serialising behind frontend.
+    needs: [shard-plan]
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -1223,7 +1228,9 @@ jobs:
           node-version: ${{ inputs.node-version }}
           cache: npm
           cache-dependency-path: ${{ inputs.e2e-node-cache-dependency-path }}
-      - if: inputs.has-frontend && inputs.spa-build-in-place && !inputs.e2e-has-node
+      # Needed both for the in-place build and for the artifact-mode fallback
+      # build below; `e2e-has-node` already installed Node when it is set.
+      - if: inputs.has-frontend && !inputs.e2e-has-node
         uses: actions/setup-node@v5
         with:
           node-version: ${{ inputs.node-version }}
@@ -1233,11 +1240,28 @@ jobs:
         name: Build SPA in place (no artifact hand-off)
         working-directory: frontend
         run: npm ci && npm run build
+      # Artifact mode with no frontend gate: the frontend job may still be
+      # running, so the download is best effort and the next step builds the
+      # SPA when nothing arrived.
       - if: inputs.has-frontend && !inputs.spa-build-in-place
         uses: actions/download-artifact@v8
+        continue-on-error: true
         with:
           name: spa-dist-${{ github.run_id }}
           path: ${{ inputs.spa-artifact-path }}
+      - if: inputs.has-frontend && !inputs.spa-build-in-place
+        name: Build SPA when the artifact is not available
+        env:
+          SPA_ARTIFACT_PATH: ${{ inputs.spa-artifact-path }}
+        run: |
+          if [ -d "$SPA_ARTIFACT_PATH" ] && [ -n "$(ls -A "$SPA_ARTIFACT_PATH")" ]; then
+            echo "SPA artifact present at ${SPA_ARTIFACT_PATH}; nothing to build."
+            exit 0
+          fi
+          echo "SPA artifact missing; building it in place."
+          (cd frontend && npm ci && npm run build)
+          mkdir -p "$SPA_ARTIFACT_PATH"
+          cp -a frontend/dist/. "$SPA_ARTIFACT_PATH"/
       - name: Install Python deps
         run: ${{ inputs.e2e-pip-install-cmd || inputs.pip-install-cmd }}
       - name: Prepare E2E dependencies
@@ -1444,8 +1468,7 @@ jobs:
     # Runs when any e2e shard ran (success/failure/cancelled), and also when
     # shard-plan itself failed, so a broken shard configuration is red instead
     # of silently skipped. Otherwise it is skipped exactly like the old single
-    # `e2e` job: e2e disabled for this caller, a non-PR event, or the restored
-    # `needs: [frontend]` gate skipped it because frontend skipped/failed.
+    # `e2e` job: e2e disabled for this caller or a non-PR event.
     if: >-
       always() && (
         needs.e2e-shard.result != 'skipped' ||
