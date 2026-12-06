@@ -154,6 +154,16 @@ on:
         required: false
         default: ""
         type: string
+      pyright-setup-cmd:
+        description: >-
+          Optional command run in quick-checks immediately before `python -m pyright`
+          (only when pyright-version is set), e.g. installing the project's runtime
+          dependencies so type checking resolves third-party imports. Quick-checks
+          otherwise installs lint tooling only, so a project that imports installed
+          packages needs this to keep pyright's baseline meaningful. Empty by default.
+        required: false
+        default: ""
+        type: string
       test-cmd:
         description: "Full pytest command (empty → test job skipped)"
         required: false
@@ -601,7 +611,9 @@ jobs:
         run: ruff check ${{ inputs.lint-paths }}
       - name: Type check (pyright)
         if: inputs.pyright-version != ''
-        run: python -m pyright
+        run: |
+          ${{ inputs.pyright-setup-cmd }}
+          python -m pyright
       - if: inputs.has-yaml-lint
         run: yamllint .
       - if: inputs.has-shellcheck
