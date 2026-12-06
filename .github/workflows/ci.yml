@@ -63,6 +63,39 @@ on:
         required: false
         default: ""
         type: string
+      # ── Sharding ─────────────────────────────────────────────────────────────
+      test-shards:
+        description: >-
+          Number of parallel shards for the test job (1-8; default 1 = unchanged).
+          Every shard exports CI_SHARD_INDEX (1-based) and CI_SHARD_TOTAL to
+          $GITHUB_ENV before test-cmd, so a caller's command can select its slice.
+          The aggregate `test` job keeps the `ci / test` check name. The count is
+          resolved at run time from the caller repository's CI_TEST_SHARDS Actions
+          variable when that is set, and that wins over this input.
+        required: false
+        default: 1
+        type: number
+      e2e-shards:
+        description: >-
+          Number of parallel shards for the e2e job (1-8; default 1 = unchanged).
+          Every shard exports CI_SHARD_INDEX (1-based) and CI_SHARD_TOTAL to
+          $GITHUB_ENV before e2e-cmd. The aggregate `e2e` job keeps the `ci / e2e`
+          check name. The count is resolved at run time from the caller
+          repository's CI_E2E_SHARDS Actions variable when that is set, and that
+          wins over this input.
+        required: false
+        default: 1
+        type: number
+      shard-coverage-path:
+        description: >-
+          Optional coverage data files produced by every test/e2e shard in
+          coverage.py parallel format (e.g. ".coverage.*"). When set, each shard
+          stores them under a shard-suffixed artifact (honouring artifact-store),
+          and the aggregate job downloads them all and runs `python -m coverage
+          combine`. Empty (default) adds no steps at all.
+        required: false
+        default: ""
+        type: string
       python-version:
         required: false
         default: "3.11"
@@ -281,6 +314,10 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  # The e2e artifact-mode wait step reads this run's jobs and artifacts through
+  # the Actions API (gh api) to fail fast when the frontend job died and to stop
+  # as soon as spa-dist appears. Everything else only reads contents/PRs.
+  actions: read
 
 defaults:
   run:
@@ -634,10 +671,65 @@ jobs:
             echo "No test-standards script — OK."
           fi
 
+  # Resolves the shard counts once, at run time, so a stacked/wave branch gets a
+  # new count without a wrapper commit: the caller repo's CI_TEST_SHARDS /
+  # CI_E2E_SHARDS Actions variables win over the test-shards / e2e-shards inputs.
+  # A tiny light-pool job (~5 s); the matrices and the aggregates key off its
+  # validated outputs. Runs only on PRs, like every other check job here.
+  shard-plan:
+    name: shard-plan
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ fromJSON(inputs.runner-labels) }}
+    timeout-minutes: 5
+    outputs:
+      test-matrix: ${{ steps.plan.outputs.test-matrix }}
+      test-total: ${{ steps.plan.outputs.test-total }}
+      e2e-matrix: ${{ steps.plan.outputs.e2e-matrix }}
+      e2e-total: ${{ steps.plan.outputs.e2e-total }}
+    steps:
+      - name: Resolve and validate the shard counts
+        id: plan
+        env:
+          CI_TEST_SHARDS: ${{ vars.CI_TEST_SHARDS }}
+          TEST_SHARDS_INPUT: ${{ inputs.test-shards }}
+          CI_E2E_SHARDS: ${{ vars.CI_E2E_SHARDS }}
+          E2E_SHARDS_INPUT: ${{ inputs.e2e-shards }}
+        run: |
+          set -euo pipefail
+          resolve() {
+            local label="$1" raw="$2"
+            # Tolerate a numeric input serialised as "2.0".
+            raw="${raw%.0}"
+            if ! [[ "$raw" =~ ^[0-9]+$ ]]; then
+              echo "::error title=Invalid shard count::${label} must be a whole number between 1 and 8 (got '${raw}')."
+              exit 1
+            fi
+            if [ "$raw" -lt 1 ] || [ "$raw" -gt 8 ]; then
+              echo "::error title=Invalid shard count::${label} must be between 1 and 8 (got '${raw}')."
+              exit 1
+            fi
+            printf '%s' "$raw"
+          }
+          test_total=$(resolve "test shards (vars.CI_TEST_SHARDS or test-shards)" "${CI_TEST_SHARDS:-$TEST_SHARDS_INPUT}")
+          e2e_total=$(resolve "e2e shards (vars.CI_E2E_SHARDS or e2e-shards)" "${CI_E2E_SHARDS:-$E2E_SHARDS_INPUT}")
+          test_matrix=$(seq -s, 1 "$test_total")
+          e2e_matrix=$(seq -s, 1 "$e2e_total")
+          {
+            echo "test-total=${test_total}"
+            echo "e2e-total=${e2e_total}"
+            echo "test-matrix=[${test_matrix}]"
+            echo "e2e-matrix=[${e2e_matrix}]"
+          } >> "$GITHUB_OUTPUT"
+          echo "Shard plan: test=${test_total} (${test_matrix}), e2e=${e2e_total} (${e2e_matrix})"
+
   frontend:
     if: inputs.has-frontend && github.event_name == 'pull_request'
     name: frontend
-    runs-on: ${{ fromJSON(inputs.frontend-runner-labels || inputs.heavy-runner-labels || inputs.runner-labels) }}
+    # vars.CI_FRONTEND_RUNNER_LABELS is the runtime override: it reaches every PR
+    # (including stacked/wave branches) without a wrapper commit, because the
+    # shared workflow is fetched from @v1 at run start while the wrapper lives in
+    # the branch.
+    runs-on: ${{ fromJSON(inputs.frontend-runner-labels || vars.CI_FRONTEND_RUNNER_LABELS || inputs.heavy-runner-labels || inputs.runner-labels) }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
@@ -662,11 +754,20 @@ jobs:
           path: ${{ inputs.spa-artifact-path }}
           retention-days: 1
 
-  test:
-    name: test
+  # The test body, fanned out over the shard matrix. The aggregate `test` job
+  # below carries the check context; this job is an implementation detail.
+  test-shard:
+    name: test-shard
     if: inputs.pip-install-cmd != '' && inputs.test-cmd != '' && github.event_name == 'pull_request'
+    needs: [shard-plan]
     runs-on: ${{ fromJSON(inputs.heavy-runner-labels || inputs.runner-labels) }}
     timeout-minutes: 25
+    strategy:
+      # Every shard runs even if one fails, so the aggregate reports the real
+      # result instead of a partial one.
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.shard-plan.outputs.test-matrix) }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -751,12 +852,189 @@ jobs:
         with:
           name: spa-dist-${{ github.run_id }}
           path: ${{ inputs.spa-artifact-path }}
+      # Consumed by a caller's test-cmd (pytest-split, Playwright --shard, ...).
+      # With one shard these are 1/1, which is the unsharded suite.
+      - name: Export shard environment
+        run: |
+          echo "CI_SHARD_INDEX=${{ matrix.shard }}" >> "$GITHUB_ENV"
+          echo "CI_SHARD_TOTAL=${{ needs.shard-plan.outputs.test-total }}" >> "$GITHUB_ENV"
       - if: inputs.pre-test-cmd != ''
         run: ${{ inputs.pre-test-cmd }}
       - run: ${{ inputs.pip-install-cmd }}
       - run: ${{ inputs.test-cmd }}
       - if: always() && inputs.post-test-cmd != ''
         run: ${{ inputs.post-test-cmd }}
+      # Optional coverage hand-off. Inert unless shard-coverage-path is set: a
+      # caller whose suite writes .coverage.* files lets the aggregate combine
+      # them and enforce its threshold once, instead of per shard.
+      - name: Detect shard coverage artifact store
+        id: coverage-store
+        if: always() && inputs.shard-coverage-path != ''
+        continue-on-error: true
+        env:
+          ARTIFACT_STORE: ${{ inputs.artifact-store }}
+        run: |
+          case "${ARTIFACT_STORE,,}" in
+            github) kind=github ;;
+            self-hosted) kind=self-hosted ;;
+            auto) if [ -n "${CI_S3_ENDPOINT:-}" ]; then kind=self-hosted; else kind=github; fi ;;
+            *)
+              echo "::warning title=Invalid artifact-store::artifact-store must be github, self-hosted or auto (got '${ARTIFACT_STORE}'); shard coverage uses the GitHub store."
+              kind=github ;;
+          esac
+          echo "kind=${kind}" >> "$GITHUB_OUTPUT"
+      - name: Store shard coverage on the self-hosted artifact store
+        if: always() && inputs.shard-coverage-path != '' && steps.coverage-store.outputs.kind == 'self-hosted'
+        continue-on-error: true
+        env:
+          ARTIFACT_NAME: test-shard-coverage-${{ matrix.shard }}
+          ARTIFACT_PATH: ${{ inputs.shard-coverage-path }}
+        run: |
+          if ! command -v rclone >/dev/null 2>&1; then
+            echo "::warning title=Shard coverage not stored::rclone is not installed on this runner; ${ARTIFACT_NAME} was not stored."
+            exit 0
+          fi
+          if [ -z "${CI_S3_ENDPOINT:-}" ] || [ -z "${CI_S3_ACCESS_KEY:-}" ] || [ -z "${CI_S3_SECRET_KEY:-}" ]; then
+            echo "::warning title=Shard coverage not stored::CI_S3_ENDPOINT, CI_S3_ACCESS_KEY or CI_S3_SECRET_KEY is not set on this runner; ${ARTIFACT_NAME} was not stored."
+            exit 0
+          fi
+          echo "::add-mask::${CI_S3_ACCESS_KEY}"
+          echo "::add-mask::${CI_S3_SECRET_KEY}"
+          shopt -s nullglob
+          IFS=$'\n'
+          sources=()
+          while IFS= read -r pattern; do
+            if [ -z "$pattern" ]; then continue; fi
+            # shellcheck disable=SC2206
+            matches=( $pattern )
+            for m in "${matches[@]}"; do
+              if [ -e "$m" ]; then sources+=( "$m" ); fi
+            done
+          done <<< "$ARTIFACT_PATH"
+          if [ "${#sources[@]}" -eq 0 ]; then
+            echo "::warning title=Nothing to store::No files matched '${ARTIFACT_PATH}' for ${ARTIFACT_NAME}."
+            exit 0
+          fi
+          dest="${CI_S3_BUCKET:-ci-artifacts}/reports/${GITHUB_REPOSITORY#*/}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/test-shard-coverage/${ARTIFACT_NAME}/"
+          for src in "${sources[@]}"; do
+            RCLONE_S3_PROVIDER=Other \
+            RCLONE_S3_ENDPOINT="$CI_S3_ENDPOINT" \
+            RCLONE_S3_ACCESS_KEY_ID="$CI_S3_ACCESS_KEY" \
+            RCLONE_S3_SECRET_ACCESS_KEY="$CI_S3_SECRET_KEY" \
+            RCLONE_S3_REGION="${CI_S3_REGION:-garage}" \
+            RCLONE_S3_FORCE_PATH_STYLE=true \
+            RCLONE_S3_NO_CHECK_BUCKET=true \
+              rclone copy --no-traverse "$src" ":s3:${dest}"
+          done
+      - name: Upload shard coverage
+        if: always() && inputs.shard-coverage-path != '' && steps.coverage-store.outputs.kind != 'self-hosted'
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with:
+          name: test-shard-coverage-${{ matrix.shard }}
+          path: ${{ inputs.shard-coverage-path }}
+          retention-days: 1
+          if-no-files-found: warn
+
+  # Aggregate check that keeps the `ci / test` context every ruleset and
+  # auto-merge.yml key on. A no-op job on the light pool; the work is above.
+  test:
+    name: test
+    needs: [shard-plan, test-shard]
+    # `always()` so a failed shard still produces a red `ci / test`, but keep the
+    # old result when test-shard was skipped because its own `if` excluded this
+    # event/configuration (no test command, or a push event): the aggregate is
+    # then skipped too, exactly as the old single `test` job was.
+    if: >-
+      always() && (
+        needs.test-shard.result != 'skipped' ||
+        (inputs.pip-install-cmd != '' && inputs.test-cmd != '' && github.event_name == 'pull_request')
+      )
+    runs-on: ${{ fromJSON(inputs.runner-labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Require every test shard to succeed
+        run: |
+          result="${{ needs.test-shard.result }}"
+          if [ "$result" != "success" ]; then
+            echo "::error title=Test shards failed::Every test shard must succeed; test-shard finished '${result}'."
+            exit 1
+          fi
+          echo "All test shards succeeded."
+      - name: Check out for coverage configuration
+        if: success() && inputs.shard-coverage-path != ''
+        uses: actions/checkout@v6
+      - name: Detect shard coverage artifact store
+        id: coverage-store
+        if: always() && inputs.shard-coverage-path != ''
+        continue-on-error: true
+        env:
+          ARTIFACT_STORE: ${{ inputs.artifact-store }}
+        run: |
+          case "${ARTIFACT_STORE,,}" in
+            github) kind=github ;;
+            self-hosted) kind=self-hosted ;;
+            auto) if [ -n "${CI_S3_ENDPOINT:-}" ]; then kind=self-hosted; else kind=github; fi ;;
+            *)
+              echo "::warning title=Invalid artifact-store::artifact-store must be github, self-hosted or auto (got '${ARTIFACT_STORE}'); shard coverage uses the GitHub store."
+              kind=github ;;
+          esac
+          echo "kind=${kind}" >> "$GITHUB_OUTPUT"
+      - name: Download shard coverage artifacts
+        if: success() && inputs.shard-coverage-path != '' && steps.coverage-store.outputs.kind != 'self-hosted'
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: test-shard-coverage-*
+          path: .
+          merge-multiple: true
+      - name: Download shard coverage from the self-hosted store
+        if: success() && inputs.shard-coverage-path != '' && steps.coverage-store.outputs.kind == 'self-hosted'
+        continue-on-error: true
+        env:
+          TOTAL: ${{ needs.shard-plan.outputs.test-total }}
+        run: |
+          if ! command -v rclone >/dev/null 2>&1; then
+            echo "::warning title=Coverage not combined::rclone is not installed on this runner; shard coverage was not downloaded."
+            exit 0
+          fi
+          if [ -z "${CI_S3_ENDPOINT:-}" ] || [ -z "${CI_S3_ACCESS_KEY:-}" ] || [ -z "${CI_S3_SECRET_KEY:-}" ]; then
+            echo "::warning title=Coverage not combined::CI_S3_ENDPOINT, CI_S3_ACCESS_KEY or CI_S3_SECRET_KEY is not set on this runner; shard coverage was not downloaded."
+            exit 0
+          fi
+          echo "::add-mask::${CI_S3_ACCESS_KEY}"
+          echo "::add-mask::${CI_S3_SECRET_KEY}"
+          base="${CI_S3_BUCKET:-ci-artifacts}/reports/${GITHUB_REPOSITORY#*/}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/test-shard-coverage"
+          for i in $(seq 1 "${TOTAL:-1}"); do
+            RCLONE_S3_PROVIDER=Other \
+            RCLONE_S3_ENDPOINT="$CI_S3_ENDPOINT" \
+            RCLONE_S3_ACCESS_KEY_ID="$CI_S3_ACCESS_KEY" \
+            RCLONE_S3_SECRET_ACCESS_KEY="$CI_S3_SECRET_KEY" \
+            RCLONE_S3_REGION="${CI_S3_REGION:-garage}" \
+            RCLONE_S3_FORCE_PATH_STYLE=true \
+            RCLONE_S3_NO_CHECK_BUCKET=true \
+              rclone copy ":s3:${base}/test-shard-coverage-${i}/" "." \
+              || echo "::warning title=Coverage not downloaded::Shard ${i} coverage was not found on the self-hosted store."
+          done
+      - name: Set up Python for coverage combine
+        if: success() && inputs.shard-coverage-path != ''
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Install coverage
+        if: success() && inputs.shard-coverage-path != ''
+        run: python -m pip install --quiet coverage
+      - name: Combine shard coverage
+        if: success() && inputs.shard-coverage-path != ''
+        run: |
+          shopt -s nullglob
+          files=(.coverage.*)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::warning title=Coverage not combined::No .coverage.* data files were downloaded; nothing to combine."
+            exit 0
+          fi
+          python -m coverage combine
+          echo "Combined ${#files[@]} shard coverage file(s) into .coverage."
 
   integration:
     if: inputs.has-integration && inputs.pip-install-cmd != '' && github.event_name == 'pull_request'
@@ -839,12 +1117,22 @@ jobs:
       - if: always()
         run: docker rm -f "${CI_MOSQUITTO_CONTAINER:-}" 2>/dev/null || true
 
-  e2e:
+  # The e2e body, fanned out over the shard matrix. The `needs: [frontend]`
+  # gate is gone: with spa-build-in-place it was only a serialising gate, and
+  # with the artifact hand-off the bounded wait step below replaces it. The
+  # aggregate `e2e` job keeps the check context.
+  e2e-shard:
     if: inputs.has-e2e && github.event_name == 'pull_request'
-    name: e2e
-    runs-on: ${{ fromJSON(inputs.frontend-runner-labels || inputs.heavy-runner-labels || inputs.runner-labels) }}
-    needs: [frontend]
-    timeout-minutes: 30
+    name: e2e-shard
+    runs-on: ${{ fromJSON(inputs.frontend-runner-labels || vars.CI_FRONTEND_RUNNER_LABELS || inputs.heavy-runner-labels || inputs.runner-labels) }}
+    needs: [shard-plan]
+    # 30 minutes of tests plus up to 20 minutes waiting for the legacy SPA
+    # artifact; the wait exits as soon as the artifact exists.
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.shard-plan.outputs.e2e-matrix) }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -929,6 +1217,38 @@ jobs:
         name: Build SPA in place (no artifact hand-off)
         working-directory: frontend
         run: npm ci && npm run build
+      # Legacy artifact mode only. This replaces the old `needs: [frontend]`
+      # gate: it starts immediately (e2e shards and frontend now run side by
+      # side), waits at most 20 minutes for spa-dist-<run_id>, and fails fast
+      # when this run's frontend job has already finished unsuccessfully so a
+      # dead frontend does not cost the full wait.
+      - name: Wait for the SPA artifact from the frontend job
+        if: inputs.has-frontend && !inputs.spa-build-in-place
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          ARTIFACT_NAME: spa-dist-${{ github.run_id }}
+        run: |
+          deadline=$(( SECONDS + 1200 ))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            conclusions=$(gh api --paginate \
+              "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "frontend") | (.conclusion // "")' 2>/dev/null || true)
+            if printf '%s\n' "$conclusions" | grep -Eq '^(failure|cancelled|timed_out|skipped)$'; then
+              echo "::error title=SPA artifact unavailable::The frontend job for this run finished unsuccessfully (${conclusions//$'\n'/, }), so ${ARTIFACT_NAME} will never be uploaded."
+              exit 1
+            fi
+            count=$(gh api \
+              "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts?name=${ARTIFACT_NAME}&per_page=100" \
+              --jq "[.artifacts[] | select(.name == \"${ARTIFACT_NAME}\")] | length" 2>/dev/null || echo 0)
+            if [ "${count:-0}" -gt 0 ]; then
+              echo "SPA artifact ${ARTIFACT_NAME} is available."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error title=SPA artifact timeout::Timed out after 20 minutes waiting for ${ARTIFACT_NAME}."
+          exit 1
       - if: inputs.has-frontend && !inputs.spa-build-in-place
         uses: actions/download-artifact@v8
         with:
@@ -943,6 +1263,12 @@ jobs:
       - name: Install Playwright Chromium
         working-directory: ${{ inputs.e2e-working-dir || '.' }}
         run: ${{ inputs.e2e-playwright-install-cmd }}
+      # Consumed by a caller's e2e-cmd (Playwright --shard, pytest-split, ...).
+      # With one shard these are 1/1, which is the unsharded suite.
+      - name: Export shard environment
+        run: |
+          echo "CI_SHARD_INDEX=${{ matrix.shard }}" >> "$GITHUB_ENV"
+          echo "CI_SHARD_TOTAL=${{ needs.shard-plan.outputs.e2e-total }}" >> "$GITHUB_ENV"
       - name: Run E2E tests
         working-directory: ${{ inputs.e2e-working-dir || '.' }}
         env:
@@ -972,7 +1298,9 @@ jobs:
         continue-on-error: true
         env:
           ARTIFACT_STORE: ${{ inputs.artifact-store }}
-          ARTIFACT_NAME: e2e-report-${{ github.run_id }}-${{ github.run_attempt }}
+          # Suffixed only when there is more than one shard, so a single-shard
+          # caller keeps the exact artifact name it had before sharding.
+          ARTIFACT_NAME: "e2e-report-${{ github.run_id }}-${{ github.run_attempt }}${{ needs.shard-plan.outputs.e2e-total != '1' && format('-shard-{0}', matrix.shard) || '' }}"
           ARTIFACT_PATH: ${{ inputs.e2e-report-path }}
           IF_NO_FILES_FOUND: ignore
         run: |
@@ -1048,10 +1376,180 @@ jobs:
         uses: actions/upload-artifact@v7
         continue-on-error: true
         with:
-          name: e2e-report-${{ github.run_id }}-${{ github.run_attempt }}
+          name: "e2e-report-${{ github.run_id }}-${{ github.run_attempt }}${{ needs.shard-plan.outputs.e2e-total != '1' && format('-shard-{0}', matrix.shard) || '' }}"
           path: ${{ inputs.e2e-report-path }}
           retention-days: ${{ inputs.e2e-report-retention-days }}
           if-no-files-found: ignore
+      # Optional coverage hand-off, same contract as the test job: inert unless
+      # shard-coverage-path is set.
+      - name: Detect shard coverage artifact store
+        id: coverage-store
+        if: always() && inputs.shard-coverage-path != ''
+        continue-on-error: true
+        env:
+          ARTIFACT_STORE: ${{ inputs.artifact-store }}
+        run: |
+          case "${ARTIFACT_STORE,,}" in
+            github) kind=github ;;
+            self-hosted) kind=self-hosted ;;
+            auto) if [ -n "${CI_S3_ENDPOINT:-}" ]; then kind=self-hosted; else kind=github; fi ;;
+            *)
+              echo "::warning title=Invalid artifact-store::artifact-store must be github, self-hosted or auto (got '${ARTIFACT_STORE}'); shard coverage uses the GitHub store."
+              kind=github ;;
+          esac
+          echo "kind=${kind}" >> "$GITHUB_OUTPUT"
+      - name: Store shard coverage on the self-hosted artifact store
+        if: always() && inputs.shard-coverage-path != '' && steps.coverage-store.outputs.kind == 'self-hosted'
+        continue-on-error: true
+        env:
+          ARTIFACT_NAME: e2e-shard-coverage-${{ matrix.shard }}
+          ARTIFACT_PATH: ${{ inputs.shard-coverage-path }}
+        run: |
+          if ! command -v rclone >/dev/null 2>&1; then
+            echo "::warning title=Shard coverage not stored::rclone is not installed on this runner; ${ARTIFACT_NAME} was not stored."
+            exit 0
+          fi
+          if [ -z "${CI_S3_ENDPOINT:-}" ] || [ -z "${CI_S3_ACCESS_KEY:-}" ] || [ -z "${CI_S3_SECRET_KEY:-}" ]; then
+            echo "::warning title=Shard coverage not stored::CI_S3_ENDPOINT, CI_S3_ACCESS_KEY or CI_S3_SECRET_KEY is not set on this runner; ${ARTIFACT_NAME} was not stored."
+            exit 0
+          fi
+          echo "::add-mask::${CI_S3_ACCESS_KEY}"
+          echo "::add-mask::${CI_S3_SECRET_KEY}"
+          shopt -s nullglob
+          IFS=$'\n'
+          sources=()
+          while IFS= read -r pattern; do
+            if [ -z "$pattern" ]; then continue; fi
+            # shellcheck disable=SC2206
+            matches=( $pattern )
+            for m in "${matches[@]}"; do
+              if [ -e "$m" ]; then sources+=( "$m" ); fi
+            done
+          done <<< "$ARTIFACT_PATH"
+          if [ "${#sources[@]}" -eq 0 ]; then
+            echo "::warning title=Nothing to store::No files matched '${ARTIFACT_PATH}' for ${ARTIFACT_NAME}."
+            exit 0
+          fi
+          dest="${CI_S3_BUCKET:-ci-artifacts}/reports/${GITHUB_REPOSITORY#*/}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/e2e-shard-coverage/${ARTIFACT_NAME}/"
+          for src in "${sources[@]}"; do
+            RCLONE_S3_PROVIDER=Other \
+            RCLONE_S3_ENDPOINT="$CI_S3_ENDPOINT" \
+            RCLONE_S3_ACCESS_KEY_ID="$CI_S3_ACCESS_KEY" \
+            RCLONE_S3_SECRET_ACCESS_KEY="$CI_S3_SECRET_KEY" \
+            RCLONE_S3_REGION="${CI_S3_REGION:-garage}" \
+            RCLONE_S3_FORCE_PATH_STYLE=true \
+            RCLONE_S3_NO_CHECK_BUCKET=true \
+              rclone copy --no-traverse "$src" ":s3:${dest}"
+          done
+      - name: Upload shard coverage
+        if: always() && inputs.shard-coverage-path != '' && steps.coverage-store.outputs.kind != 'self-hosted'
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with:
+          name: e2e-shard-coverage-${{ matrix.shard }}
+          path: ${{ inputs.shard-coverage-path }}
+          retention-days: 1
+          if-no-files-found: warn
+
+  # Aggregate check that keeps the `ci / e2e` context every ruleset and
+  # auto-merge.yml key on. It is also the single entry point a future job would
+  # put in `needs:` — the same shape the old `frontend -> e2e` gate gave.
+  e2e:
+    name: e2e
+    needs: [shard-plan, e2e-shard]
+    # Same skip semantics as the test aggregate: run on a failed shard, skip
+    # when e2e-shard was skipped because e2e is disabled for this caller or the
+    # event is not a PR.
+    if: >-
+      always() && (
+        needs.e2e-shard.result != 'skipped' ||
+        (inputs.has-e2e && github.event_name == 'pull_request')
+      )
+    runs-on: ${{ fromJSON(inputs.runner-labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Require every e2e shard to succeed
+        run: |
+          result="${{ needs.e2e-shard.result }}"
+          if [ "$result" != "success" ]; then
+            echo "::error title=E2E shards failed::Every e2e shard must succeed; e2e-shard finished '${result}'."
+            exit 1
+          fi
+          echo "All e2e shards succeeded."
+      - name: Check out for coverage configuration
+        if: success() && inputs.shard-coverage-path != ''
+        uses: actions/checkout@v6
+      - name: Detect shard coverage artifact store
+        id: coverage-store
+        if: always() && inputs.shard-coverage-path != ''
+        continue-on-error: true
+        env:
+          ARTIFACT_STORE: ${{ inputs.artifact-store }}
+        run: |
+          case "${ARTIFACT_STORE,,}" in
+            github) kind=github ;;
+            self-hosted) kind=self-hosted ;;
+            auto) if [ -n "${CI_S3_ENDPOINT:-}" ]; then kind=self-hosted; else kind=github; fi ;;
+            *)
+              echo "::warning title=Invalid artifact-store::artifact-store must be github, self-hosted or auto (got '${ARTIFACT_STORE}'); shard coverage uses the GitHub store."
+              kind=github ;;
+          esac
+          echo "kind=${kind}" >> "$GITHUB_OUTPUT"
+      - name: Download shard coverage artifacts
+        if: success() && inputs.shard-coverage-path != '' && steps.coverage-store.outputs.kind != 'self-hosted'
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: e2e-shard-coverage-*
+          path: .
+          merge-multiple: true
+      - name: Download shard coverage from the self-hosted store
+        if: success() && inputs.shard-coverage-path != '' && steps.coverage-store.outputs.kind == 'self-hosted'
+        continue-on-error: true
+        env:
+          TOTAL: ${{ needs.shard-plan.outputs.e2e-total }}
+        run: |
+          if ! command -v rclone >/dev/null 2>&1; then
+            echo "::warning title=Coverage not combined::rclone is not installed on this runner; shard coverage was not downloaded."
+            exit 0
+          fi
+          if [ -z "${CI_S3_ENDPOINT:-}" ] || [ -z "${CI_S3_ACCESS_KEY:-}" ] || [ -z "${CI_S3_SECRET_KEY:-}" ]; then
+            echo "::warning title=Coverage not combined::CI_S3_ENDPOINT, CI_S3_ACCESS_KEY or CI_S3_SECRET_KEY is not set on this runner; shard coverage was not downloaded."
+            exit 0
+          fi
+          echo "::add-mask::${CI_S3_ACCESS_KEY}"
+          echo "::add-mask::${CI_S3_SECRET_KEY}"
+          base="${CI_S3_BUCKET:-ci-artifacts}/reports/${GITHUB_REPOSITORY#*/}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/e2e-shard-coverage"
+          for i in $(seq 1 "${TOTAL:-1}"); do
+            RCLONE_S3_PROVIDER=Other \
+            RCLONE_S3_ENDPOINT="$CI_S3_ENDPOINT" \
+            RCLONE_S3_ACCESS_KEY_ID="$CI_S3_ACCESS_KEY" \
+            RCLONE_S3_SECRET_ACCESS_KEY="$CI_S3_SECRET_KEY" \
+            RCLONE_S3_REGION="${CI_S3_REGION:-garage}" \
+            RCLONE_S3_FORCE_PATH_STYLE=true \
+            RCLONE_S3_NO_CHECK_BUCKET=true \
+              rclone copy ":s3:${base}/e2e-shard-coverage-${i}/" "." \
+              || echo "::warning title=Coverage not downloaded::Shard ${i} coverage was not found on the self-hosted store."
+          done
+      - name: Set up Python for coverage combine
+        if: success() && inputs.shard-coverage-path != ''
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Install coverage
+        if: success() && inputs.shard-coverage-path != ''
+        run: python -m pip install --quiet coverage
+      - name: Combine shard coverage
+        if: success() && inputs.shard-coverage-path != ''
+        run: |
+          shopt -s nullglob
+          files=(.coverage.*)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::warning title=Coverage not combined::No .coverage.* data files were downloaded; nothing to combine."
+            exit 0
+          fi
+          python -m coverage combine
+          echo "Combined ${#files[@]} shard coverage file(s) into .coverage."
 
   security:
     if: inputs.has-security && github.event_name == 'pull_request'

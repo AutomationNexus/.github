@@ -159,5 +159,56 @@ class PythonBundles(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-2000:])
 
 
+class SharedCiShardingContract(unittest.TestCase):
+    """The Phase-2 ci.yml contract: vars overrides, shard matrices, aggregates."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.doc = load_yaml(SHARED_WORKFLOWS / "ci.yml")
+        cls.jobs = cls.doc["jobs"]
+        cls.inputs = triggers(cls.doc)["workflow_call"]["inputs"]
+
+    def test_shard_inputs_keep_their_defaults(self) -> None:
+        for name in ("test-shards", "e2e-shards"):
+            with self.subTest(input=name):
+                self.assertEqual(self.inputs[name]["type"], "number")
+                self.assertEqual(self.inputs[name]["default"], 1)
+        self.assertEqual(self.inputs["shard-coverage-path"]["default"], "")
+
+    def test_aggregates_keep_the_check_contexts(self) -> None:
+        # Rulesets and auto-merge.yml key on `ci / test` and `ci / e2e`.
+        for name, matrix_job in (("test", "test-shard"), ("e2e", "e2e-shard")):
+            with self.subTest(job=name):
+                job = self.jobs[name]
+                self.assertEqual(job["name"], name)
+                self.assertIn(matrix_job, job["needs"])
+                self.assertIn("always()", str(job["if"]))
+                self.assertIn(f"needs.{matrix_job}.result", str(job["if"]))
+                self.assertIn("fromJSON(inputs.runner-labels)", str(job["runs-on"]))
+
+    def test_matrix_jobs_fan_out_from_shard_plan(self) -> None:
+        self.assertIn("shard-plan", self.jobs)
+        for job_id, output in (("test-shard", "test-matrix"), ("e2e-shard", "e2e-matrix")):
+            with self.subTest(job=job_id):
+                job = self.jobs[job_id]
+                self.assertEqual(job["needs"], ["shard-plan"])
+                self.assertEqual(job["strategy"]["fail-fast"], False)
+                self.assertIn(f"needs.shard-plan.outputs.{output}", str(job["strategy"]["matrix"]))
+
+    def test_frontend_gate_is_gone_and_legacy_mode_waits(self) -> None:
+        e2e = self.jobs["e2e-shard"]
+        self.assertNotIn("frontend", e2e.get("needs", []))
+        step_names = [step.get("name", "") for step in e2e["steps"]]
+        wait = next(i for i, name in enumerate(step_names) if name == "Wait for the SPA artifact from the frontend job")
+        download = next(i for i, step in enumerate(e2e["steps"]) if str(step.get("uses", "")).startswith("actions/download-artifact"))
+        self.assertLess(wait, download, "the bounded wait must run before the artifact download")
+        self.assertIn("gh api", "\n".join(str(step.get("run", "")) for step in e2e["steps"]))
+
+    def test_frontend_and_e2e_read_the_runtime_vars_override(self) -> None:
+        for job_id in ("frontend", "e2e-shard"):
+            with self.subTest(job=job_id):
+                self.assertIn("vars.CI_FRONTEND_RUNNER_LABELS", str(self.jobs[job_id]["runs-on"]))
+
+
 if __name__ == "__main__":
     unittest.main()
