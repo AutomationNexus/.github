@@ -47,6 +47,11 @@ sharded caller also shows `ci / test-shard (n)` / `ci / e2e-shard (n)`. The gati
 stay `ci / test` and `ci / e2e` — those are the aggregate jobs, and rulesets and
 `auto-merge.yml` should reference only them.
 
+`e2e` no longer waits on `frontend`. With `spa-build-in-place` it builds the SPA itself;
+otherwise it downloads the frontend job's artifact (best effort) and builds the SPA itself
+when the artifact is not there yet. The two jobs now run in parallel and `ci / frontend`
+still reports vitest/typecheck/build on its own.
+
 ### Build cache, scan, e2e and artifact-store inputs
 
 Every input below defaults to the behaviour that existed before it, unless the table says otherwise.

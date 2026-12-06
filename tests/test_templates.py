@@ -194,7 +194,7 @@ class SharedCiShardingContract(unittest.TestCase):
         self.assertIn("shard-plan", self.jobs)
         expected_needs = {
             "test-shard": ["shard-plan"],
-            "e2e-shard": ["shard-plan", "frontend"],
+            "e2e-shard": ["shard-plan"],
         }
         for job_id, output in (("test-shard", "test-matrix"), ("e2e-shard", "e2e-matrix")):
             with self.subTest(job=job_id):
@@ -203,14 +203,22 @@ class SharedCiShardingContract(unittest.TestCase):
                 self.assertEqual(job["strategy"]["fail-fast"], False)
                 self.assertIn(f"needs.shard-plan.outputs.{output}", str(job["strategy"]["matrix"]))
 
-    def test_e2e_keeps_the_frontend_gate(self) -> None:
-        # Dropping `needs: [frontend]` is deferred to its own follow-up PR: a
-        # called workflow cannot elevate caller permissions, so an Actions API
-        # wait would 403 for callers that grant only contents/pull-requests.
+    def test_e2e_is_not_gated_on_frontend(self) -> None:
+        # e2e must not serialise behind frontend. In-place callers build the
+        # SPA themselves; artifact-mode callers download the artifact (best
+        # effort) and build the SPA when it is not there yet. No Actions API
+        # wait, so no extra caller permission is needed.
         e2e = self.jobs["e2e-shard"]
-        self.assertIn("frontend", e2e["needs"])
-        step_names = [step.get("name", "") for step in e2e["steps"]]
-        self.assertNotIn("Wait for the SPA artifact from the frontend job", step_names)
+        self.assertNotIn("frontend", e2e["needs"])
+        steps = {step.get("name", ""): step for step in e2e["steps"]}
+        fallback = steps["Build SPA when the artifact is not available"]
+        self.assertIn("!inputs.spa-build-in-place", str(fallback["if"]))
+        self.assertIn("npm ci && npm run build", str(fallback["run"]))
+        download = next(
+            step for step in e2e["steps"]
+            if str(step.get("uses", "")).startswith("actions/download-artifact")
+        )
+        self.assertTrue(download.get("continue-on-error", False))
         self.assertNotIn("gh api", "\n".join(str(step.get("run", "")) for step in e2e["steps"]))
         self.assertNotIn("actions", self.doc["permissions"])
 
