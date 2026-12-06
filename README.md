@@ -6,7 +6,7 @@ Org-wide GitHub Actions reusable workflows, repo templates, and shared config fo
 
 | Workflow | Purpose | Key inputs / secrets |
 |----------|---------|----------------------|
-| `ci.yml` | Unified CI: guards + quick-checks + test + optional frontend/e2e/integration/security/ha/addon | `branch-model`, `auto-revert`, `runner-labels`, `heavy-runner-labels` (runner labels for test/frontend/e2e/integration; empty → `runner-labels`), `frontend-runner-labels` (frontend/e2e only; empty → `heavy-runner-labels`), `has-*`, `lint-paths`, `pyright-version` (exact pin; empty → pyright skipped — the default; runs `python -m pyright` in quick-checks, PRs only), `pyright-setup-cmd` (optional, runs just before pyright — e.g. install the project so imports resolve), `security-paths`, `pip-install-cmd`, `test-cmd`, `pre/post-test-cmd`, e2e-* (incl. `e2e-attempts`, `e2e-report-when`, `e2e-report-retention-days`), `spa-build-in-place` (build the SPA in test/e2e, no artifact), `artifact-store` · secrets: `ci-bot-app-id`, `ci-bot-app-private-key` |
+| `ci.yml` | Unified CI: guards + quick-checks + test + optional frontend/e2e/integration/security/ha/addon | `branch-model`, `auto-revert`, `runner-labels`, `heavy-runner-labels` (runner labels for test/frontend/e2e/integration; empty → `runner-labels`), `frontend-runner-labels` (frontend/e2e only; empty → `heavy-runner-labels`), `test-shards`/`e2e-shards` (parallel shards, default 1), `shard-coverage-path` (optional per-shard coverage hand-off), `shard-coverage-fail-under` (combined-coverage gate, default 0 = report only), `has-*`, `lint-paths`, `pyright-version` (exact pin; empty → pyright skipped — the default; runs `python -m pyright` in quick-checks, PRs only), `pyright-setup-cmd` (optional, runs just before pyright — e.g. install the project so imports resolve), `security-paths`, `pip-install-cmd`, `test-cmd`, `pre/post-test-cmd`, e2e-* (incl. `e2e-attempts`, `e2e-report-when`, `e2e-report-retention-days`), `spa-build-in-place` (build the SPA in test/e2e, no artifact), `artifact-store` · secrets: `ci-bot-app-id`, `ci-bot-app-private-key` |
 | `auto-merge.yml` | Event-driven, single-shot merge via CI-Bot App once the gate workflows are green (never holds a runner waiting) | `main-only` (bool, default `false`; repo has no `dev` branch, so `feature→main` PRs are squash-merged the same way `feature→dev` PRs are), `runner-labels`, `pr-number` / `head-sha` (for `workflow_run` callers; empty → derive from the event), `gate-workflow-paths` (default: ci.yml + semgrep.yml) · secrets: `ci-bot-app-id`, `ci-bot-app-private-key`. Also fires best-effort delivery-board fast-path dispatches: on a PR opened/reopened against `dev` (In Review) and after a successful merge (per-issue for a `dev` merge, full-sweep for a `main` merge) |
 | `promote-dev-to-main.yml` | Verifies dev CI, opens dev→main PR, waits for its CI, merges | `runner-labels`, `exclude-paths` (main-owned paths restored after a throwaway branch based on current main merges dev), `strip-dev-only-paths` (bool; deletes files matching `.github/dev-only-paths` from the promote branch, e.g. `CLAUDE.md`/`.claude/`), `bump-type` (`patch`/`minor`/`major`/`none`, default `patch`; bumps `pyproject.toml`'s version off the latest `vX.Y.Z` tag reachable on main, folded into the promote branch) · CI-Bot secrets. Also fires best-effort delivery-board full-sweep dispatches (Promote Pending, then Released) |
 | `nightly.yml` | Nightly Docker build from dev | `image-name`, `platforms`, `force_run`, `has-frontend`, `spa-artifact-path`, `spa-build-in-place` (build the SPA in the test job, no artifact), `node-version`, `python-version`, `coverage-threshold`, `pip-install-cmd`, `test-cmd`, `build-cache`, `build-cache-ref`, `trivy-cache`, `scan-report-retention-days`, `artifact-store` |
@@ -25,6 +25,23 @@ labels, so a bare `runs-on: ubuntu-latest` silently resolves to GitHub's hosted 
 instead; always use the JSON-array form. `release-docker.yml` keeps a separate
 `publish-runner` input for the image build/push job.
 
+**Runtime overrides through the caller's repository variables (`vars`).** `ci.yml`
+consults the **caller repository's** Actions variables at run time, so
+stacked/wave branches pick them up without a wrapper commit: the shared workflow is
+fetched from `@v1` at run start, while a wrapper copied into an old branch is not.
+
+Precedence differs by setting:
+
+- Runner labels: the caller's `inputs.*` value wins. `CI_FRONTEND_RUNNER_LABELS` is
+  consulted only when `frontend-runner-labels` is empty (then before
+  `heavy-runner-labels`/`runner-labels`). A repo that already sets
+  `frontend-runner-labels` will not see the variable override it.
+- Shard counts are the exception: `shard-plan` resolves
+  `vars.CI_TEST_SHARDS || inputs.test-shards` (and the same for e2e), so a
+  non-empty variable wins over the input.
+
+`test` and `integration` routing deliberately stays input-only (no `vars`) for now.
+
 ### Build cache, scan, e2e and artifact-store inputs
 
 Every input below defaults to the behaviour that existed before it, unless the table says otherwise.
@@ -38,7 +55,11 @@ Every input below defaults to the behaviour that existed before it, unless the t
 | `e2e-attempts` | `ci.yml` | `3` | How many times the e2e job runs `e2e-cmd`. Set `1` when the runner retries itself (Playwright `retries`). |
 | `skip-fsync` | `ci.yml` | `true` | Preload libeatmydata (if the runner image ships it) in `test`, `integration` and `e2e`, so fsync is a no-op there. No effect where the library is absent. |
 | `heavy-runner-labels` | `ci.yml` | empty → `runner-labels` | JSON label array for `test`, `frontend`, `e2e` and `integration`. Routing them to a larger pool (e.g. `["linux","x64","k3s","gh-runner-home"]`) keeps the small cloud pool free for the light jobs. There is **no automatic fallback**: if no runner matches, those jobs wait until one does. |
-| `frontend-runner-labels` | `ci.yml` | empty → `heavy-runner-labels` → `runner-labels` | JSON label array for `frontend` and `e2e` only. Splits heavy work across pools: e.g. frontend/e2e on `["linux","x64","k3s","gh-runner-cloud"]` while `test`/`integration` stay on the larger pool, so neither pool idles while the other queues. Same no-fallback rule. |
+| `frontend-runner-labels` | `ci.yml` | empty → `heavy-runner-labels` → `runner-labels` | JSON label array for `frontend` and `e2e` only. Splits heavy work across pools: e.g. frontend/e2e on `["linux","x64","k3s","gh-runner-cloud"]` while `test`/`integration` stay on the larger pool, so neither pool idles while the other queues. When empty, the caller repo's `CI_FRONTEND_RUNNER_LABELS` variable is consulted before `heavy-runner-labels`. Same no-fallback rule. |
+| `test-shards` | `ci.yml` | `1` | Number of parallel `test` shards (1–8). Each shard exports `CI_SHARD_INDEX` (1-based) and `CI_SHARD_TOTAL` to `$GITHUB_ENV` before `test-cmd`, so a caller's command (pytest-split, etc.) selects its slice. The aggregate `test` job keeps the `ci / test` check name and fails unless every shard succeeded. `shard-plan` resolves `vars.CI_TEST_SHARDS \|\| inputs.test-shards`, so a non-empty variable wins over this input. |
+| `e2e-shards` | `ci.yml` | `1` | Same for `e2e`: `CI_SHARD_INDEX`/`CI_SHARD_TOTAL` before `e2e-cmd`; the aggregate `e2e` job keeps `ci / e2e`. The e2e report artifact name gains a `-shard-<n>` suffix only when there is more than one shard. `shard-plan` resolves `vars.CI_E2E_SHARDS \|\| inputs.e2e-shards`, so a non-empty variable wins over this input. |
+| `shard-coverage-path` | `ci.yml` | empty | Coverage data files in coverage.py parallel format (e.g. `.coverage.*`). When set, every `test`/`e2e` shard stores them under a shard-suffixed artifact (honouring `artifact-store`), and the aggregate job downloads them all into the workspace and runs `python -m coverage combine`. Empty (default) adds no steps. A coverage threshold moves to `shard-coverage-fail-under`; drop `--cov-fail-under` from the per-shard command so it is not weakened. |
+| `shard-coverage-fail-under` | `ci.yml` | `0` | Minimum combined coverage percentage enforced by the aggregate `test`/`e2e` job after `coverage combine` (`coverage report --fail-under=<n>`). `0` (default) runs `coverage report` for visibility only, with no gate. Only used with `shard-coverage-path`. |
 | `e2e-report-when` | `ci.yml` | `always` | `failure` uploads the e2e report only from a failed run. |
 | `e2e-report-retention-days` | `ci.yml` | `7` | Retention of the e2e report artifact on GitHub. |
 | `artifact-store` | `ci.yml` (e2e + security reports), `nightly.yml` and `release-docker.yml` (Trivy report) | `github` | `self-hosted` stores the report in the runners' S3-compatible self-hosted store. `auto` does that when `CI_S3_ENDPOINT` is set on the runner, else uses GitHub. Never used for the `spa-dist` hand-off. |
@@ -46,6 +67,8 @@ Every input below defaults to the behaviour that existed before it, unless the t
 Other changes with no input:
 
 - `docker/build-push-action` runs with `DOCKER_BUILD_RECORD_UPLOAD=false`, so it no longer uploads a `*.dockerbuildx` build-record artifact. The build summary still renders.
+- Sharded `e2e` keeps `needs: [frontend]`, so legacy artifact mode (`spa-build-in-place: false`) downloads a completed `spa-dist-<run_id>` exactly as before. Dropping that gate needs caller-wrapper permission and ordering changes (an Actions API wait, which a called workflow cannot authorise itself: every caller grants only `contents`/`pull-requests`), so it is deferred to its own follow-up PR. The check name `ci / e2e` is unchanged, and nothing else in the shared workflow uses `needs: e2e`.
+- Sharded jobs run with `fail-fast: false`, so every shard reports its result; the aggregate jobs (`ci / test`, `ci / e2e`) fail unless every shard succeeded.
 - The `test`, `integration` and `e2e` jobs export `PYTEST_XDIST_AUTO_NUM_WORKERS` from the runner's cgroup CPU quota: `floor(quota/period)`, minimum 1, read from cgroup v2 `cpu.max` with a v1 `cpu.cfs_*` fallback. `pytest -n auto` then matches the pod limit instead of the node's CPUs. Nothing is exported when there is no quota, or when the variable is already set. The step never fails the job.
 - The same jobs then preload `libeatmydata` (input `skip-fsync`, default on) when the runner image has it, which the ARC runner image does. It writes `LD_PRELOAD` to `$GITHUB_ENV` for the rest of the job, so `fsync`/`fdatasync` return at once. Job storage is ephemeral, so nothing durable is lost. On the home runner pool (6-8 ms per fsync), SQLite's commit syncs made Uploadarr's suite 4x slower than on the cloud pool. A job that really needs syncs (for example a durability test) sets `skip-fsync: false`.
 - The `test-standards` timeout is 6 minutes (was 3).
