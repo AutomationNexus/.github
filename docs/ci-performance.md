@@ -86,3 +86,14 @@ Guidance from the measurements:
 - Per-repo: set the shard counts back to 1 through the repository variables — no wrapper PR
   needed, and it applies to stacked PRs immediately.
 - CognitiveSystems visual split: revert that commit to restore the single file.
+
+## Public repos on GitHub-hosted runners
+
+MediaRefinery and this repo's own `self-ci.yml` run the shared `ci.yml` jobs on
+GitHub-hosted standard runners (`"ubuntu-24.04"`, free and unmetered for public
+repos) instead of the ARC pools. The token-using `auto-revert` job does not move,
+and release/promote/deploy/nightly workflows stay on ARC — the weekly
+`ci-health.yml` digest turns red if any of them starts off ARC. Policy record:
+`governance/registry.yml` exception `public-repo-ci-github-hosted`. The private
+repos are unaffected; public and private repo variables (`CI_*_RUNNER_LABELS`)
+still override the wrapper inputs at run time.
