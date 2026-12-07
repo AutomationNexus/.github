@@ -163,6 +163,14 @@ jobs:
     secrets: { ci-bot-app-id: ..., ci-bot-app-private-key: ... }
 ```
 
+**Public repositories (2026-12-02).** GitHub now blocks the `pull_request_target`
+event by default in public repositories unless an Actions event policy allows it;
+affected runs end in `startup_failure` with zero jobs and an annotation saying so. A
+**public** consumer repo must omit that trigger from its wrapper and keep
+`workflow_run` only — the completion event is what performs every merge anyway.
+MediaRefinery's wrapper does this (PR #68). Private repos are unaffected and keep the
+canonical shape above. A public repo derived from a template needs the same edit.
+
 No `with:` is needed: the shared workflow derives the PR and head SHA from the
 caller's event payload (`pull_request.head.sha` or `workflow_run.head_sha`, then
 `commits/{sha}/pulls`). The `pr-number` / `head-sha` inputs exist only for a
