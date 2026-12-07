@@ -24,3 +24,9 @@ jobs:
     # change under review. A broken shared workflow would then be discovered
     # only after the tag moved, i.e. after every repo was already exposed.
     uses: ./.github/workflows/semgrep.yml
+    with:
+      # Public repo, no secrets: GitHub-hosted standard runners are free and
+      # keep the ARC pool for the private repos (same rule as self-ci.yml).
+      # The shared semgrep.yml default stays ARC because consumer repos
+      # (including private ones) call it without this input.
+      runner-labels: '["ubuntu-24.04"]'
