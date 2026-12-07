@@ -1,0 +1,258 @@
+# Weekly CI health digest: a read-only sweep over the org's PR CI and
+# privileged workflows. It reports per-repo PR-run span (median / p90), red and
+# cancelled rates, and fails this run if any release, promote or nightly job
+# did not land on a self-hosted ARC runner.
+#
+# Not a reusable workflow - like board-digest.yml and org-project-sync.yml this
+# is a standalone scheduled workflow that lives only in this repo. It writes
+# nothing but its own job summary.
+#
+# Deliberately does not read Actions billing usage: that endpoint needs org
+# admin scope, which the CI-Bot App does not (and should not) hold. The quota
+# ledger for Phase 5/6 routing therefore stays a manual read until the App gains
+# a read-only path for it.
+name: CI Health
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "47 6 * * 1"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ci-health
+  cancel-in-progress: false
+
+env:
+  OWNER: AutomationNexus
+  REPOS: "CognitiveSystems MediaRefinery Uploadarr HomeAssistant"
+
+jobs:
+  digest:
+    runs-on: ["linux", "x64", "k3s", "ubuntu-latest"]
+    timeout-minutes: 15
+    steps:
+      - name: Mint CI-Bot App token
+        id: app-token
+        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1.12.0
+        with:
+          app-id: ${{ secrets.CI_BOT_APP_ID }}
+          private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: CognitiveSystems,MediaRefinery,Uploadarr,HomeAssistant
+          permission-actions: read
+          permission-contents: read
+
+      - name: Build digest
+        env:
+          # Read-only across the four app repos - runs and jobs only, nothing else.
+          BOT_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import statistics
+          import subprocess
+          import sys
+
+          OWNER = os.environ["OWNER"]
+          REPOS = os.environ["REPOS"].split()
+          TOKEN = os.environ["BOT_TOKEN"]
+          WINDOW_DAYS = 7
+          RUN_PAGES = 3          # up to 300 runs per repo, newest first
+          PRIV_LIMIT = 40        # privileged runs checked per repo per sweep
+
+          # Workflow files whose jobs must stay on ARC. Everything else may
+          # eventually route off-pool (Phase 6); these may not, ever.
+          PRIVILEGED = {
+              "promote-dev-to-main.yml",
+              "release-docker.yml",
+              "release-pypi.yml",
+              "release-tag.yml",
+              "nightly.yml",
+          }
+
+          # Soft target from the audit: a repo whose green PR CI p90 exceeds this
+          # is called out, but does not fail the digest on its own.
+          P90_TARGET_MIN = 12.0
+
+          def gh(*args):
+              env = dict(os.environ)
+              env["GH_TOKEN"] = TOKEN
+              result = subprocess.run(["gh", *args], check=True, capture_output=True, text=True, env=env)
+              return result.stdout.strip()
+
+          def api(path):
+              return json.loads(gh("api", "-H", "Accept: application/vnd.github+json", path))
+
+          def fail(message):
+              print(f"ERROR: {message}", file=sys.stderr)
+              raise SystemExit(1)
+
+          now = datetime.datetime.now(datetime.timezone.utc)
+          since = (now - datetime.timedelta(days=WINDOW_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          def fetch_runs(repo):
+              runs = []
+              for page in range(1, RUN_PAGES + 1):
+                  data = api(
+                      f"repos/{OWNER}/{repo}/actions/runs"
+                      f"?per_page=100&page={page}&created=%3E%3D{since}"
+                  )
+                  batch = data.get("workflow_runs", [])
+                  runs.extend(batch)
+                  if len(batch) < 100:
+                      break
+              return runs
+
+          def minutes(run):
+              start = run.get("run_started_at")
+              end = run.get("updated_at")
+              if not start or not end:
+                  return None
+              a = datetime.datetime.fromisoformat(start.replace("Z", "+00:00"))
+              b = datetime.datetime.fromisoformat(end.replace("Z", "+00:00"))
+              return max(0.0, (b - a).total_seconds() / 60.0)
+
+          def p90(values):
+              ordered = sorted(values)
+              return ordered[max(0, int(round(0.9 * (len(ordered) - 1))))]
+
+          def flags_arc(job):
+              # Labels decide where a job ran; runner_name is kept for the report.
+              labels = {l.get("name") if isinstance(l, dict) else str(l) for l in job.get("labels") or []}
+              return "self-hosted" in labels
+
+          rows = []
+          violations = []
+          warnings = []
+
+          for repo in REPOS:
+              try:
+                  runs = fetch_runs(repo)
+              except subprocess.CalledProcessError as exc:
+                  fail(f"{repo}: actions/runs call failed ({exc.returncode})")
+
+              pr_runs = [
+                  r for r in runs
+                  if (r.get("path") or "").endswith("/ci.yml")
+                  and r.get("event") in {"pull_request", "pull_request_target"}
+                  and r.get("status") == "completed"
+              ]
+              green = [minutes(r) for r in pr_runs if r.get("conclusion") == "success"]
+              green = [m for m in green if m is not None]
+              red = sum(1 for r in pr_runs if r.get("conclusion") == "failure")
+              cancelled = sum(1 for r in pr_runs if r.get("conclusion") == "cancelled")
+
+              privileged_runs = [
+                  r for r in runs
+                  if os.path.basename(r.get("path") or "") in PRIVILEGED
+                  and r.get("status") == "completed"
+              ][:PRIV_LIMIT]
+
+              off_arc = 0
+              for run in privileged_runs:
+                  try:
+                      jobs = api(f"repos/{OWNER}/{repo}/actions/runs/{run['id']}/jobs?per_page=100").get("jobs", [])
+                  except subprocess.CalledProcessError:
+                      warnings.append(f"{repo}: could not read jobs for run {run['id']}")
+                      continue
+                  for job in jobs:
+                      if not job.get("started_at"):
+                          continue  # never started - nothing to attribute
+                      if flags_arc(job):
+                          continue
+                      off_arc += 1
+                      violations.append(
+                          f"{repo} | {run.get('name')} | run {run['id']} | job `{job.get('name')}` "
+                          f"| runner `{job.get('runner_name') or 'unknown'}`"
+                      )
+
+              rows.append({
+                  "repo": repo,
+                  "pr_runs": len(pr_runs),
+                  "green": len(green),
+                  "median": statistics.median(green) if green else None,
+                  "p90": p90(green) if green else None,
+                  "red": red,
+                  "cancelled": cancelled,
+                  "off_arc": off_arc,
+              })
+
+          def fmt(value):
+              return "-" if value is None else f"{value:.1f}"
+
+          lines = [
+              "# CI health digest",
+              "",
+              f"Window: last {WINDOW_DAYS} days, PR `ci.yml` runs plus privileged workflows "
+              f"({', '.join(sorted(PRIVILEGED))}). Spans are minutes, created-run start to completion.",
+              "",
+              "| Repo | PR runs | green | median | p90 | red | cancelled | privileged jobs off ARC |",
+              "|---|---:|---:|---:|---:|---:|---:|---:|",
+          ]
+          for row in rows:
+              lines.append(
+                  f"| {row['repo']} | {row['pr_runs']} | {row['green']} | {fmt(row['median'])} | "
+                  f"{fmt(row['p90'])} | {row['red']} | {row['cancelled']} | {row['off_arc']} |"
+              )
+
+          slow = [r["repo"] for r in rows if r["p90"] is not None and r["p90"] > P90_TARGET_MIN]
+          if slow:
+              lines += ["", f"Above the {P90_TARGET_MIN:.0f}-minute p90 target: {', '.join(slow)}."]
+          else:
+              lines += ["", f"All repos at or under the {P90_TARGET_MIN:.0f}-minute p90 target."]
+
+          if violations:
+              lines += ["", "## Off-ARC privileged jobs", ""]
+              lines += [f"- {v}" for v in violations]
+          else:
+              lines += ["", "No privileged job ran off ARC in the window."]
+
+          for warning in warnings:
+              lines.append(f"- warning: {warning}")
+
+          print("\n".join(lines))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+              handle.write("\n".join(lines) + "\n")
+
+          if violations:
+              print(f"ERROR: {len(violations)} privileged job(s) ran off ARC", file=sys.stderr)
+              raise SystemExit(1)
+          PY
+
+      - name: Watch the GitHub changelog for runner pricing
+        # The one €0 risk outside this plan: GitHub postponed, but did not cancel,
+        # a per-minute charge for self-hosted runners. This is a notification, not
+        # a gate - a changelog fetch failure never fails the digest.
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import urllib.request
+
+          try:
+              with urllib.request.urlopen("https://github.blog/changelog/feed/", timeout=20) as response:
+                  feed = response.read().decode("utf-8", "replace")
+          except Exception as exc:  # network failure must not fail the digest
+              print(f"changelog unavailable: {exc}")
+              raise SystemExit(0)
+
+          titles = [t.strip() for t in re.findall(r"<title>(.*?)</title>", feed, re.S)]
+          hits = [t for t in titles if re.search(r"self-hosted|self hosted|runner", t, re.I)]
+
+          lines = []
+          if hits:
+              lines.append("## GitHub changelog: runner-related entries")
+              lines.append("")
+              lines += [f"- {t}" for t in hits[:8]]
+          else:
+              lines.append("No runner-related entries in the current changelog feed.")
+          print("\n".join(lines))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+              handle.write("\n" + "\n".join(lines) + "\n")
+          PY
