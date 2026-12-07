@@ -1,71 +1,305 @@
 #!/usr/bin/env bash
-# Prune merged-work leftovers from the AutomationNexus workspace-root clones.
+# Reclaim the AutomationNexus workspace base: leave only repo clones + .claude/ + CLAUDE.md.
 #
-# Over time, agent/human sessions finish the feature-branch -> PR -> merge flow
-# but leave local git state behind: harness worktree-isolation sandboxes under
-# <repo>/.claude/worktrees/ (auto-removed ONLY if unchanged -- so any that did
-# real work leak forever), merged-and-remote-deleted local branches, and main
-# checkouts left parked on a branch whose PR already merged. Stale local state
-# is a collision-protocol hazard: another session can misread it as active work.
-# This script sweeps every clone under the workspace root and removes ONLY the
-# provably-merged leftovers, never anything with live work.
+# The workspace root is NOT a git repository. It holds sibling clones of every org repo,
+# and over time they leak local state: harness worktree-isolation sandboxes (auto-removed
+# only when unchanged, so any that did real work leak forever), manually-created sibling
+# worktrees, merged-and-remote-deleted local branches, checkouts parked on an already-merged
+# branch, and ad-hoc scratch/artifact directories beside the clones. Stale local state is a
+# collision-protocol hazard: another session can misread it as active work.
 #
-# A leftover is "provably merged" (safe to prune) when EITHER:
+# The tool is deliberately split into stages so destruction never guesses intent:
+#
+#   scan    (--check / --scan)  read-only inventory + classification + plan
+#   consult                     the orchestrating session asks each repo's agents to
+#                               classify the scanned items (see
+#                               .claude/commands/clean-workspace.md)
+#   approve                     a human confirms the exact removal list; the session writes
+#                               a decisions file naming each item ID
+#   apply   (--apply)           re-scans and removes ONLY the approved IDs, after
+#                               re-validating every safety predicate
+#   verify  (--verify)          asserts the base holds only clones + .claude + CLAUDE.md
+#
+# Safety invariants (apply to every mode):
+#   * local-only: never pushes, never touches a protected trunk;
+#   * clones, .claude/, CLAUDE.md, CLAUDE.local.md are never removable;
+#   * uncommitted work is never removed (dirty trees are kept and reported);
+#   * nothing outside the workspace root is ever touched;
+#   * the only thing that authorises a non-merged removal is a decisions file whose
+#     header carries scan_id / approved_by / approved_at and whose remove rows carry the
+#     item fingerprint from the approved scan.
+#
+# A leftover is "provably merged" (auto-removable by legacy --prune) when EITHER:
 #   * its tip commit is an ancestor of origin/dev, origin/main, or origin/master
 #     (catches fast-forward / rebase merges), OR
-#   * `gh` reports a MERGED PR whose head is that branch (catches squash merges,
-#     where the pre-squash commits are NOT ancestors of the base).
-# Anything else -- uncommitted changes, unpushed commits with no merged PR, or an
-# OPEN PR -- is KEPT and reported, never touched.
-#
-# The workspace root is NOT a git repository, so this operates on the sibling
-# clones directly; nothing is pushed.
+#   * `gh` reports a MERGED PR whose head commit is that exact tip (catches squash
+#     merges, where the pre-squash commits are NOT ancestors of the base).
+# Anything else is kept, or removable only through an approved decisions file.
 #
 # Usage:
-#   scripts/clean-workspace.sh            # DRY RUN: report what would be pruned; no changes
-#   scripts/clean-workspace.sh --check    # same as bare (explicit dry run)
-#   scripts/clean-workspace.sh --prune    # actually remove the provably-merged leftovers
+#   scripts/clean-workspace.sh                        # --check: read-only scan + plan
+#   scripts/clean-workspace.sh --check                # same
+#   scripts/clean-workspace.sh --scan --format tsv    # machine-readable markers only
+#   scripts/clean-workspace.sh --template FILE        # keep-all decisions template
+#   scripts/clean-workspace.sh --apply --decisions FILE [--dry-run]
+#   scripts/clean-workspace.sh --verify               # base inventory check
+#   scripts/clean-workspace.sh --prune                # LEGACY: remove provably-merged only
 #
-# gh is optional: without it (or unauthenticated), squash-merged branches that
-# aren't ancestors of a base can't be confirmed merged, so they are conservatively
-# KEPT and reported -- the script never guesses a branch is merged.
+# Options: --root DIR  --org NAME  --report FILE  --format table|tsv
+#          --no-fetch  --no-gh  --gh-bin PATH  --active-days N
+#          --scan-max-age-min N  --trash-dir DIR
+#
+# Exit codes: 0 clean/success, 1 verify found extras, 2 usage,
+#             3 decisions invalid/missing approval, 4 state changed since the scan,
+#             5 one or more actions failed or were refused.
+#
+# gh is optional: without it (or unauthenticated/rate-limited) squash-merged branches that
+# aren't ancestors of a base can't be confirmed merged, so they are conservatively KEPT --
+# the script never guesses a branch is merged.
 set -euo pipefail
 # The .github clone is a dot-directory; without dotglob the `*/` sweep below would
 # silently skip it (and any other dot-named clone). nullglob avoids a literal `*/`.
 shopt -s dotglob nullglob
 
-REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-WORKSPACE_ROOT="$(cd "${REPO_DIR}/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+ROOT="$(cd "${REPO_DIR}/.." && pwd)"
 ORG="AutomationNexus"
+MODE="check"
+DECISIONS=""
+REPORT=""
+FORMAT="table"
+DO_FETCH=1
+NO_GH=0
+GH_BIN="gh"
+ACTIVE_DAYS=7
+SCAN_MAX_AGE_MIN=30
+TRASH_DIR=""
+DRY_RUN=0
+TEMPLATE_OUT=""
 
-# Sanity: refuse to touch anything unless the parent dir looks like the org workspace.
-for expected in CognitiveSystems MediaRefinery Uploadarr; do
-  if [ ! -d "${WORKSPACE_ROOT}/${expected}" ]; then
-    echo "ERROR: ${WORKSPACE_ROOT} does not look like the ${ORG} workspace root" >&2
-    echo "       (missing ${expected}/). Refusing to touch anything." >&2
-    exit 1
-  fi
-done
+TAB=$'\t'
+US=$'\037'   # unit separator: non-whitespace, so `read` preserves empty fields
 
-MODE="${1:---check}"
-case "$MODE" in
-  --check|--prune) ;;
-  *) echo "usage: $0 [--check|--prune]" >&2; exit 2 ;;
-esac
+usage() {
+  sed -n 's/^# \{0,1\}//p' <<'USAGE_EOF'
+# Usage:
+#   clean-workspace.sh [--check|--scan] [options]
+#   clean-workspace.sh --template FILE [options]
+#   clean-workspace.sh --apply --decisions FILE [--dry-run] [options]
+#   clean-workspace.sh --verify [options]
+#   clean-workspace.sh --prune [options]      (legacy: provably-merged removals only)
+#
+# Options:
+#   --root DIR              workspace root (default: parent of this clone)
+#   --org NAME              GitHub org (default: AutomationNexus)
+#   --report FILE           also write the machine-readable marker stream to FILE
+#   --format table|tsv      stdout: human table + markers, or markers only
+#   --no-fetch              skip `git fetch origin`
+#   --no-gh                 never call gh; classify conservatively
+#   --gh-bin PATH           gh executable (default: gh)
+#   --active-days N         recent-commit active window (default: 7)
+#   --scan-max-age-min N    refuse --apply if the approved scan is older (default: 30)
+#   --trash-dir DIR         move removed orphans there instead of deleting them
+#   --dry-run               with --apply: validate and print the plan, change nothing
+USAGE_EOF
+  exit 2
+}
 
-HAVE_GH=0
-if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then HAVE_GH=1; fi
-
-PROTECTED_RE='^(dev|main|master)$'
-would=0   # count of prunable leftovers found
-acted=0   # count actually pruned
-kept=0    # count kept for review
-
-log()  { printf '%s\n' "$*"; }
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
+log() { printf '%s\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
 
-# echo the base ref that contains $tip, or empty if none
-contained_in_base() {
+# ---------- arguments ----------
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --check|--scan) MODE="check" ;;
+    --prune) MODE="prune" ;;
+    --apply) MODE="apply" ;;
+    --verify) MODE="verify" ;;
+    --template) [ "$#" -ge 2 ] || usage; MODE="template"; TEMPLATE_OUT="$2"; shift ;;
+    --decisions) [ "$#" -ge 2 ] || usage; DECISIONS="$2"; shift ;;
+    --root) [ "$#" -ge 2 ] || usage; ROOT="$2"; shift ;;
+    --org) [ "$#" -ge 2 ] || usage; ORG="$2"; shift ;;
+    --report) [ "$#" -ge 2 ] || usage; REPORT="$2"; shift ;;
+    --format) [ "$#" -ge 2 ] || usage; FORMAT="$2"; shift ;;
+    --gh-bin) [ "$#" -ge 2 ] || usage; GH_BIN="$2"; shift ;;
+    --active-days) [ "$#" -ge 2 ] || usage; ACTIVE_DAYS="$2"; shift ;;
+    --scan-max-age-min) [ "$#" -ge 2 ] || usage; SCAN_MAX_AGE_MIN="$2"; shift ;;
+    --trash-dir) [ "$#" -ge 2 ] || usage; TRASH_DIR="$2"; shift ;;
+    --no-fetch) DO_FETCH=0 ;;
+    --no-gh) NO_GH=1 ;;
+    --dry-run) DRY_RUN=1 ;;
+    -h|--help) usage ;;
+    *) printf 'ERROR: unknown argument: %s\n' "$1" >&2; usage ;;
+  esac
+  shift
+done
+
+case "$FORMAT" in table|tsv) ;; *) die "--format must be table or tsv" ;; esac
+case "$ACTIVE_DAYS" in ''|*[!0-9]*) die "--active-days must be a number" ;; esac
+case "$SCAN_MAX_AGE_MIN" in ''|*[!0-9]*) die "--scan-max-age-min must be a number" ;; esac
+if [ "$MODE" = "apply" ]; then
+  [ -n "$DECISIONS" ] || die "--apply requires --decisions FILE"
+  [ -f "$DECISIONS" ] || die "decisions file not found: $DECISIONS"
+fi
+[ -n "$REPORT" ] && : > "$REPORT"
+
+# ---------- root safety ----------
+assert_safe_root() {
+  ROOT="$(cd "$ROOT" 2>/dev/null && pwd -P)" || die "workspace root not found"
+  [ "$ROOT" != "/" ] && [ "$ROOT" != "$HOME" ] || die "refusing to operate on $ROOT"
+  case "$ROOT" in [A-Za-z]:|/?) die "refusing to operate on drive root: $ROOT" ;; esac
+  [ -d "${ROOT}/.github" ] || die "${ROOT} does not look like the ${ORG} workspace root (missing .github/)"
+  for expected in CognitiveSystems MediaRefinery Uploadarr; do
+    [ -d "${ROOT}/${expected}" ] || die "${ROOT} does not look like the ${ORG} workspace root (missing ${expected}/)"
+  done
+}
+assert_safe_root
+
+# ---------- path helpers ----------
+to_posix() {
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -u "$1" 2>/dev/null || printf '%s' "$1"
+  else
+    printf '%s' "$1"
+  fi
+}
+norm_path() {
+  local p="$1" d b
+  [ -n "$p" ] || { printf ''; return 0; }
+  if [ -d "$p" ]; then (cd "$p" 2>/dev/null && pwd -P) || printf '%s' "$(to_posix "$p")"
+  else
+    d="$(dirname -- "$p")"; b="$(basename -- "$p")"
+    (cd "$d" 2>/dev/null && printf '%s/%s' "$(pwd -P)" "$b") || printf '%s' "$(to_posix "$p")"
+  fi
+}
+lc_path() {
+  case "$(uname -s 2>/dev/null || echo unknown)" in
+    MINGW*|MSYS*|CYGWIN*) printf '%s' "$1" | tr 'A-Z' 'a-z' ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+is_within() { # root path
+  local r p
+  r="$(lc_path "$1")"; p="$(lc_path "$2")"
+  case "$p" in "$r"/*) return 0 ;; esac
+  return 1
+}
+is_protected_base_name() {
+  case "$1" in .claude|CLAUDE.md|CLAUDE.local.md) return 0 ;; esac
+  return 1
+}
+
+# ---------- gh ----------
+GH_STATE="no"
+if [ "$NO_GH" -eq 0 ] && command -v "$GH_BIN" >/dev/null 2>&1; then
+  if "$GH_BIN" auth status >/dev/null 2>&1; then
+    GH_STATE="yes"
+    remaining="$("$GH_BIN" api rate_limit --jq '.resources.graphql.remaining' 2>/dev/null || true)"
+    case "$remaining" in
+      ''|*[!0-9]*) : ;;
+      *) [ "$remaining" -lt 20 ] && GH_STATE="limited" ;;
+    esac
+  fi
+fi
+[ "$NO_GH" -eq 1 ] && GH_STATE="no"
+
+# ---------- scan state ----------
+SCAN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+TMPD="$(mktemp -d 2>/dev/null || mktemp -d -t cleanws)"
+ITEMS_FILE="${TMPD}/items.tsv"
+PR_DIR="${TMPD}/prs"
+WTS_FILE="${TMPD}/worktrees.txt"
+mkdir -p "$PR_DIR"
+: > "$ITEMS_FILE"
+: > "$WTS_FILE"
+cleanup() { rm -rf "$TMPD" 2>/dev/null || true; }
+trap cleanup EXIT
+
+REMOVE_N=0
+APPROVE_N=0
+KEEP_N=0
+MERGED_N=0
+PENDING_N=0
+ACTIVE_N=0
+STALE_N=0
+ORPHAN_N=0
+
+marker() {
+  printf '%s\n' "$1"
+  if [ -n "$REPORT" ]; then printf '%s\n' "$1" >> "$REPORT"; fi
+}
+
+# emit: item_id kind repo suggested path state action branch tip age on_remote
+#       pr_state pr_number dirty ignored sensitive size mtime fingerprint note
+emit() {
+  local line fp
+  local id="$1" kind="$2" repo="$3" sugg="$4" path="$5" state="$6" action="$7"
+  local branch="$8" tip="$9" age="${10}" on_remote="${11}" pr_state="${12}"
+  local pr_number="${13}" dirty="${14}" ignored="${15}" sensitive="${16}"
+  local size="${17}" mtime="${18}"
+  fp="${19}"
+  local note="${20}"
+  line="${id}${TAB}${kind}${TAB}${repo}${TAB}${sugg}${TAB}${path}${TAB}${state}${TAB}${action}${TAB}${branch}${TAB}${tip}${TAB}${age}${TAB}${on_remote}${TAB}${pr_state}${TAB}${pr_number}${TAB}${dirty}${TAB}${ignored}${TAB}${sensitive}${TAB}${size}${TAB}${mtime}${TAB}${fp}${TAB}${note}"
+  printf '%s\n' "$line" >> "$ITEMS_FILE"
+  case "$action" in
+    remove|repoint) REMOVE_N=$((REMOVE_N + 1)) ;;
+    approve) APPROVE_N=$((APPROVE_N + 1)) ;;
+    *) KEEP_N=$((KEEP_N + 1)) ;;
+  esac
+  case "$state" in
+    merged) MERGED_N=$((MERGED_N + 1)) ;;
+    pending|pending-detached) PENDING_N=$((PENDING_N + 1)) ;;
+    active|keep-dirty|keep-gh) ACTIVE_N=$((ACTIVE_N + 1)) ;;
+    stale|redundant) STALE_N=$((STALE_N + 1)) ;;
+    orphan|stray|orphan-link) ORPHAN_N=$((ORPHAN_N + 1)) ;;
+  esac
+  local target="$path"
+  [ -n "$branch" ] && [ "$branch" != "DETACHED" ] && target="$branch"
+  if [ "$FORMAT" = "table" ]; then
+    printf '%-58s %-14s %-9s %-34s %-16s %s\n' "$id" "$repo" "$kind" "$target" "$state" "$action"
+  fi
+  marker "@@ITEM${TAB}${line}"
+}
+
+# ---------- git facts ----------
+dirty_state() { # path -> clean|crlf|dirty
+  local p="$1" st
+  st="$(git -C "$p" status --porcelain=v1 --untracked-files=all 2>/dev/null || true)"
+  if [ -z "$st" ]; then printf 'clean'; return 0; fi
+  case "$st" in
+    *'??'*) printf 'dirty'; return 0 ;;
+  esac
+  if git -C "$p" diff --ignore-cr-at-eol --quiet 2>/dev/null \
+     && git -C "$p" diff --cached --ignore-cr-at-eol --quiet 2>/dev/null; then
+    printf 'crlf'
+  else
+    printf 'dirty'
+  fi
+}
+
+ignored_info() { # path -> "count sensitive"
+  local p="$1" list n=0 sens="no"
+  list="$(git -C "$p" ls-files --others --ignored --exclude-standard 2>/dev/null || true)"
+  if [ -n "$list" ]; then
+    n="$(printf '%s\n' "$list" | wc -l | tr -d ' ')"
+    if printf '%s\n' "$list" | grep -Eq '(^|/)(\.env[^/]*|secrets[^/]*|[^/]*\.pem|[^/]*\.key|master\.key|config\.db)$'; then
+      sens="yes"
+    fi
+  fi
+  printf '%s %s' "$n" "$sens"
+}
+
+commit_age_days() { # git-dir-or-ref, ref
+  local repo="$1" ref="$2" ct now
+  ct="$(git -C "$repo" log -1 --format=%ct "$ref" 2>/dev/null || true)"
+  case "$ct" in ''|*[!0-9]*) printf '?'; return 0 ;; esac
+  now="$(date +%s)"
+  printf '%s' $(( (now - ct) / 86400 ))
+}
+
+contained_in_base() { # repo tip -> base ref name or empty
   local repo="$1" tip="$2" base
   for base in origin/dev origin/main origin/master; do
     git -C "$repo" show-ref --verify --quiet "refs/remotes/$base" 2>/dev/null || continue
@@ -76,19 +310,16 @@ contained_in_base() {
   return 1
 }
 
-# 0 = branch is provably merged; 1 = not provable (keep)
-branch_is_merged() {
-  local repo="$1" br="$2" tip
-  tip="$(git -C "$repo" rev-parse "$br" 2>/dev/null)" || return 1
-  contained_in_base "$repo" "$tip" >/dev/null && return 0
-  if [ "$HAVE_GH" -eq 1 ]; then
-    gh pr list --repo "${ORG}/${repo##*/}" --head "$br" --state merged \
-      --json number --jq '.[0].number' 2>/dev/null | grep -q '[0-9]' && return 0
+on_remote() { # repo tip -> yes|no
+  local repo="$1" tip="$2"
+  if [ -n "$(git -C "$repo" for-each-ref --contains "$tip" --count=1 \
+        --format='%(refname:short)' refs/remotes/origin 2>/dev/null || true)" ]; then
+    printf 'yes'
+  else
+    printf 'no'
   fi
-  return 1
 }
 
-# default target branch for a repo: dev if it exists on origin, else main, else master
 default_base_branch() {
   local repo="$1"
   for b in dev main master; do
@@ -97,90 +328,635 @@ default_base_branch() {
   printf 'main'
 }
 
-log "clean-workspace: mode=${MODE}  root=${WORKSPACE_ROOT}  gh=$([ $HAVE_GH -eq 1 ] && echo yes || echo no)"
-log ""
+load_prs() { # repo path -> PR_DIR/<name>.tsv (number, head, state, draft, mergedAt, headOid)
+  local repo="$1" rn f
+  rn="$(basename "$repo")"
+  f="${PR_DIR}/${rn}.tsv"
+  : > "$f"
+  [ "$GH_STATE" = "yes" ] || return 0
+  "$GH_BIN" pr list --repo "${ORG}/${rn}" --state all --limit 300 \
+    --json number,headRefName,state,isDraft,mergedAt,headRefOid \
+    --jq '.[] | [(.number|tostring), .headRefName, .state, (.isDraft|tostring), (.mergedAt // ""), (.headRefOid // "")] | @tsv' \
+    >> "$f" 2>/dev/null || true
+}
 
-for path in "${WORKSPACE_ROOT}"/*/; do
-  repo="${path%/}"; name="$(basename "$repo")"
-  [ -d "${repo}/.git" ] || continue
-  git -C "$repo" fetch origin --quiet 2>/dev/null || true
-  header_printed=0
-  # Must return 0 even when already printed -- it's called as a bare statement
-  # under `set -e`, so a non-zero return would abort the whole sweep.
-  header() { if [ "$header_printed" -eq 0 ]; then log "== ${name} =="; header_printed=1; fi; return 0; }
+pr_lookup() { # repo branch -> "STATE<TAB>number<TAB>headOid" or empty
+  local repo="$1" br="$2" rn f line
+  rn="$(basename "$repo")"; f="${PR_DIR}/${rn}.tsv"
+  [ -f "$f" ] || return 0
+  line="$(awk -F '\t' -v b="$br" '$2==b {last=$0} END {if (last!="") print last}' "$f")"
+  [ -n "$line" ] || return 0
+  printf '%s%s%s%s%s' \
+    "$(printf '%s' "$line" | cut -f3)" "$TAB" \
+    "$(printf '%s' "$line" | cut -f1)" "$TAB" \
+    "$(printf '%s' "$line" | cut -f6)"
+}
 
-  # 1) Non-primary worktrees whose branch is merged and clean. Covers both harness
-  #    isolation sandboxes under .claude/worktrees/ AND manually-created sibling
-  #    worktrees (git worktree add ../<repo>-<purpose>) -- both leak the same way.
-  #    The primary worktree (the clone itself) is never removed.
-  primary_wt=""
-  while IFS= read -r wt; do
-    [ -n "$wt" ] || continue
-    # git always lists the primary worktree first; skip it (never remove the clone).
-    if [ -z "$primary_wt" ]; then primary_wt="$wt"; continue; fi
-    wbr="$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?')"
-    if [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]; then
-      header; note "KEEP worktree ${wt##*/} [${wbr}] -- uncommitted changes"; kept=$((kept+1)); continue
-    fi
-    if branch_is_merged "$repo" "$wbr"; then
-      header; would=$((would+1))
-      if [ "$MODE" = "--prune" ]; then
-        git -C "$repo" worktree remove --force "$wt" 2>/dev/null && { note "removed worktree ${wt##*/} [${wbr}]"; acted=$((acted+1)); } \
-          || note "FAILED to remove worktree ${wt##*/}"
-      else
-        note "would remove worktree ${wt##*/} [${wbr}] (merged)"
-      fi
-    else
-      header; note "KEEP worktree ${wt##*/} [${wbr}] -- not provably merged"; kept=$((kept+1))
-    fi
-  done < <(git -C "$repo" worktree list --porcelain 2>/dev/null | awk '/^worktree /{print $2}')
-  [ "$MODE" = "--prune" ] && git -C "$repo" worktree prune 2>/dev/null || true
+is_merged_ref() { # repo branch tip -> 0 merged; sets PR_STATE/PR_NUM globals via pr_lookup
+  local repo="$1" br="$2" tip="$3" line state head
+  contained_in_base "$repo" "$tip" >/dev/null && return 0
+  [ "$GH_STATE" = "yes" ] || return 1
+  line="$(pr_lookup "$repo" "$br")"
+  [ -n "$line" ] || return 1
+  state="$(printf '%s' "$line" | cut -f1)"
+  head="$(printf '%s' "$line" | cut -f3)"
+  [ "$state" = "MERGED" ] || return 1
+  [ "$head" = "$tip" ] && return 0
+  git -C "$repo" merge-base --is-ancestor "$tip" "$head" 2>/dev/null
+}
 
-  # 2) Re-point a main checkout parked on a merged (non-protected) branch.
-  cur="$(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?')"
-  if ! echo "$cur" | grep -qE "$PROTECTED_RE"; then
-    if [ -n "$(git -C "$repo" status --porcelain 2>/dev/null)" ]; then
-      header; note "KEEP checkout on [${cur}] -- working tree dirty (not re-pointing)"; kept=$((kept+1))
-    elif branch_is_merged "$repo" "$cur"; then
-      base="$(default_base_branch "$repo")"; header; would=$((would+1))
-      if [ "$MODE" = "--prune" ]; then
-        git -C "$repo" switch "$base" 2>/dev/null || git -C "$repo" switch -c "$base" --track "origin/$base" 2>/dev/null
-        git -C "$repo" merge --ff-only "origin/$base" >/dev/null 2>&1 || true
-        note "re-pointed checkout [${cur}] -> ${base}"; acted=$((acted+1))
-      else
-        note "would re-point checkout [${cur}] -> ${base} (merged)"
-      fi
-    else
-      header; note "KEEP checkout on [${cur}] -- not provably merged (active work?)"; kept=$((kept+1))
-    fi
+registered_path() { # normalized path -> 0 if registered anywhere
+  grep -Fxq -- "$1" "$WTS_FILE"
+}
+
+suggested_repo() {
+  local name="$1" c
+  for c in CognitiveSystems MediaRefinery Uploadarr HomeAssistant MikroTik_Systems \
+           LSIOCatalog CSPrivateCatalog ARCRunner eeveespotifyreincarnated .github; do
+    case "$name" in "${c}"|"${c}"-*|"${c}"_*) printf '%s' "$c"; return 0 ;; esac
+  done
+  case "$name" in
+    cs-*|wp*|CS*) printf 'CognitiveSystems' ;;
+    uploadarr-*) printf 'Uploadarr' ;;
+    mediarefinery-*) printf 'MediaRefinery' ;;
+    .github-*) printf '.github' ;;
+    template-*) printf 'template' ;;
+    *) printf 'workspace' ;;
+  esac
+}
+
+# ---------- scan ----------
+scan_worktree() { # repo primary_path wt_path head branch detached locked prunable
+  local repo="$1" primary="$2" wt="$3" head="$4" branch="$5" detached="$6" locked="$7"
+  local npath rel rn state action age dirty ign ign_n ign_sens sz mt name suffix tip
+  npath="$(norm_path "$wt")"
+  rn="$(basename "$repo")"
+  is_within "$ROOT" "$npath" || {
+    emit "wt:${rn}:$(basename "$wt")" worktree "$rn" "$rn" "$npath" outside-root keep \
+      "${branch:-DETACHED}" "$head" '?' '?' '' '' 'outside-root' '0' 'no' '' '' \
+      "exists|${branch:-DETACHED}|${head}|outside" "registered worktree outside the workspace root"
+    return 0
+  }
+  [ -n "$branch" ] || branch="DETACHED"
+  name="$(basename "$wt")"
+  tip="$head"
+  age="$(commit_age_days "$wt" "$tip")"
+  dirty="$(dirty_state "$wt")"
+  read -r ign_n ign_sens <<< "$(ignored_info "$wt")"
+  local remote pr_state pr_num pr_line
+  remote="$(on_remote "$repo" "$tip")"
+  pr_state=""; pr_num=""
+  if [ "$GH_STATE" = "yes" ] && [ "$branch" != "DETACHED" ]; then
+    pr_line="$(pr_lookup "$repo" "$branch")"
+    [ -n "$pr_line" ] && { pr_state="$(printf '%s' "$pr_line" | cut -f1)"; pr_num="$(printf '%s' "$pr_line" | cut -f2)"; }
   fi
 
-  # 3) Delete non-protected local branches that are provably merged and not checked out.
-  cur="$(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?')"
-  while IFS= read -r br; do
-    [ -n "$br" ] || continue
-    echo "$br" | grep -qE "$PROTECTED_RE" && continue
-    [ "$br" = "$cur" ] && continue                      # never delete the checked-out branch
-    git -C "$repo" worktree list --porcelain 2>/dev/null | grep -q "branch refs/heads/$br$" && continue
-    if branch_is_merged "$repo" "$br"; then
-      header; would=$((would+1))
-      if [ "$MODE" = "--prune" ]; then
-        git -C "$repo" branch -D "$br" >/dev/null 2>&1 && { note "deleted branch ${br}"; acted=$((acted+1)); } \
-          || note "FAILED to delete branch ${br}"
-      else
-        note "would delete branch ${br} (merged)"
-      fi
+  local fp="exists|${branch}|${tip}|${dirty}"
+  if [ "$dirty" = "dirty" ]; then
+    state="keep-dirty"; action="keep"
+    emit "wt:${rn}:${name}" worktree "$rn" "$rn" "$npath" "$state" "$action" "$branch" "$tip" \
+      "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "$fp" \
+      "uncommitted changes inside (${ign_n} ignored${ign_sens:+, sensitive ignored=${ign_sens}})"
+    return 0
+  fi
+  if [ "$locked" = "1" ] || [ -e "${wt}/.git/index.lock" ]; then
+    emit "wt:${rn}:${name}" worktree "$rn" "$rn" "$npath" active keep "$branch" "$tip" \
+      "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "$fp" \
+      "locked or index.lock present (in use)"
+    return 0
+  fi
+  if [ "$branch" = "DETACHED" ]; then
+    if contained_in_base "$repo" "$tip" >/dev/null; then
+      state="merged"; action="remove"
+    elif [ "$remote" = "yes" ]; then
+      state="redundant"; action="approve"
+    elif [ "$age" != "?" ] && [ "$age" -le "$ACTIVE_DAYS" ]; then
+      state="active"; action="keep"
     else
-      header; note "KEEP branch ${br} -- not provably merged (active work?)"; kept=$((kept+1))
+      state="pending-detached"; action="approve"
     fi
-  done < <(git -C "$repo" for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null)
-done
+  elif is_merged_ref "$repo" "$branch" "$tip"; then
+    state="merged"; action="remove"
+  elif [ "$pr_state" = "OPEN" ]; then
+    state="pending"; action="approve"
+  elif [ "$dirty" = "crlf" ]; then
+    state="crlf"; action="approve"
+  elif [ "$remote" = "yes" ]; then
+    state="pending"; action="approve"
+  elif [ "$age" != "?" ] && [ "$age" -le "$ACTIVE_DAYS" ]; then
+    state="active"; action="keep"
+  else
+    state="stale"; action="approve"
+  fi
+  emit "wt:${rn}:${name}" worktree "$rn" "$rn" "$npath" "$state" "$action" "$branch" "$tip" \
+    "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "$fp" \
+    "worktree removal only; branch remains in the clone"
+}
 
-log ""
-if [ "$MODE" = "--prune" ]; then
-  log "clean-workspace: pruned ${acted} leftover(s); kept ${kept} for review."
-else
-  log "clean-workspace: ${would} leftover(s) would be pruned; ${kept} kept for review."
-  [ "$would" -gt 0 ] && log "Re-run with --prune to remove them."
-fi
-exit 0
+scan_repo() { # repo path
+  local repo="$1" rn name wt head br det locked prun branch tip cur base age dirty
+  local ign_n ign_sens remote pr_state pr_num pr_line state action fp primary header_printed=0
+  rn="$(basename "$repo")"
+  name="$rn"
+  header() {
+    if [ "$header_printed" -eq 0 ] && [ "$FORMAT" = "table" ]; then log "== ${name} =="; fi
+    header_printed=1
+    return 0
+  }
+  if [ "$DO_FETCH" -eq 1 ]; then git -C "$repo" fetch origin --quiet 2>/dev/null || true; fi
+  load_prs "$repo"
+
+  local first=1
+  while IFS="$US" read -r wt head br det locked prun; do
+    [ -n "$wt" ] || continue
+    wt="$(to_posix "$wt")"
+    if [ "$first" -eq 1 ]; then first=0; primary="$wt"; printf '%s\n' "$(norm_path "$wt")" >> "$WTS_FILE"; continue; fi
+    printf '%s\n' "$(norm_path "$wt")" >> "$WTS_FILE"
+    header
+    scan_worktree "$repo" "$primary" "$wt" "$head" "$br" "$det" "$locked"
+  done < <(git -C "$repo" worktree list --porcelain 2>/dev/null | awk '
+    function flush(){ if(path!="") printf "%s\037%s\037%s\037%s\037%s\037%s\n", path, head, branch, det, locked, prunable }
+    $1=="worktree" { flush(); path=substr($0,10); head=""; branch=""; det=0; locked=0; prunable=0; next }
+    $1=="HEAD" { head=$2 }
+    $1=="branch" { branch=$2; sub("^refs/heads/","",branch) }
+    $1=="detached" { det=1 }
+    $1=="locked" { locked=1 }
+    $1=="prunable" { prunable=1 }
+    END { flush() }')
+
+  # 2) primary checkout: report trunk dirtiness, re-point a parked merged branch
+  cur="$(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?')"
+  dirty="$(dirty_state "$repo")"
+  tip="$(git -C "$repo" rev-parse HEAD 2>/dev/null || true)"
+  age="$(commit_age_days "$repo" HEAD)"
+  remote="$(on_remote "$repo" "$tip")"
+  pr_state=""; pr_num=""
+  if [ "$GH_STATE" = "yes" ] && [ "$cur" != "?" ]; then
+    pr_line="$(pr_lookup "$repo" "$cur")"
+    [ -n "$pr_line" ] && { pr_state="$(printf '%s' "$pr_line" | cut -f1)"; pr_num="$(printf '%s' "$pr_line" | cut -f2)"; }
+  fi
+  fp="exists|${cur}|${tip}|${dirty}"
+  case "$cur" in
+    '?') : ;;
+    dev|main|master)
+      if [ "$dirty" = "dirty" ] || [ "$dirty" = "crlf" ]; then
+        header
+        emit "co:${rn}:${cur}" checkout "$rn" "$rn" "$repo" keep-dirty keep "$cur" "$tip" \
+          "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "0" "no" "" "" "$fp" \
+          "primary clone on ${cur} has uncommitted changes (never removed; needs a human)"
+      fi
+      ;;
+    *)
+      if [ "$dirty" = "dirty" ]; then
+        state="keep-dirty"; action="keep"
+      elif is_merged_ref "$repo" "$cur" "$tip"; then
+        state="merged"; action="repoint"
+      elif [ "$pr_state" = "OPEN" ] || [ "$remote" = "yes" ]; then
+        state="pending"; action="keep"
+      elif [ "$age" != "?" ] && [ "$age" -le "$ACTIVE_DAYS" ]; then
+        state="active"; action="keep"
+      else
+        state="stale"; action="keep"
+      fi
+      header
+      emit "co:${rn}:${cur}" checkout "$rn" "$rn" "$repo" "$state" "$action" "$cur" "$tip" \
+        "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "0" "no" "" "" "$fp" \
+        "primary clone parked on a non-trunk branch"
+      ;;
+  esac
+
+  # 3) local branches (non-protected). A merged branch is always reported so it can be
+  # deleted after its worktree is removed (worktrees are applied first); an unmerged
+  # branch checked out in a worktree is covered by that worktree's item.
+  local wt_text cur_branch
+  wt_text="$(git -C "$repo" worktree list --porcelain 2>/dev/null || true)"
+  cur_branch="$(git -C "$repo" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+  while IFS="$US" read -r br tip; do
+    [ -n "$br" ] || continue
+    case "$br" in dev|main|master) continue ;; esac
+    # the branch checked out in the primary clone is handled as a co: checkout item
+    [ -n "$cur_branch" ] && [ "$br" = "$cur_branch" ] && continue
+    local checked_out=0 merged=0
+    printf '%s\n' "$wt_text" | grep -Fq "branch refs/heads/${br}" && checked_out=1
+    is_merged_ref "$repo" "$br" "$tip" && merged=1
+    if [ "$checked_out" -eq 1 ] && [ "$merged" -eq 0 ]; then continue; fi
+    remote="$(on_remote "$repo" "$tip")"
+    age="$(commit_age_days "$repo" "$br")"
+    pr_state=""; pr_num=""
+    if [ "$GH_STATE" = "yes" ]; then
+      pr_line="$(pr_lookup "$repo" "$br")"
+      [ -n "$pr_line" ] && { pr_state="$(printf '%s' "$pr_line" | cut -f1)"; pr_num="$(printf '%s' "$pr_line" | cut -f2)"; }
+    fi
+    fp="exists|${br}|${tip}|clean"
+    if [ "$merged" -eq 1 ]; then
+      state="merged"; action="remove"
+    elif [ "$pr_state" = "OPEN" ]; then
+      state="pending"; action="keep"
+    elif [ "$remote" = "yes" ]; then
+      state="pending"; action="keep"
+    elif [ "$age" != "?" ] && [ "$age" -le "$ACTIVE_DAYS" ]; then
+      state="active"; action="keep"
+    elif [ "$GH_STATE" != "yes" ]; then
+      state="keep-gh"; action="keep"
+    else
+      state="stale"; action="keep"
+    fi
+    header
+    local br_note="unmerged branches are kept; only merged branches are deleted"
+    [ "$checked_out" -eq 1 ] && [ "$merged" -eq 1 ] && br_note="merged; deletable once its worktree is removed (applied first)"
+    emit "br:${rn}:${br}" branch "$rn" "$rn" "$repo" "$state" "$action" "$br" "$tip" \
+      "$age" "$remote" "$pr_state" "$pr_num" "clean" "0" "no" "" "" "$fp" \
+      "$br_note"
+  done < <(git -C "$repo" for-each-ref --format="%(refname:short)${US}%(objectname)" refs/heads 2>/dev/null || true)
+
+  return 0
+}
+
+scan_stray_dirs() { # repo path: unregistered dirs under <repo>/.claude/worktrees/
+  local repo="$1" rn p npath name sz mt
+  rn="$(basename "$repo")"
+  [ -d "${repo}/.claude/worktrees" ] || return 0
+  for p in "${repo}/.claude/worktrees"/*; do
+    [ -e "$p" ] || continue
+    npath="$(norm_path "$p")"
+    registered_path "$npath" && continue
+    name="$(basename "$p")"
+    sz="$(du -sk "$p" 2>/dev/null | cut -f1 || echo 0)"
+    mt="$(stat -c %Y "$p" 2>/dev/null || echo 0)"
+    emit "sw:${rn}:.claude/worktrees/${name}" stray "$rn" "$rn" "$npath" stray approve \
+      "" "" "?" "no" "" "" "orphan-worktree" "0" "no" "$sz" "$mt" "exists|${sz}|${mt}" \
+      "unregistered worktree remnant under .claude/worktrees/"
+  done
+  return 0
+}
+
+scan_orphans() {
+  local p npath name kind sz files mt sugg
+  for p in "$ROOT"/*; do
+    [ -e "$p" ] || [ -L "$p" ] || continue
+    name="$(basename "$p")"
+    if is_protected_base_name "$name"; then continue; fi
+    if [ -d "$p/.git" ]; then continue; fi          # clone
+    npath="$(norm_path "$p")"
+    if registered_path "$npath"; then continue; fi   # registered worktree (handled)
+    if [ -f "$p/.git" ]; then continue; fi           # stray worktree (handled per repo)
+    sugg="$(suggested_repo "$name")"
+    mt="$(stat -c %Y "$p" 2>/dev/null || echo 0)"
+    if [ -L "$p" ]; then
+      emit "od:${name}" orphan-link "$sugg" "$sugg" "$npath" orphan-link keep \
+        "" "" "?" "no" "" "" "link" "0" "no" "0" "$mt" "exists|link|${mt}" \
+        "symlink/junction; reported only, never removed"
+      continue
+    fi
+    if [ -d "$p" ]; then
+      kind="dir"
+      sz="$(du -sk "$p" 2>/dev/null | cut -f1 || echo 0)"
+      files="$(find "$p" -type f 2>/dev/null | wc -l | tr -d ' ')"
+    else
+      kind="file"; sz="$(du -k "$p" 2>/dev/null | cut -f1 || echo 0)"; files=1
+    fi
+    local note="no live git metadata"
+    [ "${files:-0}" -eq 0 ] && note="empty directory remnant"
+    emit "od:${name}" orphan "$sugg" "$sugg" "$npath" orphan approve \
+      "" "" "?" "no" "" "" "$kind" "0" "no" "${sz:-0}" "$mt" "exists|${sz:-0}|${mt}" \
+      "$note"
+  done
+  return 0
+}
+
+run_scan() {
+  local scan_epoch
+  scan_epoch="$(date -u +%s)"
+  marker "@@CLEANWS${TAB}v=2${TAB}mode=${MODE}${TAB}scan_id=${SCAN_ID}${TAB}root=${ROOT}${TAB}org=${ORG}${TAB}gh=${GH_STATE}${TAB}fetch=$([ "$DO_FETCH" -eq 1 ] && echo yes || echo no)${TAB}active_days=${ACTIVE_DAYS}"
+  [ "$FORMAT" = "table" ] && { log "clean-workspace: mode=${MODE}  root=${ROOT}  gh=${GH_STATE}  scan_id=${SCAN_ID}"; log ""; }
+
+  local repo
+  while IFS= read -r repo; do
+    [ -n "$repo" ] || continue
+    scan_repo "$repo"
+  done < <(for p in "$ROOT"/*/; do [ -d "${p}.git" ] && printf '%s\n' "${p%/}"; done)
+
+  # stray/unregistered worktree remnants inside clones
+  while IFS= read -r repo; do
+    [ -n "$repo" ] || continue
+    scan_stray_dirs "$repo"
+  done < <(for p in "$ROOT"/*/; do [ -d "${p}.git" ] && printf '%s\n' "${p%/}"; done)
+
+  scan_orphans
+
+  marker "@@PLAN${TAB}remove=${REMOVE_N}${TAB}approve=${APPROVE_N}${TAB}keep=${KEEP_N}"
+  log ""
+  log "clean-workspace: ${REMOVE_N} provably-merged leftover(s); ${APPROVE_N} approval-only candidate(s); ${KEEP_N} kept."
+}
+
+# ---------- decisions ----------
+DEC_SCAN_ID=""
+DEC_APPROVED_BY=""
+DEC_APPROVED_AT=""
+DEC_REMOVE_IDS="${TMPD}/remove_ids.txt"
+: > "$DEC_REMOVE_IDS"
+
+load_decisions() {
+  local line ver="" id decision fp note
+  ver="$(head -n 1 "$DECISIONS" 2>/dev/null || true)"
+  case "$ver" in
+    '# clean-workspace-decisions v1'|'# clean-workspace-decisions v1'$'\r') ;;
+    *) printf 'ERROR: decisions file is missing the v1 header\n' >&2; exit 3 ;;
+  esac
+  while IFS= read -r line; do
+    case "$line" in
+      '# scan_id:'*) DEC_SCAN_ID="$(printf '%s' "$line" | sed 's/^# scan_id:[[:space:]]*//' | tr -d '\r')" ;;
+      '# approved_by:'*) DEC_APPROVED_BY="$(printf '%s' "$line" | sed 's/^# approved_by:[[:space:]]*//' | tr -d '\r')" ;;
+      '# approved_at:'*) DEC_APPROVED_AT="$(printf '%s' "$line" | sed 's/^# approved_at:[[:space:]]*//' | tr -d '\r')" ;;
+    esac
+  done < "$DECISIONS"
+  [ -n "$DEC_SCAN_ID" ] || { printf 'ERROR: decisions file has no scan_id\n' >&2; exit 3; }
+  [ -n "$DEC_APPROVED_BY" ] || { printf 'ERROR: decisions file has no approved_by\n' >&2; exit 3; }
+  [ -n "$DEC_APPROVED_AT" ] || { printf 'ERROR: decisions file has no approved_at\n' >&2; exit 3; }
+
+  # freshness: scan_id embeds YYYYMMDDTHHMMSSZ
+  local stamp epoch now age_min
+  stamp="$(printf '%s' "$DEC_SCAN_ID" | sed 's/-.*//' | sed 's/^\([0-9]\{8\}T[0-9]\{6\}\)Z$/\1/')"
+  if epoch="$(date -u -d "${stamp:0:4}-${stamp:4:2}-${stamp:6:2} ${stamp:9:2}:${stamp:11:2}:${stamp:13:2}" +%s 2>/dev/null)"; then
+    now="$(date -u +%s)"
+    age_min=$(( (now - epoch) / 60 ))
+    [ "$age_min" -le "$SCAN_MAX_AGE_MIN" ] || {
+      printf 'ERROR: approved scan is %s minutes old (max %s); re-scan and re-confirm\n' \
+        "$age_min" "$SCAN_MAX_AGE_MIN" >&2
+      exit 3
+    }
+  fi
+
+  local row
+  while IFS= read -r row; do
+    row="${row%$'\r'}"
+    [ -n "$row" ] || continue
+    case "$row" in '#'*) continue ;; esac
+    id="$(printf '%s' "$row" | cut -f1)"
+    decision="$(printf '%s' "$row" | cut -f2)"
+    [ -n "$id" ] || continue
+    [ "$decision" = "remove" ] || continue
+    printf '%s\n' "$id" >> "$DEC_REMOVE_IDS"
+  done < "$DECISIONS"
+  [ -s "$DEC_REMOVE_IDS" ] || { printf 'ERROR: decisions file approves no removals\n' >&2; exit 3; }
+}
+
+lookup_item() { # id -> record line
+  awk -F "$TAB" -v id="$1" 'index($0, id "\t")==1 {print; exit}' "$ITEMS_FILE"
+}
+
+validate_decisions() { # populates VALID_FILE of item records approved for action
+  local id dup rec kind state fp_stored fp_now
+  local seen="${TMPD}/seen.txt"; : > "$seen"
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    if grep -Fxq -- "$id" "$seen"; then
+      printf 'ERROR: duplicate item in decisions file: %s\n' "$id" >&2; exit 3
+    fi
+    printf '%s\n' "$id" >> "$seen"
+    rec="$(lookup_item "$id")"
+    if [ -z "$rec" ]; then
+      printf 'ERROR: decisions file names an item that is not in the current scan: %s\n' "$id" >&2
+      exit 3
+    fi
+    kind="$(printf '%s' "$rec" | cut -f2)"
+    state="$(printf '%s' "$rec" | cut -f6)"
+    case "$kind" in worktree|stray|checkout|branch|orphan) ;; *) printf 'ERROR: item is not removable: %s (%s)\n' "$id" "$kind" >&2; exit 3 ;; esac
+    case "$state" in
+      protected|outside-root) printf 'ERROR: item is protected: %s\n' "$id" >&2; exit 3 ;;
+    esac
+    fp_now="$(awk -F "$TAB" -v id="$id" 'index($0, id "\t")==1 {print $19; exit}' "$ITEMS_FILE")"
+    # stored fingerprint lives in the decisions row
+    fp_stored="$(awk -F "$TAB" -v id="$id" 'index($0, id "\t")==1 {print $3; exit}' "$DECISIONS")"
+    if [ -n "$fp_stored" ] && [ "$fp_stored" != "$fp_now" ]; then
+      printf 'ERROR: state changed since the approved scan for %s (fingerprint mismatch)\n' "$id" >&2
+      exit 4
+    fi
+    printf '%s\n' "$rec" >> "${TMPD}/valid.tsv"
+  done < "$DEC_REMOVE_IDS"
+}
+
+# ---------- apply ----------
+ACT_OK=0
+ACT_FAILED=0
+ACT_REFUSED=0
+
+action_marker() { # id result detail
+  marker "@@ACTION${TAB}$1${TAB}result=$2${TAB}detail=$3"
+}
+
+safe_remove_path() { # path -> rm -rf, or mv to trash
+  local p="$1"
+  if [ -n "$TRASH_DIR" ]; then
+    mkdir -p "$TRASH_DIR"
+    mv -- "$p" "${TRASH_DIR}/$(basename "$p").$(date -u +%Y%m%dT%H%M%SZ)" 2>/dev/null
+  else
+    rm -rf -- "$p" 2>/dev/null
+  fi
+}
+
+apply_record() { # record line
+  local id kind repo sugg path state action branch tip age remote pr_state pr_num dirty ign sens sz mt fp note
+  local rec_us; rec_us="$(printf '%s' "$1" | tr '\t' '\037')"
+  IFS="$US" read -r id kind repo sugg path state action branch tip age remote pr_state pr_num dirty ign sens sz mt fp note <<< "$rec_us"
+
+  case "$kind" in
+    worktree)
+      if [ ! -d "$path" ]; then action_marker "$id" refused "path no longer exists"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
+      local now_dirty repo_dir; repo_dir="$ROOT/$repo"
+      now_dirty="$(dirty_state "$path")"
+      if [ "$now_dirty" = "dirty" ]; then
+        action_marker "$id" refused "working tree is dirty now"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+      fi
+      if [ "$state" = "active" ] || [ "$state" = "keep-dirty" ] || [ "$state" = "keep-gh" ]; then
+        action_marker "$id" refused "classified ${state}"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+      fi
+      if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would remove worktree ${path##*/}"; ACT_OK=$((ACT_OK+1)); return 0; fi
+      if [ "$branch" = "DETACHED" ] && [ "$state" = "pending-detached" ]; then
+        local rescue="cleanws/rescue/${repo}/$(basename "$path" | tr -c 'A-Za-z0-9._-' '-')-$(date -u +%Y%m%dT%H%M%SZ)"
+        if ! git -C "$repo_dir" branch "$rescue" "$tip" >/dev/null 2>&1; then
+          action_marker "$id" refused "could not create rescue branch"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+        fi
+        note="$note; rescued as ${rescue}"
+      fi
+      local ok=0
+      if [ "$dirty" = "crlf" ]; then
+        if git -C "$repo_dir" worktree remove --force "$path" >/dev/null 2>&1; then ok=1; fi
+      else
+        if git -C "$repo_dir" worktree remove "$path" >/dev/null 2>&1; then ok=1; fi
+      fi
+      if [ "$ok" -eq 0 ]; then
+        sleep 2 2>/dev/null || true
+        if [ "$dirty" = "crlf" ]; then
+          if git -C "$repo_dir" worktree remove --force "$path" >/dev/null 2>&1; then ok=1; fi
+        else
+          if git -C "$repo_dir" worktree remove "$path" >/dev/null 2>&1; then ok=1; fi
+        fi
+      fi
+      if [ "$ok" -eq 1 ]; then
+        git -C "$repo_dir" worktree prune >/dev/null 2>&1 || true
+        action_marker "$id" removed "worktree ${path##*/}; branch/commits preserved (${note})"; ACT_OK=$((ACT_OK+1))
+      else
+        action_marker "$id" failed "locked or permission denied: ${path}"; ACT_FAILED=$((ACT_FAILED+1))
+      fi
+      ;;
+    stray)
+      is_within "$ROOT" "$path" || { action_marker "$id" refused "outside workspace root"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; }
+      if [ -e "$path/.git" ]; then action_marker "$id" refused "live git metadata appeared"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
+      if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would remove ${path}"; ACT_OK=$((ACT_OK+1)); return 0; fi
+      if safe_remove_path "$path"; then
+        git -C "$ROOT/$repo" worktree prune >/dev/null 2>&1 || true
+        action_marker "$id" removed "stray worktree directory removed"; ACT_OK=$((ACT_OK+1))
+      else
+        action_marker "$id" failed "could not remove ${path}"; ACT_FAILED=$((ACT_FAILED+1))
+      fi
+      ;;
+    checkout)
+      local repo_dir="$ROOT/$repo" base
+      now_dirty="$(dirty_state "$repo_dir")"
+      if [ "$now_dirty" = "dirty" ]; then action_marker "$id" refused "checkout is dirty now"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
+      if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would re-point ${branch}"; ACT_OK=$((ACT_OK+1)); return 0; fi
+      base="$(default_base_branch "$repo_dir")"
+      if git -C "$repo_dir" switch "$base" >/dev/null 2>&1 || git -C "$repo_dir" switch -c "$base" --track "origin/$base" >/dev/null 2>&1; then
+        git -C "$repo_dir" merge --ff-only "origin/$base" >/dev/null 2>&1 || true
+        action_marker "$id" removed "checkout re-pointed [${branch}] -> ${base}"; ACT_OK=$((ACT_OK+1))
+      else
+        action_marker "$id" failed "could not switch to ${base}"; ACT_FAILED=$((ACT_FAILED+1))
+      fi
+      ;;
+    branch)
+      local repo_dir="$ROOT/$repo"
+      if git -C "$repo_dir" worktree list --porcelain 2>/dev/null | grep -Fq "branch refs/heads/${branch}"; then
+        action_marker "$id" refused "branch is checked out in a worktree"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+      fi
+      if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would delete branch ${branch}"; ACT_OK=$((ACT_OK+1)); return 0; fi
+      local sha; sha="$(git -C "$repo_dir" rev-parse "$branch" 2>/dev/null || true)"
+      if git -C "$repo_dir" branch -D "$branch" >/dev/null 2>&1; then
+        action_marker "$id" removed "branch deleted; recover: git branch ${branch} ${sha}"; ACT_OK=$((ACT_OK+1))
+      else
+        action_marker "$id" failed "could not delete branch ${branch}"; ACT_FAILED=$((ACT_FAILED+1))
+      fi
+      ;;
+    orphan)
+      is_within "$ROOT" "$path" || { action_marker "$id" refused "outside workspace root"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; }
+      case "$(basename "$path")" in .claude|CLAUDE.md|CLAUDE.local.md) action_marker "$id" refused "protected"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0 ;; esac
+      [ -d "$path/.git" ] && { action_marker "$id" refused "is a clone"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; }
+      if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would remove ${path}"; ACT_OK=$((ACT_OK+1)); return 0; fi
+      if safe_remove_path "$path"; then
+        action_marker "$id" removed "orphan removed ($([ -n "$TRASH_DIR" ] && echo moved to trash || echo unrecoverable))"; ACT_OK=$((ACT_OK+1))
+      else
+        action_marker "$id" failed "could not remove ${path}"; ACT_FAILED=$((ACT_FAILED+1))
+      fi
+      ;;
+    *)
+      action_marker "$id" refused "unsupported kind ${kind}"; ACT_REFUSED=$((ACT_REFUSED+1)) ;;
+  esac
+  return 0
+}
+
+run_apply() {
+  run_scan
+  load_decisions
+  : > "${TMPD}/valid.tsv"
+  validate_decisions
+  local rec
+  # safe order: worktrees/strays -> checkout -> branches -> orphans
+  for kind in worktree stray checkout branch orphan; do
+    while IFS= read -r rec; do
+      [ -n "$rec" ] || continue
+      [ "$(printf '%s' "$rec" | cut -f2)" = "$kind" ] || continue
+      apply_record "$rec"
+    done < "${TMPD}/valid.tsv"
+  done
+  marker "@@SUMMARY${TAB}mode=apply${TAB}removed=${ACT_OK}${TAB}failed=${ACT_FAILED}${TAB}refused=${ACT_REFUSED}${TAB}scan_id=${SCAN_ID}"
+  log ""
+  log "clean-workspace: apply done — ${ACT_OK} action(s), ${ACT_FAILED} failed, ${ACT_REFUSED} refused."
+  if [ "$ACT_FAILED" -gt 0 ] || [ "$ACT_REFUSED" -gt 0 ]; then return 5; fi
+  return 0
+}
+
+# ---------- legacy prune (merged-only, same semantics as before) ----------
+run_prune() {
+  run_scan
+  local rec id kind repo path branch tip ok
+  while IFS= read -r rec; do
+    [ -n "$rec" ] || continue
+    id="$(printf '%s' "$rec" | cut -f1)"
+    kind="$(printf '%s' "$rec" | cut -f2)"
+    repo="$(printf '%s' "$rec" | cut -f3)"
+    path="$(printf '%s' "$rec" | cut -f5)"
+    branch="$(printf '%s' "$rec" | cut -f8)"
+    case "$(printf '%s' "$rec" | cut -f7)" in remove|repoint) ;; *) continue ;; esac
+    case "$kind" in
+      worktree)
+        ok=1; git -C "$ROOT/$repo" worktree remove --force "$path" >/dev/null 2>&1 || ok=0
+        if [ "$ok" -eq 1 ]; then note "removed worktree ${path##*/} [${branch}]"; ACT_OK=$((ACT_OK+1))
+        else note "FAILED to remove worktree ${path##*/}"; ACT_FAILED=$((ACT_FAILED+1)); fi
+        ;;
+      checkout)
+        base="$(default_base_branch "$ROOT/$repo")"
+        git -C "$ROOT/$repo" switch "$base" >/dev/null 2>&1 || git -C "$ROOT/$repo" switch -c "$base" --track "origin/$base" >/dev/null 2>&1 || true
+        git -C "$ROOT/$repo" merge --ff-only "origin/$base" >/dev/null 2>&1 || true
+        note "re-pointed checkout [${branch}] -> ${base}"; ACT_OK=$((ACT_OK+1))
+        ;;
+      branch)
+        if git -C "$ROOT/$repo" branch -D "$branch" >/dev/null 2>&1; then
+          note "deleted branch ${branch}"; ACT_OK=$((ACT_OK+1))
+        else note "FAILED to delete branch ${branch}"; ACT_FAILED=$((ACT_FAILED+1)); fi
+        ;;
+    esac
+  done < "$ITEMS_FILE"
+  for repo_path in "$ROOT"/*/; do [ -d "${repo_path}.git" ] && git -C "${repo_path%/}" worktree prune >/dev/null 2>&1 || true; done
+  marker "@@SUMMARY${TAB}mode=prune${TAB}removed=${ACT_OK}${TAB}failed=${ACT_FAILED}${TAB}refused=0${TAB}scan_id=${SCAN_ID}"
+  log ""
+  log "clean-workspace: pruned ${ACT_OK} leftover(s); ${KEEP_N} kept for review."
+  [ "$ACT_FAILED" -gt 0 ] && return 5
+  return 0
+}
+
+# ---------- template ----------
+run_template() {
+  run_scan
+  {
+    printf '# clean-workspace-decisions v1\n'
+    printf '# scan_id: %s\n' "$SCAN_ID"
+    printf '# approved_by: \n'
+    printf '# approved_at: \n'
+    printf '# item_id\tdecision\tfingerprint\tnote\n'
+    while IFS= read -r rec; do
+      [ -n "$rec" ] || continue
+      printf '%s\tkeep\t%s\t\n' \
+        "$(printf '%s' "$rec" | cut -f1)" "$(printf '%s' "$rec" | cut -f19)"
+    done < "$ITEMS_FILE"
+  } > "$TEMPLATE_OUT"
+  log "wrote decisions template: ${TEMPLATE_OUT}"
+}
+
+# ---------- verify ----------
+run_verify() {
+  local p name extras="" n=0
+  for p in "$ROOT"/*; do
+    [ -e "$p" ] || [ -L "$p" ] || continue
+    name="$(basename "$p")"
+    is_protected_base_name "$name" && continue
+    [ -d "$p/.git" ] && continue
+    extras="${extras}${extras:+, }${name}"; n=$((n + 1))
+  done
+  if [ "$n" -eq 0 ]; then
+    marker "@@VERIFY${TAB}clean=yes${TAB}extras=none"
+    log "clean-workspace: verify — base holds only repo clones + .claude + CLAUDE.md"
+    return 0
+  fi
+  marker "@@VERIFY${TAB}clean=no${TAB}extras=${extras}"
+  log "clean-workspace: verify — ${n} extra base entr(y/ies): ${extras}"
+  return 1
+}
+
+# ---------- main ----------
+case "$MODE" in
+  check) run_scan ;;
+  template) run_template ;;
+  apply) run_apply ;;
+  prune) run_prune ;;
+  verify) run_verify ;;
+esac

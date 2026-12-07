@@ -27,8 +27,9 @@ copied into place by `scripts/sync-workspace.sh`.
   release-manager, security-officer, org-inspector, template-steward). These load ONLY
   in sessions opened at the workspace root — `.claude/` does not cascade from parent
   directories the way `CLAUDE.md` does.
-- `.claude/commands/` — the org commands (`/org-status`, `/dispatch`, `/promote`,
-  `/org-audit`, `/sync-templates`, `/sync-workspace`, `/new-repo`).
+- `.claude/commands/` — the org commands (`/org-status`, `/board-status`, `/dispatch`,
+  `/promote`, `/org-audit`, `/sync-templates`, `/sync-workspace`, `/clean-workspace`,
+  `/new-repo`).
 - `.claude/settings.json` — deny-only permission list for root sessions (superset of the
   `templates/_shared` baseline, since a root session can see every clone's secrets).
 

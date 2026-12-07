@@ -12,3 +12,16 @@ and includes name/description/tools/model. If `governance/`, any `.claude/`, or
 `workspace/` changed, also run `python scripts/validate-governance.py` and
 `python -m unittest tests/test_governance_scenarios.py`, and treat any `ERROR`-level
 finding or test failure as a blocker. Report pass/fail + blockers only; no edits.
+
+### Workspace and worktree hygiene
+
+- Do repo work on a feature branch inside the repo clone; never push to `dev`/`main`/`master`.
+- Pending work must live in a **pushed branch**. A local worktree or scratch directory is
+  disposable once its branch is pushed — don't leave stale worktrees, artifact directories,
+  or orphan files in the workspace base.
+- Never run ad-hoc cleanup of another session's state (`git worktree remove`, `git clean`,
+  `rm -rf`, force checkout). Cleanup happens only through the workspace root's
+  `/clean-workspace`: scan → per-repo read-only consult → exact-list human confirmation →
+  apply → verify.
+- Uncommitted work is never cleaned; report it in the result envelope and it is kept.
+- The workspace base's target state is only repo clones + `.claude/` + `CLAUDE.md`.

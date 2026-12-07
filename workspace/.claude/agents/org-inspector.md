@@ -20,11 +20,14 @@ Remote state (the workspace CLAUDE.md "emergency checklist"):
   `gh pr view <n> --repo AutomationNexus/<repo> --json state,mergeable,mergeStateStatus,statusCheckRollup`
 - `gh run list --repo AutomationNexus/<repo> --limit 5 --json databaseId,status,conclusion,event,createdAt,workflowName`
 
-Leftover hygiene (dry-run, read-only) — run once for the whole workspace, not per repo:
-- `scripts/clean-workspace.sh --check` (from the `.github` clone). This reports stale
-  worktrees, merged local branches, and checkouts parked on an already-merged branch.
-- NEVER run `scripts/clean-workspace.sh --prune` — that is destructive and belongs to the
-  `/clean-workspace` command behind explicit human confirmation, not a status sweep.
+Leftover hygiene (scan only, read-only) — run once for the whole workspace, not per repo:
+- `scripts/clean-workspace.sh --check` (from the `.github` clone). This inventories
+  worktrees (merged / pending / stale / active / dirty), branches, parked checkouts, stray
+  worktree dirs, and orphan directories, and reports `--verify` status.
+- NEVER run `scripts/clean-workspace.sh --apply --decisions …` or `--prune` — those are
+  destructive and belong to the `/clean-workspace` command behind explicit human
+  confirmation of an exact item list, not a status sweep. `/clean-workspace` is the only
+  pruning path.
 
 Output ONE compact table: repo | local branch (+dirty?) | open PRs | last
 CI/promote/release conclusions | anomalies. Flag but do not act on: dirty working trees
@@ -33,6 +36,20 @@ checkouts (usually just a merged PR — say so). Remember a `cancelled` run may 
 produced a PR/tag — check before calling it a failure.
 
 After the table, add a short **Leftover hygiene** section summarizing the
-`clean-workspace.sh --check` output — the prunable worktrees/branches/parked checkouts it
-found (or "clean" if none). If any exist, point to `/clean-workspace` to prune them; do
-not prune yourself.
+`clean-workspace.sh --check` output — the removable worktrees/branches/parked checkouts
+and orphan directories it found, and anything kept-dirty (or "clean" if none). If any
+exist, point to `/clean-workspace` (scan → per-repo consult → exact-list human approval →
+apply → verify); do not clean anything yourself.
+
+### Workspace and worktree hygiene
+
+- Do repo work on a feature branch inside the repo clone; never push to `dev`/`main`/`master`.
+- Pending work must live in a **pushed branch**. A local worktree or scratch directory is
+  disposable once its branch is pushed — don't leave stale worktrees, artifact directories,
+  or orphan files in the workspace base.
+- Never run ad-hoc cleanup of another session's state (`git worktree remove`, `git clean`,
+  `rm -rf`, force checkout). Cleanup happens only through the workspace root's
+  `/clean-workspace`: scan → per-repo read-only consult → exact-list human confirmation →
+  apply → verify.
+- Uncommitted work is never cleaned; report it in the result envelope and it is kept.
+- The workspace base's target state is only repo clones + `.claude/` + `CLAUDE.md`.

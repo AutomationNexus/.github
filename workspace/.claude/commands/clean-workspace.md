@@ -1,26 +1,74 @@
 ---
-description: Prune merged-work git leftovers (stale worktrees, merged branches, parked checkouts) from the workspace-root clones.
-argument-hint: "[--check | --prune]"
+description: Reclaim the workspace base (clones + .claude + CLAUDE.md) through scan, per-repo consult, exact-list confirmation, apply, and verify.
+argument-hint: "[--check]"
 ---
 
-1. Run `scripts/clean-workspace.sh --check` (from the `.github` clone, Git Bash) and show
-   the dry-run report: which stale worktrees, merged local branches, and parked checkouts
-   *would* be pruned, and which are kept (active work / unmerged / open PR).
-2. `--check` (the default) changes nothing. A worktree or branch is only ever listed as
-   prunable when its tip is an ancestor of `origin/dev`/`main`/`master`, or `gh` reports a
-   MERGED PR for it (squash-merge aware). Anything with uncommitted changes, unmerged
-   commits with no merged PR, or an open PR is kept and reported — never touched.
-3. To actually remove them, get explicit user confirmation first — this is destructive
-   local cleanup (`human-confirmation-required` per `CLAUDE.md`'s "Unified authority and
-   confirmation") — then run `scripts/clean-workspace.sh --prune` and report what was
-   removed vs kept.
-4. Never `--prune` as part of a status sweep or unprompted. The operation is local-only —
-   it never pushes and never touches a protected trunk — but it does delete local branches
-   and remove worktrees, so it stays behind an explicit confirmation.
+Run this from the workspace root session (Git Bash), using `scripts/clean-workspace.sh` from
+the `.github` clone. It is `human-confirmation-required`: nothing is removed without an
+explicit human yes naming the exact item list. The operation is local-only — it never
+pushes, never touches a protected trunk, never deletes uncommitted work, and never removes
+a repo clone, `.claude/`, or `CLAUDE.md`. The target end state of the workspace base is
+exactly: **repo clones + `.claude/` + `CLAUDE.md`**. Pending work survives as a pushed
+branch inside its clone, never as a loose worktree or scratch directory.
+
+Steps, always in this order:
+
+1. **Preconditions** — root session (org tier), Git Bash, no multi-agent sweep in flight.
+   Every temporary file (scan, decisions, apply report) goes under `mktemp -d` — never
+   inside the workspace base.
+2. **Scan** — `bash .github/scripts/clean-workspace.sh --check --format tsv --report
+   "$TMP/scan.tsv"` (add `--root <workspace-root>` when not run from it). Show the table
+   and the `@@PLAN` marker line. If nothing is removable and `--verify` is clean, report
+   "workspace clean" and stop.
+3. **Group** — group the `@@ITEM` rows by `repo` / `suggested_repo`. Protected and
+   outside-root items are report-only and never enter the removal list.
+4. **Consult** — spawn one read-only `Explore` agent per repo with leftovers, at most 4 in
+   flight. Each agent must:
+   - read `<repo>/CLAUDE.md` and `<repo>/.claude/agents/*.md` to learn that repo's own
+     policy for its branches, worktrees, and scratch state;
+   - verify live state with read-only commands only (`git status`, `git log`,
+     `git branch -r --contains`, `git merge-base`, `gh pr list`, `gh pr view`);
+   - for orphan directories, inspect contents, size, mtime, whether a `.git` exists, and
+     whether sibling repos' docs reference them;
+   - **never** write, checkout/reset/clean, mutate branches or worktrees, run a mutating
+     `gh` call, or push.
+
+   Return one line per item — `ITEM <id> class=<merged|active|pending|stale|orphan|keep-dirty|keep-unknown>
+   evidence="…" recommended=<remove|keep> confidence=<high|medium|low>` — plus the standard
+   agent result envelope. Doubt resolves to `keep`.
+5. **Consolidate** — build one table: # | Item ID | Repo | Kind | Target | Class | Evidence
+   | Recommended | Consequence. Unclassified or conflicting items are `keep`. Items that
+   are dirty, active, locked, diverged, or whose GitHub state is unavailable go under
+   "Kept — needs human", never into the removal list.
+6. **Confirm the exact list** — show every removal together with its consequence
+   ("worktree removed, branch retained for its open PR", "worktree + branch deleted, SHA
+   recoverable from the apply report", "orphan directory permanently deleted,
+   unrecoverable"). Get one explicit yes; the human may deselect IDs. Then write the
+   decisions file under `$TMP`:
+
+   ```
+   # clean-workspace-decisions v1
+   # scan_id: <scan_id from the @@CLEANWS header>
+   # approved_by: <human>   # approved_at: <UTC ISO-8601 now>
+   # item_id<TAB>decision<TAB>note
+   od:design-mocks	remove	scratch dir; no .git
+   ```
+
+7. **Apply** — `bash .github/scripts/clean-workspace.sh --apply --decisions
+   "$TMP/decisions.tsv" --report "$TMP/apply.tsv"`. Exit 4 means the state changed since
+   the scan: discard the decisions file and restart at step 2. Exit 5 means an action was
+   refused or failed: report the exact failures and stop — never retry with force and
+   never edit the decisions file to route around a refusal.
+8. **Verify + report** — run `--verify`, then `--check`. Report the final base inventory,
+   any extras, and every kept item. Kept dirty work is never removed: list path, branch,
+   a `git status` summary, and the human's options (normal PR, stash, explicit abandon).
+   This command never stashes, resets, cleans, or discards.
 
 Why this exists: the harness auto-removes an isolation worktree only when it is unchanged,
-so any worktree that did real work leaks after its PR merges; sibling worktrees and merged
-local branches leak the same way, and a clone can be left parked on an already-merged
-branch. Stale local state is a collision-protocol hazard — another session can misread it
-as active work — so run this after multi-agent sweeps. See `/org-status`, which surfaces
-the same leftovers read-only.
+so any worktree that did real work leaks after its PR merges; sibling worktrees, artifact
+and session-scratch directories, and dead worktree remnants accumulate the same way, and a
+clone can be left parked on an outdated branch. Stale local state is a collision-protocol
+hazard — another session can misread it as active work — so run this after multi-agent
+sweeps. Each repo's own `CLAUDE.md`/agents decide what in that repo is stale (one consult
+per repo), and only an exact human-approved list is ever removed. `/org-status` surfaces
+the same leftovers read-only; `/clean-workspace` is the only path that removes them.
