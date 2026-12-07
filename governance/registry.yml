@@ -648,3 +648,28 @@ exceptions:
       shared token layer gains a capability (for example a brand palette) that Tailwind
       cannot express without porting.
 
+
+  - id: public-repo-ci-github-hosted
+    description: >
+      Public repos (MediaRefinery, and .github's own self-ci.yml) run the shared
+      ci.yml PR/push jobs on GitHub-hosted standard runners (`["ubuntu-24.04"]`)
+      instead of the ARC pools. Public-repo standard runners are free and
+      unmetered, the code they run is already public, and moving that load off
+      ARC frees local CPU for the private repos (CognitiveSystems, Uploadarr).
+      Constraints: the label is `ubuntu-24.04`, the GitHub-hosted-only label --
+      ARC also advertises `ubuntu-latest`, so `ubuntu-latest` cannot pin the
+      hosted pool. Only secret-free jobs move: the CI-Bot-token `auto-revert`
+      job stays on ARC (MediaRefinery does not enable it; a public repo that
+      does must keep its `runner-labels` on ARC), and release, promote, deploy
+      and nightly workflows never move -- ci-health.yml turns red if any of
+      those starts off ARC. Public-repo Actions minutes and artifacts are free,
+      so the org's no-payment-method guard is unaffected. Measurements and
+      rollout record: docs/ci-performance.md.
+    owner: automationnexus-platform
+    review_trigger: >
+      any private repo resolving a hosted runner label; any hosted job needing
+      a secret, CI-Bot token, GHCR push or Garage access; a public repo enabling
+      auto-revert while on hosted labels; hosted usage appearing on the org's
+      Actions usage/billing; the org gaining a payment method; or a public
+      repo's hosted CI measuring slower than its ARC baseline for longer than
+      one week.
