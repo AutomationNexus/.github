@@ -19,11 +19,17 @@ Org-wide GitHub Actions reusable workflows, repo templates, and shared config fo
 Tag: `@v1` (stable) tracks the current release; pin to a commit SHA for stricter security.
 
 **Runners (org-wide):** every `runner-labels` input defaults to the self-hosted ARC pool
-(`["linux","x64","k3s","ubuntu-latest"]`), and there are no GitHub-hosted runners left in
-this org — public and private repos alike run on ARC. Label matching requires *all*
-labels, so a bare `runs-on: ubuntu-latest` silently resolves to GitHub's hosted pool
-instead; always use the JSON-array form. `release-docker.yml` keeps a separate
-`publish-runner` input for the image build/push job.
+(`["linux","x64","k3s","ubuntu-latest"]`). Private repos run everything there. **Public
+repos** (`MediaRefinery`, `.github`'s own self-CI, and any repo that registers the same
+exception) run their secret-free CI and Semgrep jobs on GitHub-hosted standard runners
+by passing `["ubuntu-24.04"]` — recorded as the `public-repo-ci-github-hosted` exception
+in `governance/registry.yml`. Release, promote, deploy, nightly and any job that mints
+a CI-Bot token stay on ARC regardless of repo visibility, and `ci-health.yml` turns red
+if a privileged job starts off ARC. Label matching requires *all* labels, so a bare
+`runs-on: ubuntu-latest` silently resolves to GitHub's hosted pool (ARC also advertises
+that label, which is why `ubuntu-24.04` is the hosted-only spelling); always use the
+JSON-array form. `release-docker.yml` keeps a separate `publish-runner` input for the
+image build/push job.
 
 **Runtime overrides through the caller's repository variables (`vars`).** `ci.yml`
 consults the **caller repository's** Actions variables at run time, so
