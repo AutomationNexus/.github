@@ -17,6 +17,8 @@ jobs:
     uses: automationnexus/.github/.github/workflows/ci.yml@v1
     with:
       branch-model: main-only
+      # Benchmark only: public-repo hosted standard runners (draft PR, not merged).
+      runner-labels: '["ubuntu-24.04"]'
       has-security: false
       lint-paths: 'scripts'
       has-yaml-lint: true
