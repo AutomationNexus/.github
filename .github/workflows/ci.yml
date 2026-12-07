@@ -1260,8 +1260,19 @@ jobs:
           fi
           echo "SPA artifact missing; building it in place."
           (cd frontend && npm ci && npm run build)
-          mkdir -p "$SPA_ARTIFACT_PATH"
-          cp -a frontend/dist/. "$SPA_ARTIFACT_PATH"/
+          # Some repos' build writes straight into spa-artifact-path (e.g. a Vite
+          # outDir outside frontend/), so frontend/dist does not exist and the
+          # copy below would fail. Accept either layout; fail only if the build
+          # produced nothing at all.
+          if [ -d frontend/dist ]; then
+            mkdir -p "$SPA_ARTIFACT_PATH"
+            cp -a frontend/dist/. "$SPA_ARTIFACT_PATH"/
+          elif [ -d "$SPA_ARTIFACT_PATH" ] && [ -n "$(ls -A "$SPA_ARTIFACT_PATH")" ]; then
+            echo "SPA build wrote directly to ${SPA_ARTIFACT_PATH}; nothing to copy."
+          else
+            echo "::error title=SPA build missing::npm run build produced neither frontend/dist nor content in ${SPA_ARTIFACT_PATH}."
+            exit 1
+          fi
       - name: Install Python deps
         run: ${{ inputs.e2e-pip-install-cmd || inputs.pip-install-cmd }}
       - name: Prepare E2E dependencies
