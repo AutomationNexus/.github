@@ -234,6 +234,31 @@ hold personal resume notes (CognitiveSystems' is a live example) but it is
 gitignored and personal — never canonical, never committed, never something
 another session should be expected to have read.
 
+### Workspace cleanup (leftover hygiene)
+
+The workspace base's target end state is **repo clones + `.claude/` + `CLAUDE.md`** — nothing
+else. Pending work survives as a pushed branch inside its clone, not as a loose worktree,
+artifact directory, or scratch folder. `/clean-workspace` (human-confirmed,
+`platform-engineer`) is the only path that removes leftovers:
+
+- `scripts/clean-workspace.sh --check` (read-only) inventories clones, registered
+  worktrees, parked checkouts, stray worktree dirs, and orphan directories, classifying
+  each as merged / active / pending / stale / keep-dirty / orphan.
+- One read-only consult per repo with leftovers reads that repo's own `CLAUDE.md` +
+  `.claude/agents/*` and live git/`gh` state; its evidence refines the classification but
+  never overrides safety.
+- The human approves the **exact** item list (with per-item consequences); the approved
+  list is written to a `scan_id`-stamped decisions file, and `--apply` re-validates
+  freshness and per-item fingerprints before removing anything.
+- Uncommitted work is never removed — it is reported and kept. `--verify` confirms the
+  base. Exit 4 (state moved since scan) restarts at scan; exit 5 (refused/failed) is
+  reported, never force-retried.
+- The legacy `--prune` (merged-only) path still works; it is also human-confirmed.
+
+Repository agents must not run ad-hoc cleanup of another session's state
+(`git worktree remove`, `git clean`, `rm -rf`, force checkout) — escalate to a workspace-root
+session running `/clean-workspace`.
+
 ## CI-Bot GitHub App
 
 Privileged operations (merges, promote-branch pushes, PR creation) mint a
@@ -310,10 +335,10 @@ org agents are not.
 
 Commands: `/org-status` (status sweep), `/board-status` (delivery-board snapshot),
 `/dispatch` (route a task), `/promote` (dev→main release runbook), `/org-audit`
-(security sweep), `/sync-templates` (template repo sync, human-confirmed),
-`/sync-workspace` (root copy refresh), `/clean-workspace` (prune merged-work git
-leftovers from the workspace clones, human-confirmed), `/new-repo` (guided repo
-bootstrap).
+(security sweep), `/sync-templates` (template repo sync, human-confirmed), `/sync-workspace`
+(root copy refresh), `/clean-workspace` (reclaim the base to clones + `.claude/` +
+`CLAUDE.md`: scan → per-repo consult → exact-list confirmation → apply → verify,
+human-confirmed), `/new-repo` (guided repo bootstrap).
 
 ### Org-root operating protocol
 
@@ -325,7 +350,8 @@ super-repo engineer. Every non-trivial request follows this lifecycle:
    (`/board-status`); cross-repo design → `chief-architect` (`/dispatch`); `.github`
    platform work → `platform-engineer`; release/promote → `release-manager`
    (`/promote`); security → `security-officer` (`/org-audit`); template drift →
-   `template-steward` (`/sync-templates`); new repo → `chief-architect` (`/new-repo`).
+   `template-steward` (`/sync-templates`); workspace leftover cleanup →
+   `platform-engineer` (`/clean-workspace`); new repo → `chief-architect` (`/new-repo`).
 2. **Refresh state.** Before planning or acting, capture local branch/dirty
    state and live PR/workflow/ruleset state for every affected repo — see
    "Concurrent-agent protocol" above and the "Emergency / doubt checklist"
@@ -427,9 +453,9 @@ authority and confirmation" below).
   task **and**, for the classes below, explicit human confirmation naming
   the action, repo, target, and material options in the current turn.
 - Always confirm before: a `sync-templates.sh` direct-push run, a
-  promote/release dispatch, repo/secret creation, any non-`GET` admin API
-  call, a ruleset/team/security-setting change, or a force-overwrite of
-  generated workspace drift (`sync-workspace.sh --force`).
+  promote/release dispatch, a `/clean-workspace --apply`/`--prune` run, repo/secret
+  creation, any non-`GET` admin API call, a ruleset/team/security-setting change, or a
+  force-overwrite of generated workspace drift (`sync-workspace.sh --force`).
 - No direct push to a protected trunk (`dev`/`main`/`master`) from any
   session, org or repo tier — the sole standing exception is
   `sync-templates.sh`'s documented direct-push to the 5 `template-*` repos'

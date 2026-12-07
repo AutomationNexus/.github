@@ -110,6 +110,7 @@ repo's sibling clone (see "Resolved" #7 below).
 | Org-wide security review | `security-officer` | `/org-audit` |
 | Template ↔ app-repo shared-layer drift | `template-steward` | `/sync-templates` (human-confirmed) |
 | Workspace root refresh | `platform-engineer` | `/sync-workspace` (human-confirmed) |
+| Workspace leftover cleanup | `platform-engineer` | `/clean-workspace` (human-confirmed) |
 | New repo | `chief-architect` | `/new-repo` (human-confirmed) |
 
 ## Open items
