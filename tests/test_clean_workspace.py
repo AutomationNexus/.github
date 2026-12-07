@@ -265,6 +265,34 @@ class CleanWorkspaceTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertFalse(self.squashed_wt.exists())
 
+    def test_detached_tip_in_merged_pr_is_approved_with_rescue(self) -> None:
+        git(self.cs, "switch", "--quiet", "-c", "post-old", self.old_sha)
+        (self.cs / "later.txt").write_text("later work\n")
+        git(self.cs, "add", "-A")
+        self.commit(self.cs, "later work", NOW_DATE)
+        later = git(self.cs, "rev-parse", "HEAD").stdout.strip()
+        git(self.cs, "switch", "--quiet", "dev")
+        self.prs.write_text(
+            f"80\tpost-old\tMERGED\tfalse\t2026-12-01T00:00:00Z\t{later}\n"
+        )
+        scan = self.scan()
+        _, items = self.parse(scan.stdout)
+        item = "wt:CognitiveSystems:CognitiveSystems-detached"
+        self.assertEqual("approve", items[item]["action"], items[item])
+        result = self.approve(item)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertFalse(self.detached_wt.exists())
+        rescue = git(self.cs, "branch", "--list", "cleanws/rescue/*").stdout.strip()
+        self.assertNotEqual("", rescue)
+        self.assertIn(self.old_sha, git(self.cs, "rev-parse", rescue.split()[-1]).stdout)
+
+    def test_merged_branch_in_dirty_worktree_is_kept(self) -> None:
+        (self.merged_wt / "uncommitted.txt").write_text("x\n")
+        scan = self.scan()
+        _, items = self.parse(scan.stdout)
+        self.assertEqual("keep", items["br:CognitiveSystems:feature-merged"]["action"])
+        self.assertEqual("keep", items["wt:CognitiveSystems:CognitiveSystems-merged"]["action"])
+
     def test_detached_unique_tip_gets_rescue_branch(self) -> None:
         result = self.approve("wt:CognitiveSystems:CognitiveSystems-detached")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
