@@ -365,6 +365,26 @@ is_merged_ref() { # repo branch tip -> 0 merged; sets PR_STATE/PR_NUM globals vi
   git -C "$repo" merge-base --is-ancestor "$tip" "$head" 2>/dev/null
 }
 
+merged_pr_contains() { # repo tip -> 0 if tip is part of a merged PR's history
+  local repo="$1" tip="$2" rn f _num _head state _draft _merged oid
+  [ "$GH_STATE" = "yes" ] || return 1
+  rn="$(basename "$repo")"; f="${PR_DIR}/${rn}.tsv"
+  [ -f "$f" ] || return 1
+  while IFS="$TAB" read -r _num _head state _draft _merged oid; do
+    [ "$state" = "MERGED" ] || continue
+    [ -n "$oid" ] || continue
+    [ "$oid" = "$tip" ] && return 0
+    git -C "$repo" merge-base --is-ancestor "$tip" "$oid" 2>/dev/null && return 0
+  done < "$f"
+  return 1
+}
+
+worktree_path_for_branch() { # repo branch -> path of the worktree that has it checked out
+  git -C "$1" worktree list --porcelain 2>/dev/null | awk -v b="refs/heads/$2" '
+    /^worktree / { p=substr($0,10) }
+    /^branch / && $2==b { print p; exit }'
+}
+
 registered_path() { # normalized path -> 0 if registered anywhere
   grep -Fxq -- "$1" "$WTS_FILE"
 }
@@ -428,6 +448,10 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked prunab
   if [ "$branch" = "DETACHED" ]; then
     if contained_in_base "$repo" "$tip" >/dev/null; then
       state="merged"; action="remove"
+    elif merged_pr_contains "$repo" "$tip"; then
+      # commits belong to a merged PR but a squash merge leaves them off the base's
+      # ancestry: removal is approval-only and rescues the tip first
+      state="pending-detached"; action="approve"
     elif [ "$remote" = "yes" ]; then
       state="redundant"; action="approve"
     elif [ "$age" != "?" ] && [ "$age" -le "$ACTIVE_DAYS" ]; then
@@ -448,9 +472,11 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked prunab
   else
     state="stale"; action="approve"
   fi
+  local wnote="worktree removal only; branch remains in the clone"
+  [ "$branch" = "DETACHED" ] && wnote="worktree removal only; unique commits are preserved on a rescue branch"
   emit "wt:${rn}:${name}" worktree "$rn" "$rn" "$npath" "$state" "$action" "$branch" "$tip" \
     "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "$fp" \
-    "worktree removal only; branch remains in the clone"
+    "$wnote"
 }
 
 scan_repo() { # repo path
@@ -536,10 +562,17 @@ scan_repo() { # repo path
     case "$br" in dev|main|master) continue ;; esac
     # the branch checked out in the primary clone is handled as a co: checkout item
     [ -n "$cur_branch" ] && [ "$br" = "$cur_branch" ] && continue
-    local checked_out=0 merged=0
+    local checked_out=0 merged=0 wt_path="" wt_dirty=0
     printf '%s\n' "$wt_text" | grep -Fq "branch refs/heads/${br}" && checked_out=1
     is_merged_ref "$repo" "$br" "$tip" && merged=1
     if [ "$checked_out" -eq 1 ] && [ "$merged" -eq 0 ]; then continue; fi
+    if [ "$checked_out" -eq 1 ]; then
+      wt_path="$(worktree_path_for_branch "$repo" "$br")"
+      if [ -n "$wt_path" ] && [ -d "$wt_path" ] &&
+         [ "$(dirty_state "$wt_path")" = "dirty" ]; then
+        wt_dirty=1
+      fi
+    fi
     remote="$(on_remote "$repo" "$tip")"
     age="$(commit_age_days "$repo" "$br")"
     pr_state=""; pr_num=""
@@ -547,8 +580,11 @@ scan_repo() { # repo path
       pr_line="$(pr_lookup "$repo" "$br")"
       [ -n "$pr_line" ] && { pr_state="$(printf '%s' "$pr_line" | cut -f1)"; pr_num="$(printf '%s' "$pr_line" | cut -f2)"; }
     fi
-    fp="exists|${br}|${tip}|clean"
-    if [ "$merged" -eq 1 ]; then
+    local br_dirty="clean"; [ "$wt_dirty" -eq 1 ] && br_dirty="dirty"
+    fp="exists|${br}|${tip}|${br_dirty}"
+    if [ "$merged" -eq 1 ] && [ "$wt_dirty" -eq 1 ]; then
+      state="keep-dirty"; action="keep"
+    elif [ "$merged" -eq 1 ]; then
       state="merged"; action="remove"
     elif [ "$pr_state" = "OPEN" ]; then
       state="pending"; action="keep"
@@ -563,9 +599,13 @@ scan_repo() { # repo path
     fi
     header
     local br_note="unmerged branches are kept; only merged branches are deleted"
-    [ "$checked_out" -eq 1 ] && [ "$merged" -eq 1 ] && br_note="merged; deletable once its worktree is removed (applied first)"
+    if [ "$checked_out" -eq 1 ] && [ "$merged" -eq 1 ] && [ "$wt_dirty" -eq 1 ]; then
+      br_note="merged, but checked out in ${wt_path##*/} with uncommitted changes (kept)"
+    elif [ "$checked_out" -eq 1 ] && [ "$merged" -eq 1 ]; then
+      br_note="merged; deletable once its worktree is removed (applied first)"
+    fi
     emit "br:${rn}:${br}" branch "$rn" "$rn" "$repo" "$state" "$action" "$br" "$tip" \
-      "$age" "$remote" "$pr_state" "$pr_num" "clean" "0" "no" "" "" "$fp" \
+      "$age" "$remote" "$pr_state" "$pr_num" "$br_dirty" "0" "no" "" "" "$fp" \
       "$br_note"
   done < <(git -C "$repo" for-each-ref --format="%(refname:short)${US}%(objectname)" refs/heads 2>/dev/null || true)
 
