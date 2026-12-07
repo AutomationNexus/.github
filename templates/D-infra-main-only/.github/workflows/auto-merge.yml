@@ -5,6 +5,11 @@ name: Auto-merge
 # pending). It never holds a runner waiting, so the completion event below is
 # what re-invokes it after CI/Semgrep finish. Without it, a PR would only be
 # evaluated before its checks completed and would never merge.
+#
+# Public repos: since 2026-12-02 GitHub blocks the pull_request_target trigger by
+# default in public repositories (runs end in startup_failure with zero jobs). A
+# public repo derived from this bundle must omit that trigger and keep the
+# workflow_run completion event only — see MediaRefinery's wrapper.
 on:
   pull_request_target:
     types: [opened, reopened, synchronize, ready_for_review]
