@@ -16,7 +16,31 @@ Org-wide GitHub Actions reusable workflows, repo templates, and shared config fo
 | `docs.yml` | MkDocs Material → GitHub Pages | none |
 | `add-to-project.yml` | Adds the triggering issue/PR to the org delivery Project (event-driven intake), then fires a best-effort `repository_dispatch` fast-path sync so the new issue's Status doesn't wait for `org-project-sync.yml`'s hourly cron | `project-url` (default `https://github.com/orgs/AutomationNexus/projects/1`), `runner-labels` · secrets: `ci-bot-app-id`, `ci-bot-app-private-key` |
 
-Tag: `@v1` (stable) tracks the current release; pin to a commit SHA for stricter security.
+Tag: `@v1` (stable) tracks the current release for this repo's own reusable workflows and composite actions; consumers may instead pin those to a commit SHA for stricter security.
+
+### Action pinning
+
+Every third-party action this repo's workflows and composite actions use is pinned to a full
+40-character commit SHA with a trailing version comment, for example
+`uses: actions/checkout@<sha> # v6.1.0`, never to a moving tag such as `@v6`. A retagged or
+hijacked upstream release therefore cannot change what runs in the reusable workflows and
+composite actions consumers call here, even though they run with the CI-Bot token. Local
+(`./...`) references and `automationnexus/.github/...` references are exempt; those are
+versioned by this repo's own `v1` tag. The `templates/` starter bundles are out of scope:
+they are synced to the template repos by `scripts/sync-templates.sh`, not run from here.
+
+- **Refresh:** `.github/dependabot.yml` runs weekly and opens one grouped
+  `chore(deps)` pull request for all `github-actions` updates, rewriting both the SHA and the
+  version comment for pins that sit on a tagged release. The one pin on an untagged commit
+  (`aquasecurity/trivy-action`, following its master branch) keeps its comment as written, so
+  check it by hand when that update lands. It covers `/` (the workflows) and each
+  composite-action directory; add a new composite action's directory there.
+- **Enforcement:** `tests/test_action_pins.py` fails, naming `file:line`, on any third-party
+  `uses:` that is not `owner/repo[/path]@<40 hex> # v...`, and checks the Dependabot config.
+- **Adding an action:** resolve the tag to its commit (`git ls-remote --tags
+  https://github.com/<owner>/<repo>`; use the `^{}` line for annotated tags) and write that
+  SHA with the release as the comment.
+
 
 **Runners (org-wide):** every `runner-labels` input defaults to the self-hosted ARC pool
 (`["linux","x64","k3s","ubuntu-latest"]`). Private repos run everything there. **Public

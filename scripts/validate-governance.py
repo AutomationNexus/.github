@@ -553,7 +553,7 @@ def check_workspace_sync_drift(workspace_root: Path, report: Report) -> None:
     a separate, human-confirmed sync-workspace.sh run, so this reports pending-rollout state
     like the other not-yet-synced findings in this script."""
     src = REPO_ROOT / "workspace"
-    sentinel_repos = ["CognitiveSystems", "MediaRefinery", "Uploadarr"]
+    sentinel_repos = ["MediaRefinery", "Uploadarr"]
     if not all((workspace_root / r).is_dir() for r in sentinel_repos):
         report.warn("workspace-sync", "no full org workspace checkout found (sibling repo clones absent) -- skipped, expected in an isolated .github-only clone")
         return

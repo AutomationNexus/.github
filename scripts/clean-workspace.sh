@@ -57,6 +57,8 @@
 # aren't ancestors of a base can't be confirmed merged, so they are conservatively KEPT --
 # the script never guesses a branch is merged.
 set -euo pipefail
+# An inherited GIT_DIR/GIT_WORK_TREE would silently redirect every `git -C "$repo"` below.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
 # The .github clone is a dot-directory; without dotglob the `*/` sweep below would
 # silently skip it (and any other dot-named clone). nullglob avoids a literal `*/`.
 shopt -s dotglob nullglob
@@ -150,10 +152,29 @@ assert_safe_root() {
   ROOT="$(cd "$ROOT" 2>/dev/null && pwd -P)" || die "workspace root not found"
   [ "$ROOT" != "/" ] && [ "$ROOT" != "$HOME" ] || die "refusing to operate on $ROOT"
   case "$ROOT" in [A-Za-z]:|/?) die "refusing to operate on drive root: $ROOT" ;; esac
-  [ -d "${ROOT}/.github" ] || die "${ROOT} does not look like the ${ORG} workspace root (missing .github/)"
-  for expected in CognitiveSystems MediaRefinery Uploadarr; do
-    [ -d "${ROOT}/${expected}" ] || die "${ROOT} does not look like the ${ORG} workspace root (missing ${expected}/)"
+  # Identity check: the workspace root is the directory holding a clone of the org's
+  # `.github` repo and a root CLAUDE.md. Deliberately NOT keyed on any app repo, which can be
+  # retired (CognitiveSystems was) without the workspace root ceasing to be the root.
+  local not_root="${ROOT} does not look like the ${ORG} workspace root"
+  [ -d "${ROOT}/.github" ] || die "${not_root} (missing .github/)"
+  [ -e "${ROOT}/.github/.git" ] || die "${not_root} (.github/ is not a git clone)"
+  command -v git >/dev/null 2>&1 || die "git is not on PATH; cannot check the workspace root"
+  local origin_url org_lc
+  # --git-dir, not -C: with a broken .github/.git, -C would fall through to an enclosing repo.
+  origin_url="$(git --git-dir="${ROOT}/.github/.git" remote get-url origin 2>/dev/null || true)"
+  [ -n "$origin_url" ] || die "${not_root} (could not read the origin remote of .github/; MSYS_NO_PATHCONV=1 can cause this)"
+  # Strip https credentials (user:token@) only when they contain no '/', so the exact
+  # comparison below still pins the host to github.com.
+  origin_url="$(printf '%s' "$origin_url" | tr '[:upper:]' '[:lower:]' | tr -d '\r' | sed -E 's#^https://[^/@]+@#https://#')"
+  org_lc="$(printf '%s' "$ORG" | tr '[:upper:]' '[:lower:]')"
+  local ok=0 prefix suffix
+  for prefix in "https://github.com/" "git@github.com:" "ssh://git@github.com/"; do
+    for suffix in "" ".git"; do
+      [ "$origin_url" = "${prefix}${org_lc}/.github${suffix}" ] && ok=1
+    done
   done
+  [ "$ok" = 1 ] || die "${not_root} (.github/ origin is not ${ORG}/.github)"
+  [ -f "${ROOT}/CLAUDE.md" ] || die "${not_root} (missing CLAUDE.md)"
 }
 assert_safe_root
 
