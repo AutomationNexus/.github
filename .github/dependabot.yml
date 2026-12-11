@@ -1,0 +1,21 @@
+# Keeps the SHA-pinned third-party actions fresh (see README -> "Action pinning").
+# For a pin whose SHA carries a release tag, Dependabot rewrites both the SHA and the
+# `# vX.Y.Z` comment; a pin on an untagged commit (trivy-action) keeps its comment as
+# written. tests/test_action_pins.py keeps every new reference pinned in the same way.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    # `/` covers .github/workflows/*.yml; composite actions need their own entry.
+    directories:
+      - "/"
+      - "/.github/actions/dispatch-project-sync"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      github-actions:
+        patterns:
+          - "*"

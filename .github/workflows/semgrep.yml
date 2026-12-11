@@ -21,7 +21,7 @@ jobs:
     runs-on: ${{ fromJSON(inputs.runner-labels) }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       # Installed, rather than run as a `container:` job, purely to keep the job
       # self-contained and fast -- semgrep is one pip package, so a job-level
       # container buys nothing here.
@@ -54,7 +54,7 @@ jobs:
       # Same reasoning as ci.yml's security-reports upload: the scan itself already
       # `|| true`s, so this report is pure diagnostics and an upload blip must not be the
       # only thing that reddens the check.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         continue-on-error: true
         with:
