@@ -32,7 +32,7 @@ concurrency:
 env:
   PROJECT_NUMBER: "1"
   OWNER: AutomationNexus
-  REPOS: "CognitiveSystems MediaRefinery Uploadarr HomeAssistant"
+  REPOS: "MediaRefinery Uploadarr HomeAssistant"
 
 jobs:
   sync:
@@ -46,7 +46,7 @@ jobs:
           app-id: ${{ secrets.CI_BOT_APP_ID }}
           private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: CognitiveSystems,MediaRefinery,Uploadarr,HomeAssistant
+          repositories: MediaRefinery,Uploadarr,HomeAssistant
           permission-pull-requests: read
           permission-issues: read  # for Area/Type on private-repo issues; no-op until the CI-Bot App is granted Issues:read
           permission-contents: read

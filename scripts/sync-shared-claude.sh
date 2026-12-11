@@ -17,7 +17,7 @@
 # sync-templates.sh.
 #
 # Usage:
-#   scripts/sync-shared-claude.sh                  # all 5 target repos
+#   scripts/sync-shared-claude.sh                  # all 4 target repos
 #   scripts/sync-shared-claude.sh Uploadarr        # one repo
 #
 # Requires: gh (authenticated, repo scope), git.
@@ -31,7 +31,6 @@ trap 'rm -rf "$WORK_DIR" 2>/dev/null || true' EXIT
 
 repo_prefix() {
   case "$1" in
-    CognitiveSystems) echo "cs" ;;
     MediaRefinery)    echo "mr" ;;
     Uploadarr)        echo "ua" ;;
     HomeAssistant)    echo "ha" ;;
@@ -85,7 +84,7 @@ merge_file() {
 }
 
 if [ "$#" -eq 0 ]; then
-  TARGETS=(CognitiveSystems MediaRefinery Uploadarr HomeAssistant MikroTik_Systems)
+  TARGETS=(MediaRefinery Uploadarr HomeAssistant MikroTik_Systems)
 else
   TARGETS=("$@")
 fi
