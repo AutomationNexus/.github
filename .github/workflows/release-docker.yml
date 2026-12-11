@@ -648,6 +648,111 @@ jobs:
               echo "\`latest\` follows only the newest \`vX.Y.Z\` release; the major tag only the newest in its major."
             fi
           } > release-body.md
+      - name: Snapshot the existing release body
+        # The release action below replaces the whole body on every run. Read the body
+        # first, so Record the image digest can carry its digest lines over. No release yet
+        # is an empty snapshot. Any other gh failure is retried once, then stops the job
+        # before the release is written, so its record is kept.
+        env:
+          TAG: ${{ needs.prepare.outputs.tag_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          err=$(mktemp)
+          for attempt in 1 2; do
+            if gh release view "$TAG" --json body --jq .body > prior-release-body.md 2> "$err"; then
+              echo "Snapshot of the existing release body taken."
+              exit 0
+            fi
+            if grep -qi 'release not found' "$err"; then
+              : > prior-release-body.md
+              echo "No existing release for ${TAG}."
+              exit 0
+            fi
+            cat "$err" >&2
+            if [ "$attempt" -eq 1 ]; then
+              echo "gh release view failed for ${TAG}; retrying once."
+              sleep 10
+            fi
+          done
+          rm -f prior-release-body.md
+          echo "::error title=Cannot read the release::gh release view failed twice for ${TAG}; stopping before the release is written, so its image digest record is kept."
+          exit 1
+      - name: Record the image digest
+        # Appends the image digest record to release-body.md, so the release action below
+        # writes the notes and the record in one call; no step edits the release after it.
+        # The digest is the one Build & Push pushed (for a multi-arch build the manifest-list
+        # digest, what `docker pull <image>:<tag>` resolves to). The "Image digest:" and
+        # "Rebuilt <date>:" lines of the snapshot are carried over as they are; the rest of
+        # the notes is regenerated. A first release gets one "Image digest:" line. A rebuild
+        # whose digest differs from the newest recorded one (on the last of those lines)
+        # appends "Rebuilt <UTC date>: sha256:old → sha256:new"; the same digest adds no line.
+        # Every check runs here, before the release is written, so a failure leaves the live
+        # release and its record untouched.
+        env:
+          TAG: ${{ needs.prepare.outputs.tag_name }}
+          IMAGE_TAGS: ${{ needs.build-and-push.outputs.tags }}
+          DIGEST: ${{ needs.build-and-push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          shopt -s extglob
+          export LC_ALL=C
+          digest_re='^sha256:[0-9a-f]{64}$'
+          if [[ ! ${DIGEST:-} =~ $digest_re ]]; then
+            echo "::error title=No image digest::Build & Push reported no valid image digest; refusing to record one in the release notes."
+            exit 1
+          fi
+          release=${TAG//+([^A-Za-z0-9._-])/-}
+          ref=""
+          while IFS= read -r r; do
+            if [ "${r##*:}" = "$release" ]; then ref=$r; fi
+          done <<< "${IMAGE_TAGS:-}"
+          if [ -z "$ref" ]; then
+            echo "::error title=No image reference::Build & Push reported no image reference for ${release}; cannot say which image the digest belongs to."
+            exit 1
+          fi
+          if [ ! -s release-body.md ]; then
+            echo "::error title=No release body::release-body.md is missing or empty; Write the release body must run first."
+            exit 1
+          fi
+          if [ ! -r prior-release-body.md ]; then
+            echo "::error title=No release body snapshot::prior-release-body.md is missing; Snapshot the existing release body must run first."
+            exit 1
+          fi
+          # grep exit 1 is "no record yet"; anything else (an unreadable file) stops the step.
+          record=$(grep -E '^(Image digest:|Rebuilt [0-9]{4}-[0-9]{2}-[0-9]{2}:)' prior-release-body.md) || {
+            rc=$?
+            if [ "$rc" -ne 1 ]; then
+              echo "::error title=Unreadable release body snapshot::grep could not read prior-release-body.md (exit ${rc}); re-run the job."
+              exit 1
+            fi
+            record=""
+          }
+          record=${record//$'\r'/}
+          if [ -z "$record" ]; then
+            record="Image digest: ${DIGEST} (${ref})"
+            echo "First record for ${ref}: ${DIGEST}."
+          else
+            # The newest digest is the last one on the last line: the right-hand side of the
+            # last Rebuilt line, or the Image digest line when there was no rebuild.
+            newest=${record##*$'\n'}
+            last_re='^.*(sha256:[0-9a-f]{64})([^0-9a-f].*)?$'
+            if [[ ! $newest =~ $last_re ]]; then
+              echo "::error title=Unreadable digest record::The last digest line in the release notes of ${TAG} has no sha256 digest; fix or remove it by hand in the release notes, then re-run."
+              exit 1
+            fi
+            last=${BASH_REMATCH[1]}
+            if [ "$last" = "$DIGEST" ]; then
+              echo "The release notes already record ${DIGEST} as the newest digest; carrying the record over."
+            else
+              record+=$'\n'"Rebuilt $(date -u +%F): ${last} → ${DIGEST}"
+              echo "Rebuild of ${ref}: ${last} → ${DIGEST}."
+            fi
+          fi
+          while IFS= read -r line; do
+            printf '\n%s\n' "$line"
+          done <<< "$record" >> release-body.md
       - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ needs.prepare.outputs.tag_name }}
