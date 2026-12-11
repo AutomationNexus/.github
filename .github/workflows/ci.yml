@@ -360,12 +360,12 @@ jobs:
           github.base_ref == 'main' &&
           inputs.branch-model == 'main-dev' &&
           github.head_ref != 'dev'
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
       - name: Guard Dev Direct Push
         if: inputs.branch-model == 'main-dev'
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
           script: |
             if (context.eventName !== "push" || context.ref !== "refs/heads/dev") {
@@ -394,7 +394,7 @@ jobs:
             }
             core.setFailed("Direct pushes to dev are not allowed. Open a PR from a feature branch.");
       - name: Guard Main Direct Push
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
           MAIN_DIRECT_PUSH_ALLOW_PATTERN: ${{ inputs.main-direct-push-allow-pattern }}
         with:
@@ -534,7 +534,7 @@ jobs:
     steps:
       - name: Check if push is authorised
         id: check
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
           script: |
             const allowedBots = new Set(["github-actions[bot]", "dependabot[bot]", "automationnexus-ci-bot[bot]"]);
@@ -566,7 +566,7 @@ jobs:
       - name: Mint CI-Bot token
         if: steps.check.outputs.revert == 'true'
         id: token
-        uses: actions/create-github-app-token@v1
+        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1.12.0
         with:
           app-id: ${{ secrets.ci-bot-app-id }}
           private-key: ${{ secrets.ci-bot-app-private-key }}
@@ -607,7 +607,7 @@ jobs:
     # share that one download, sequentially.
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
       - name: No credential files tracked
@@ -636,7 +636,7 @@ jobs:
             echo "::error::Dev-only tooling files on main: $bad"; exit 1
           fi
           echo "ok — no dev-only files on main"
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ inputs.python-version }}
       - name: Install lint tooling
@@ -737,8 +737,8 @@ jobs:
     runs-on: ${{ fromJSON(inputs.frontend-runner-labels || vars.CI_FRONTEND_RUNNER_LABELS || inputs.heavy-runner-labels || inputs.runner-labels) }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: ${{ inputs.node-version }}
           cache: npm
@@ -753,7 +753,7 @@ jobs:
         working-directory: frontend
         run: npm run build
       - if: ${{ !inputs.spa-build-in-place }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: spa-dist-${{ github.run_id }}
           path: ${{ inputs.spa-artifact-path }}
@@ -774,8 +774,8 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.shard-plan.outputs.test-matrix) }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ inputs.python-version }}
       # `pytest -n auto` counts the node's CPUs, not the runner pod's CPU limit, so on a
@@ -842,7 +842,7 @@ jobs:
           echo "LD_PRELOAD=${LD_PRELOAD:+${LD_PRELOAD}:}${lib}" >> "$GITHUB_ENV"
           echo "Preloading ${lib}: fsync is a no-op for the rest of this job."
       - if: inputs.has-frontend && inputs.spa-build-in-place
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: ${{ inputs.node-version }}
           cache: npm
@@ -852,7 +852,7 @@ jobs:
         working-directory: frontend
         run: npm ci && npm run build
       - if: inputs.has-frontend && !inputs.spa-build-in-place
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           name: spa-dist-${{ github.run_id }}
@@ -933,7 +933,7 @@ jobs:
           done
       - name: Upload shard coverage
         if: always() && inputs.shard-coverage-path != '' && steps.coverage-store.outputs.kind != 'self-hosted'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
         with:
           name: test-shard-coverage-${{ matrix.shard }}
@@ -968,7 +968,7 @@ jobs:
           echo "All test shards succeeded."
       - name: Check out for coverage configuration
         if: success() && inputs.shard-coverage-path != ''
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Detect shard coverage artifact store
         id: coverage-store
         if: always() && inputs.shard-coverage-path != ''
@@ -987,7 +987,7 @@ jobs:
           echo "kind=${kind}" >> "$GITHUB_OUTPUT"
       - name: Download shard coverage artifacts
         if: success() && inputs.shard-coverage-path != '' && steps.coverage-store.outputs.kind != 'self-hosted'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           pattern: test-shard-coverage-*
@@ -1023,7 +1023,7 @@ jobs:
           done
       - name: Set up Python for coverage combine
         if: success() && inputs.shard-coverage-path != ''
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ inputs.python-version }}
       - name: Install coverage
@@ -1058,8 +1058,8 @@ jobs:
     runs-on: ${{ fromJSON(inputs.heavy-runner-labels || inputs.runner-labels) }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ inputs.python-version }}
       # `pytest -n auto` counts the node's CPUs, not the runner pod's CPU limit, so on a
@@ -1155,8 +1155,8 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.shard-plan.outputs.e2e-matrix) }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ inputs.python-version }}
       # `pytest -n auto` counts the node's CPUs, not the runner pod's CPU limit, so on a
@@ -1223,7 +1223,7 @@ jobs:
           echo "LD_PRELOAD=${LD_PRELOAD:+${LD_PRELOAD}:}${lib}" >> "$GITHUB_ENV"
           echo "Preloading ${lib}: fsync is a no-op for the rest of this job."
       - if: inputs.e2e-has-node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: ${{ inputs.node-version }}
           cache: npm
@@ -1231,7 +1231,7 @@ jobs:
       # Needed both for the in-place build and for the artifact-mode fallback
       # build below; `e2e-has-node` already installed Node when it is set.
       - if: inputs.has-frontend && !inputs.e2e-has-node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: ${{ inputs.node-version }}
           cache: npm
@@ -1244,7 +1244,7 @@ jobs:
       # running, so the download is best effort and the next step builds the
       # SPA when nothing arrived.
       - if: inputs.has-frontend && !inputs.spa-build-in-place
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           name: spa-dist-${{ github.run_id }}
@@ -1392,7 +1392,7 @@ jobs:
           echo "stored=true" >> "$GITHUB_OUTPUT"
       - name: Upload E2E report
         if: always() && inputs.e2e-report-path != '' && (inputs.e2e-report-when != 'failure' || failure()) && steps.e2e-report-self-hosted.outputs.kind != 'self-hosted'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
         with:
           name: "e2e-report-${{ github.run_id }}-${{ github.run_attempt }}${{ needs.shard-plan.outputs.e2e-total != '1' && format('-shard-{0}', matrix.shard) || '' }}"
@@ -1462,7 +1462,7 @@ jobs:
           done
       - name: Upload shard coverage
         if: always() && inputs.shard-coverage-path != '' && steps.coverage-store.outputs.kind != 'self-hosted'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
         with:
           name: e2e-shard-coverage-${{ matrix.shard }}
@@ -1498,7 +1498,7 @@ jobs:
           echo "All e2e shards succeeded."
       - name: Check out for coverage configuration
         if: success() && inputs.shard-coverage-path != ''
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Detect shard coverage artifact store
         id: coverage-store
         if: always() && inputs.shard-coverage-path != ''
@@ -1517,7 +1517,7 @@ jobs:
           echo "kind=${kind}" >> "$GITHUB_OUTPUT"
       - name: Download shard coverage artifacts
         if: success() && inputs.shard-coverage-path != '' && steps.coverage-store.outputs.kind != 'self-hosted'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           pattern: e2e-shard-coverage-*
@@ -1553,7 +1553,7 @@ jobs:
           done
       - name: Set up Python for coverage combine
         if: success() && inputs.shard-coverage-path != ''
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ inputs.python-version }}
       - name: Install coverage
@@ -1588,8 +1588,8 @@ jobs:
     runs-on: ${{ fromJSON(inputs.runner-labels) }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ inputs.python-version }}
       - run: pip install bandit pip-audit
@@ -1680,7 +1680,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           echo "stored=true" >> "$GITHUB_OUTPUT"
       - name: Upload security reports
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.security-reports-self-hosted.outputs.kind != 'self-hosted'
         continue-on-error: true
         with:
@@ -1694,8 +1694,8 @@ jobs:
     runs-on: ${{ fromJSON(inputs.runner-labels) }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ inputs.python-version }}
       - run: pip install yamllint
@@ -1722,8 +1722,8 @@ jobs:
     runs-on: ${{ fromJSON(inputs.runner-labels) }}
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ inputs.python-version }}
       - run: pip install pyyaml -q
