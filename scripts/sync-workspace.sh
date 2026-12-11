@@ -21,14 +21,21 @@ REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="${REPO_DIR}/workspace"
 WORKSPACE_ROOT="$(cd "${REPO_DIR}/.." && pwd)"
 
-# Sanity: refuse to touch anything unless the parent dir looks like the org workspace.
-for expected in CognitiveSystems MediaRefinery Uploadarr; do
-  if [ ! -d "${WORKSPACE_ROOT}/${expected}" ]; then
+# Sanity: refuse to touch anything unless the parent dir is the org workspace root, i.e. it
+# holds a clone of AutomationNexus/.github. Same rule as assert_safe_root in
+# clean-workspace.sh, minus the root CLAUDE.md that a first sync creates. Never key this on
+# an app repo: app repos get retired.
+ws_origin="$(git --git-dir="${WORKSPACE_ROOT}/.github/.git" remote get-url origin 2>/dev/null || true)"
+ws_origin="$(printf '%s' "$ws_origin" | tr '[:upper:]' '[:lower:]' | tr -d '\r' | sed -E 's#^https://[^/@]+@#https://#')"
+case "$ws_origin" in
+  https://github.com/automationnexus/.github|https://github.com/automationnexus/.github.git|\
+  git@github.com:automationnexus/.github|git@github.com:automationnexus/.github.git|\
+  ssh://git@github.com/automationnexus/.github|ssh://git@github.com/automationnexus/.github.git) ;;
+  *)
     echo "ERROR: ${WORKSPACE_ROOT} does not look like the AutomationNexus workspace root" >&2
-    echo "       (missing ${expected}/). Refusing to touch anything." >&2
-    exit 1
-  fi
-done
+    echo "       (no .github/ clone of AutomationNexus/.github). Refusing to touch anything." >&2
+    exit 1 ;;
+esac
 
 MODE="${1:-copy}"
 case "$MODE" in
