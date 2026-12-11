@@ -308,8 +308,9 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ inputs.image-name }}
-          # latest=false is defensive: auto would let a semver line add `latest` if the
-          # raw line were reordered or removed.
+          # Required, not defensive: metadata-action processes tag lines by priority (semver
+          # before raw), so with auto the enabled semver line would add `latest` by itself,
+          # e.g. a patch to an older major.
           flavor: |
             latest=false
           # The release tag is always pushed; `latest` and the major tag only when this is

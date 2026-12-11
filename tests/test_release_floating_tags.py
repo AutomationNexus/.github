@@ -274,8 +274,9 @@ class MetadataWiring(unittest.TestCase):
         self.assertEqual(outputs["float_latest"], "${{ steps.floating.outputs.float_latest }}")
 
     def test_metadata_never_adds_latest_on_its_own(self) -> None:
-        # Defensive: auto would let a semver line add `latest` if the raw line were
-        # reordered or removed.
+        # Required: metadata-action processes tag lines by priority (semver before raw),
+        # so with auto the enabled semver line would add `latest` by itself — e.g. a
+        # patch to an older major.
         flavor = [line.strip() for line in str(self.meta.get("flavor", "")).splitlines()]
         self.assertIn("latest=false", flavor)
 
