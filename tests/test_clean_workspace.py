@@ -21,6 +21,8 @@ SCRIPT = ROOT / "scripts" / "clean-workspace.sh"
 BASH = shutil.which("bash")
 GIT = shutil.which("git")
 
+ORG_URL = "https://github.com/AutomationNexus/.github.git"
+
 DAY = 86400
 OLD_DATE = "2026-10-01T12:00:00+00:00"   # far older than --active-days
 NOW_DATE = "2026-12-06T12:00:00+00:00"   # recent
@@ -61,7 +63,8 @@ class CleanWorkspaceTests(unittest.TestCase):
         self.cs = self.make_clone("CognitiveSystems")
         self.make_clone("MediaRefinery")
         self.make_clone("Uploadarr")
-        self.make_clone(".github")
+        self.gh_clone = self.make_clone(".github")
+        git(self.gh_clone, "remote", "set-url", "origin", ORG_URL)
         (self.ws / ".claude").mkdir()
         (self.ws / "CLAUDE.md").write_text("# workspace\n")
 
@@ -401,6 +404,124 @@ class CleanWorkspaceTests(unittest.TestCase):
         scan = self.scan()
         self.assertIn("@@CLEANWS\tv=2", scan.stdout)
         self.assertIn("@@PLAN\t", scan.stdout)
+
+
+SYNC_SCRIPT = ROOT / "scripts" / "sync-workspace.sh"
+
+
+@unittest.skipUnless(BASH and GIT, "requires bash and git")
+class WorkspaceRootIdentityTests(unittest.TestCase):
+    """--apply deletes, so the root check must key on the org's .github clone, never on an
+    app repo (a retired repo must not break it) and never on a lookalike remote."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.home = self.base / "home"
+        self.home.mkdir()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    # ---------- fixture helpers ----------
+    def env(self) -> dict[str, str]:
+        e = os.environ.copy()
+        e.update({"GIT_CONFIG_NOSYSTEM": "1", "HOME": str(self.home), "TMPDIR": str(self.base)})
+        return e
+
+    def make_root(self, name: str, url: str | None = ORG_URL, claude: bool = True,
+                  git_clone: bool = True, github_dir: bool = True,
+                  empty_git_dir: bool = False) -> Path:
+        ws = self.base / name
+        ws.mkdir()
+        if github_dir:
+            gh_dir = ws / ".github"
+            gh_dir.mkdir()
+            if empty_git_dir:
+                (gh_dir / ".git").mkdir()
+            elif git_clone:
+                git(gh_dir, "init", "--quiet")
+                if url is not None:
+                    git(gh_dir, "remote", "add", "origin", url)
+        if claude:
+            (ws / "CLAUDE.md").write_text("# workspace\n")
+        return ws
+
+    def root_result(self, ws: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            (BASH, str(SCRIPT), "--root", str(ws), "--check", "--no-fetch", "--no-gh"),
+            cwd=ROOT, text=True, capture_output=True, env=env or self.env(), check=False,
+        )
+
+    # ---------- clean-workspace.sh ----------
+    def test_root_accepts_org_url_forms_without_any_app_repo(self) -> None:
+        for i, url in enumerate((
+            "https://github.com/automationnexus/.github",
+            "https://github.com/AutomationNexus/.github.git",
+            "git@github.com:AutomationNexus/.github.git",
+            "ssh://git@github.com/automationnexus/.github",
+            "https://x-access-token:tok@github.com/AutomationNexus/.github.git",
+        )):
+            with self.subTest(url=url):
+                res = self.root_result(self.make_root(f"ok{i}", url))
+                self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+
+    def test_root_refused_when_identity_missing(self) -> None:
+        cases = {
+            "no-github-dir": ({"github_dir": False}, "(missing .github/)"),
+            "not-a-clone": ({"git_clone": False}, "(.github/ is not a git clone)"),
+            "empty-git-dir": ({"empty_git_dir": True}, "could not read the origin remote"),
+            "no-remote": ({"url": None}, "could not read the origin remote"),
+            "wrong-repo": ({"url": "https://github.com/AutomationNexus/Uploadarr.git"}, "origin is not"),
+            "wrong-org": ({"url": "https://github.com/someoneelse/.github.git"}, "origin is not"),
+            "lookalike": ({"url": "https://github.com/AutomationNexus/.github-evil.git"}, "origin is not"),
+            "other-host-path": ({"url": "https://evil.example/x@github.com/AutomationNexus/.github"}, "origin is not"),
+            "other-host-slash": ({"url": "https://evil.example/@github.com/automationnexus/.github.git"}, "origin is not"),
+            "other-host-nested": ({"url": "https://gitlab.com/a/b@github.com/AutomationNexus/.github"}, "origin is not"),
+            "github-as-userinfo": ({"url": "https://github.com@evil.example/AutomationNexus/.github.git"}, "origin is not"),
+            "no-claude-md": ({"claude": False}, "(missing CLAUDE.md)"),
+        }
+        for name, (kwargs, reason) in cases.items():
+            with self.subTest(case=name):
+                res = self.root_result(self.make_root(name, **kwargs))
+                self.assertEqual(2, res.returncode, res.stdout + res.stderr)
+                self.assertIn("does not look like", res.stderr)
+                self.assertIn(reason, res.stderr)
+
+    def test_root_check_ignores_inherited_git_dir(self) -> None:
+        # A leaked GIT_DIR pointing at a genuine org clone must not vouch for a root whose
+        # own .github/ is something else.
+        genuine = self.make_root("genuine")
+        impostor = self.make_root("impostor", url="https://github.com/someoneelse/.github.git")
+        env = self.env()
+        env["GIT_DIR"] = str(genuine / ".github" / ".git")
+        res = self.root_result(impostor, env=env)
+        self.assertEqual(2, res.returncode, res.stdout + res.stderr)
+        self.assertIn("origin is not", res.stderr)
+
+    # ---------- sync-workspace.sh ----------
+    def sync_check(self, ws: Path) -> subprocess.CompletedProcess[str]:
+        repo = ws / ".github-wt"
+        (repo / "scripts").mkdir(parents=True)
+        shutil.copy(SYNC_SCRIPT, repo / "scripts" / "sync-workspace.sh")
+        (repo / "workspace").mkdir()
+        (repo / "workspace" / "CLAUDE.md").write_text("# workspace\n")
+        return subprocess.run(
+            (BASH, str(repo / "scripts" / "sync-workspace.sh"), "--check"),
+            cwd=repo, text=True, capture_output=True, env=self.env(), check=False,
+        )
+
+    def test_sync_workspace_keys_on_the_github_clone(self) -> None:
+        ok = self.sync_check(self.make_root("sync-ok", claude=False))
+        self.assertNotIn("does not look like", ok.stderr)
+        for name, url in (
+            ("sync-wrong-org", "https://github.com/someoneelse/.github.git"),
+            ("sync-other-host", "https://evil.example/x@github.com/AutomationNexus/.github"),
+        ):
+            with self.subTest(case=name):
+                res = self.sync_check(self.make_root(name, url=url, claude=False))
+                self.assertEqual(1, res.returncode, res.stdout + res.stderr)
+                self.assertIn("does not look like", res.stderr)
 
 
 if __name__ == "__main__":
