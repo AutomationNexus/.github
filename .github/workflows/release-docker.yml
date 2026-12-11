@@ -111,7 +111,7 @@ jobs:
       tag_name: ${{ steps.resolve.outputs.tag_name }}
       event_kind: ${{ steps.resolve.outputs.event_kind }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Configure git identity
@@ -170,10 +170,10 @@ jobs:
     needs: prepare
     runs-on: ${{ fromJSON(inputs.runner-labels) }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.tag_name }}
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
           cache: npm
@@ -224,7 +224,7 @@ jobs:
             exit 1
           fi
           echo "Release tag: $TAG"
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.tag_name }}
 
@@ -427,7 +427,7 @@ jobs:
       - name: Scan image with Trivy
         id: trivy
         continue-on-error: true
-        uses: aquasecurity/trivy-action@c07df6fec6fa692e6fd1200d50aaa1fdd66f03c8 # v0.36.0-9-gc07df6f (untagged master commit)
+        uses: aquasecurity/trivy-action@475ab18123c21804f6ef7a5d0f5c80d7f136cc78 # v0.36.0-9-gc07df6f (untagged master commit)
         with:
           image-ref: ${{ env.IMAGE_TAG }}@${{ env.IMAGE_DIGEST }}
           format: json
@@ -605,7 +605,7 @@ jobs:
     if: always() && needs.build-and-push.result == 'success'
     runs-on: ${{ fromJSON(inputs.runner-labels) }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.tag_name }}
       - name: Write the release body
