@@ -110,17 +110,10 @@ jobs:
     outputs:
       tag_name: ${{ steps.resolve.outputs.tag_name }}
       event_kind: ${{ steps.resolve.outputs.event_kind }}
-      # "true" / "false": whether Build & Push moves `latest` / the major tag onto this
-      # build (#115). See the Resolve floating tags step.
-      float_latest: ${{ steps.floating.outputs.float_latest }}
-      float_major: ${{ steps.floating.outputs.float_major }}
     steps:
       - uses: actions/checkout@v6
         with:
-          # Full history and every tag: Resolve floating tags compares the release with
-          # all existing vX.Y.Z tags.
           fetch-depth: 0
-          fetch-tags: true
       - name: Configure git identity
         run: |
           git config user.name "github-actions[bot]"
@@ -167,56 +160,6 @@ jobs:
           fi
           echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
           echo "event_kind=$KIND" >> "$GITHUB_OUTPUT"
-      - name: Resolve floating tags
-        id: floating
-        # A rebuild of an older tag (a workflow_dispatch "Existing git tag to rebuild")
-        # must not move the floating tags back onto the older image (#115). `latest`
-        # follows only the newest vX.Y.Z tag in the repository, and the major tag (e.g.
-        # `2`) only the newest vX.Y.Z tag within that major. Tags that are not exactly
-        # vX.Y.Z (pre-releases, other names) are ignored, and a release whose own tag is
-        # not vX.Y.Z moves neither. Every tag counts, not only those reachable from main,
-        # so a patch to an older major moves that major's tag but not `latest`.
-        env:
-          TAG: ${{ steps.resolve.outputs.tag_name }}
-        run: |
-          python3 - <<'PY'
-          import os
-          import re
-          import subprocess
-
-          # Same shape as a semver release (no leading zeros), which is also what
-          # metadata-action needs to derive the major tag.
-          SEMVER = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
-
-
-          def parse(tag):
-              match = SEMVER.fullmatch(tag)
-              return tuple(int(part) for part in match.groups()) if match else None
-
-
-          tag = os.environ["TAG"]
-          release = parse(tag)
-          listed = subprocess.run(
-              ["git", "tag", "--list"], check=True, capture_output=True, text=True
-          ).stdout.split()
-          versions = [v for v in map(parse, listed) if v is not None]
-          if release is None:
-              float_latest = float_major = False
-              print(f"::notice title=Floating tags not moved::{tag!r} is not a vX.Y.Z tag; only the release tag itself is pushed.")
-          else:
-              float_latest = all(release >= v for v in versions)
-              float_major = all(release >= v for v in versions if v[0] == release[0])
-              newest = max(versions + [release])
-              newest_in_major = max([v for v in versions if v[0] == release[0]] + [release])
-              print(f"Newest release: v{'.'.join(map(str, newest))}; newest in major {release[0]}: v{'.'.join(map(str, newest_in_major))}.")
-              if not float_latest:
-                  print("::notice title=latest not moved::A newer vX.Y.Z release exists; this build does not move latest.")
-              if not float_major:
-                  print(f"::notice title=Major tag not moved::A newer v{release[0]}.Y.Z release exists; this build does not move the major tag.")
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
-              handle.write(f"float_latest={str(float_latest).lower()}\n")
-              handle.write(f"float_major={str(float_major).lower()}\n")
-          PY
 
   frontend:
     if: inputs.has-frontend
@@ -257,6 +200,8 @@ jobs:
       # The image references pushed (newline-separated ghcr.io/<image>:<tag>); the
       # release body lists exactly these.
       tags: ${{ steps.meta.outputs.tags }}
+      # "true" / "false": whether this build moved `latest` (see Resolve floating tags).
+      float_latest: ${{ steps.floating.outputs.float_latest }}
     # Build only from a resolved release tag (#95). A failed Prepare leaves tag_name
     # empty: checkout would fall back to the triggering ref and metadata-action would
     # keep only `latest`, overwriting :latest with an untagged build. !cancelled()
@@ -283,6 +228,74 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.tag_name }}
 
+      - name: Resolve floating tags
+        id: floating
+        # A rebuild of an older tag (a workflow_dispatch "Existing git tag to rebuild")
+        # must not move the floating tags back onto the older image (#115). `latest`
+        # follows only the newest vX.Y.Z tag in the repository, and the major tag (e.g.
+        # `2`) only the newest vX.Y.Z tag within that major. Tags that are not exactly
+        # vX.Y.Z (pre-releases, other names) are ignored, and a release whose own tag is
+        # not vX.Y.Z moves neither. Every tag counts, not only those reachable from main,
+        # so a patch to an older major moves that major's tag but not `latest`.
+        # Decided here, right before the push and from the live remote, so a re-run of
+        # this job after a newer release shipped sees that release too.
+        env:
+          TAG: ${{ needs.prepare.outputs.tag_name }}
+          EVENT_KIND: ${{ needs.prepare.outputs.event_kind }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          if ! remote=$(git ls-remote --tags --refs origin); then
+            echo "::error title=Cannot list tags::git ls-remote on origin failed; refusing to decide the floating tags without the current tag list."
+            exit 1
+          fi
+          # vX.Y.Z with no leading zeros (what metadata-action needs for the major tag).
+          parse() { [[ $1 =~ ^v(0|[1-9][0-9]{0,98})\.(0|[1-9][0-9]{0,98})\.(0|[1-9][0-9]{0,98})$ ]]; }
+          # Order-preserving string key: each part prefixed with its length.
+          key() { printf '%03d%s%03d%s%03d%s' "${#1}" "$1" "${#2}" "$2" "${#3}" "$3"; }
+          # A fresh release that cannot move a floating tag means a stray higher tag
+          # exists: make that visible. A rebuild of an older tag skipping them is normal.
+          case "$EVENT_KIND" in main_push|tag_push) level=warning ;; *) level=notice ;; esac
+          float_latest=false
+          float_major=false
+          if parse "$TAG"; then
+            major=${BASH_REMATCH[1]}
+            release_key=$(key "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
+            float_latest=true
+            float_major=true
+            newer=""
+            newer_in_major=""
+            while IFS= read -r line; do
+              ref=${line#*$'\t'}
+              if [[ $ref != refs/tags/* ]]; then continue; fi
+              t=${ref#refs/tags/}
+              if ! parse "$t"; then continue; fi
+              t_major=${BASH_REMATCH[1]}
+              t_key=$(key "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
+              if [[ $t_key > $release_key ]]; then
+                float_latest=false
+                newer=$t
+                if [ "$t_major" = "$major" ]; then
+                  float_major=false
+                  newer_in_major=$t
+                fi
+              fi
+            done <<< "$remote"
+            if [ "$float_latest" != true ]; then
+              echo "::${level} title=latest not moved::A higher vX.Y.Z tag exists on origin (e.g. ${newer}); this build does not move latest."
+            fi
+            if [ "$float_major" != true ]; then
+              echo "::${level} title=Major tag not moved::A higher v${major}.Y.Z tag exists on origin (e.g. ${newer_in_major}); this build does not move the major tag."
+            fi
+          else
+            echo "::notice title=Floating tags not moved::The release tag is not vX.Y.Z; only the release tag itself is pushed."
+          fi
+          echo "Floating tags: latest=${float_latest}, major=${float_major}"
+          {
+            echo "float_latest=${float_latest}"
+            echo "float_major=${float_major}"
+          } >> "$GITHUB_OUTPUT"
+
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
@@ -295,24 +308,24 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ inputs.image-name }}
-          # latest=false: with the default (auto) the semver line below adds `latest` on
-          # its own, which would bypass float_latest. `latest` comes only from its raw line.
+          # latest=false is defensive: auto would let a semver line add `latest` if the
+          # raw line were reordered or removed.
           flavor: |
             latest=false
           # The release tag is always pushed; `latest` and the major tag only when this is
           # the newest release overall / within its major (#115, Resolve floating tags).
           tags: |
             type=raw,value=${{ needs.prepare.outputs.tag_name }}
-            type=semver,pattern={{major}},value=${{ needs.prepare.outputs.tag_name }},enable=${{ needs.prepare.outputs.float_major == 'true' }}
-            type=raw,value=latest,enable=${{ needs.prepare.outputs.float_latest == 'true' }}
+            type=semver,pattern={{major}},value=${{ needs.prepare.outputs.tag_name }},enable=${{ steps.floating.outputs.float_major == 'true' }}
+            type=raw,value=latest,enable=${{ steps.floating.outputs.float_latest == 'true' }}
 
       - name: Check the image tags
         # Refuse to push when the computed tags disagree with Resolve floating tags (for
         # example if metadata-action ever adds `latest` by itself again).
         env:
           TAG: ${{ needs.prepare.outputs.tag_name }}
-          FLOAT_LATEST: ${{ needs.prepare.outputs.float_latest }}
-          FLOAT_MAJOR: ${{ needs.prepare.outputs.float_major }}
+          FLOAT_LATEST: ${{ steps.floating.outputs.float_latest }}
+          FLOAT_MAJOR: ${{ steps.floating.outputs.float_major }}
           META_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           set -euo pipefail
@@ -599,29 +612,39 @@ jobs:
         # `latest` and the bare major (e.g. `2`, never `v2`) only when they were moved.
         env:
           TAG: ${{ needs.prepare.outputs.tag_name }}
-          IMAGE_NAME: ${{ inputs.image-name }}
           IMAGE_TAGS: ${{ needs.build-and-push.outputs.tags }}
         run: |
           set -euo pipefail
+          shopt -s extglob
+          # The pushed form of the release tag (metadata-action replaces characters a
+          # Docker tag cannot hold); its image reference is the one to pull.
+          release=${TAG//+([^A-Za-z0-9._-])/-}
           applied=()
+          first=""
+          pull=""
           latest_moved=false
           while IFS= read -r ref; do
             if [ -z "$ref" ]; then continue; fi
+            if [ -z "$first" ]; then first=$ref; fi
+            if [ "${ref##*:}" = "$release" ]; then pull=$ref; fi
             applied+=("\`${ref##*:}\`")
             if [ "${ref##*:}" = latest ]; then latest_moved=true; fi
           done <<< "$IMAGE_TAGS"
-          if [ "${#applied[@]}" -eq 0 ]; then applied=("\`$TAG\`"); fi
+          if [ "${#applied[@]}" -eq 0 ]; then
+            echo "::error title=No image tags::Build & Push reported no pushed image tags; refusing to write a release body that would guess them."
+            exit 1
+          fi
           printf -v listed '%s, ' "${applied[@]}"
           listed=${listed%, }
           {
             echo "## Docker"
             echo '```'
-            echo "docker pull ghcr.io/${IMAGE_NAME}:$TAG"
+            echo "docker pull ${pull:-$first}"
             echo '```'
             echo "**Tags:** ${listed}"
             if [ "$latest_moved" != true ]; then
               echo ""
-              echo "\`latest\` and the major tag follow only the newest \`vX.Y.Z\` release, so this build moved only the tags listed above."
+              echo "\`latest\` follows only the newest \`vX.Y.Z\` release; the major tag only the newest in its major."
             fi
           } > release-body.md
       - uses: softprops/action-gh-release@v3
@@ -630,5 +653,8 @@ jobs:
           name: Release ${{ needs.prepare.outputs.tag_name }}
           generate_release_notes: true
           body_path: release-body.md
+          # softprops/action-gh-release accepts true / false / legacy; an empty float_latest
+          # (it cannot be, after a successful Build & Push) maps to false.
+          make_latest: ${{ needs.build-and-push.outputs.float_latest == 'true' && 'true' || 'false' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
