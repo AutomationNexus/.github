@@ -427,7 +427,7 @@ jobs:
       - name: Scan image with Trivy
         id: trivy
         continue-on-error: true
-        uses: aquasecurity/trivy-action@475ab18123c21804f6ef7a5d0f5c80d7f136cc78 # v0.36.0-9-gc07df6f (untagged master commit)
+        uses: aquasecurity/trivy-action@475ab18123c21804f6ef7a5d0f5c80d7f136cc78 # v0.36.0-16-g475ab18 (untagged master commit, trivy 0.77.0)
         with:
           image-ref: ${{ env.IMAGE_TAG }}@${{ env.IMAGE_DIGEST }}
           format: json
