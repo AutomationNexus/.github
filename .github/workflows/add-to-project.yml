@@ -59,7 +59,7 @@ jobs:
     steps:
       - name: Mint CI-Bot App token
         id: bot-token
-        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1.12.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.ci-bot-app-id }}
           private-key: ${{ secrets.ci-bot-app-private-key }}
@@ -70,7 +70,7 @@ jobs:
           permission-pull-requests: read
 
       - name: Add to project
-        uses: actions/add-to-project@5afcf98fcd03f1c2f92c3c83f58ae24323cc57fd # v2.0.0
+        uses: actions/add-to-project@f2c1f1fa649a891be84948ea89b5dfba1526ef05 # v2.0.1
         with:
           project-url: ${{ inputs.project-url }}
           github-token: ${{ steps.bot-token.outputs.token }}
