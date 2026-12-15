@@ -70,6 +70,7 @@ and `.claude/` doesn't cascade). The link is a **handoff brief**, produced by
 | `CognitiveSystems` | full | `dev` | full-core | consumer | automationnexus-app-maintainers | active |
 | `MediaRefinery` | full | `dev` | full-core | consumer | automationnexus-app-maintainers | active |
 | `Uploadarr` | full | `dev` | full-core | consumer | automationnexus-app-maintainers | active |
+| `Memberarr` | full | `dev` | full-core | consumer | automationnexus-app-maintainers | active |
 | `HomeAssistant` | config-only | `dev` | full-core | consumer | automationnexus-app-maintainers | active |
 | `template-python-docker` | template (A) | `main` | full-core | template-target | automationnexus-platform | active |
 | `template-python-pypi` | template (B) | `main` | full-core | template-target | automationnexus-platform | active |

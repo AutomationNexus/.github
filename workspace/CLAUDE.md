@@ -28,8 +28,8 @@ convenience summary; the registry is authoritative if they ever disagree.
   `templates/<group>/` starter bundles, and `scripts/sync-templates.sh`. Uses
   `master` as its trunk (no `dev`/`main` split — it isn't an application).
 - **Real app repos**: `CognitiveSystems`, `MediaRefinery`,
-  `Uploadarr` — each has `dev`/`main`, a `pyproject.toml`, and a
-  `release.yml` that tags `vX.Y.Z`. These 3 are the full auto-versioning
+  `Uploadarr`, `Memberarr` — each has `dev`/`main`, a `pyproject.toml`, and a
+  `release.yml` that tags `vX.Y.Z`. These 4 are the full auto-versioning
   scope (see below). `HomeAssistant` also has `dev`/`main` and a promote
   workflow but no `pyproject.toml` — it's a Home Assistant config repo, not
   a versioned package.
@@ -137,7 +137,7 @@ visibility (the dispatch input, not the title text, is what actually drives
 the bump). **Never hand-edit a version in `pyproject.toml` or `VERSION`** —
 both are fully automated now.
 
-Scope: CognitiveSystems, MediaRefinery, Uploadarr,
+Scope: CognitiveSystems, MediaRefinery, Uploadarr, Memberarr,
 `template-python-docker`, `template-python-pypi` (all pyproject-scoped).
 HomeAssistant is
 version-file-scoped (tracked via issue #68): its own
