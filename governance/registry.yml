@@ -374,6 +374,25 @@ repositories:
       (React dashboard) as real, routed domain agents. Registry data was simply never
       recorded, not a repo-side defect.
 
+  - repo: Memberarr
+    class: full
+    default_branch: dev
+    branch_flow: "feature -> PR -> dev -> auto-merge -> dev -> promote-dev-to-main -> PR -> main -> release.yml"
+    team_policy: full-core
+    domain_agents: [billing-engineer, frontend-engineer]
+    dev_only_files: true
+    sync_role: consumer
+    owning_team: automationnexus-app-maintainers
+    state: active
+    notes: >
+      Private membership/payment service (FastAPI + SQLite, React admin and member portal)
+      shipped as a Stackhull pack, created from template-python-docker and modelled on
+      Uploadarr. billing-engineer (ledger, PayPal Subscriptions webhooks, enforcer,
+      Wizarr/Tautulli/Seerr clients) plays the role Uploadarr's tracker-engineer does;
+      frontend-engineer covers the admin dashboard and member portal. Scaffold only until
+      the first product PR; coverage gate at the org baseline (backend 90; frontend
+      lines 89, functions 86, branches 77, statements 86).
+
   - repo: HomeAssistant
     class: config-only
     default_branch: dev
