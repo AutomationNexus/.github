@@ -412,13 +412,14 @@ registered_path() { # normalized path -> 0 if registered anywhere
 
 suggested_repo() {
   local name="$1" c
-  for c in CognitiveSystems MediaRefinery Uploadarr HomeAssistant MikroTik_Systems \
-           LSIOCatalog CSPrivateCatalog ARCRunner eeveespotifyreincarnated .github; do
+  for c in CognitiveSystems MediaRefinery Uploadarr Memberarr HomeAssistant MikroTik_Systems \
+           LSIOCatalog ARCRunner eeveespotifyreincarnated .github; do
     case "$name" in "${c}"|"${c}"-*|"${c}"_*) printf '%s' "$c"; return 0 ;; esac
   done
   case "$name" in
     cs-*|wp*|CS*) printf 'CognitiveSystems' ;;
     uploadarr-*) printf 'Uploadarr' ;;
+    memberarr-*) printf 'Memberarr' ;;
     mediarefinery-*) printf 'MediaRefinery' ;;
     .github-*) printf '.github' ;;
     template-*) printf 'template' ;;

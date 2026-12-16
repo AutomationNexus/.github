@@ -33,6 +33,7 @@ repo_prefix() {
   case "$1" in
     MediaRefinery)    echo "mr" ;;
     Uploadarr)        echo "ua" ;;
+    Memberarr)        echo "mb" ;;
     HomeAssistant)    echo "ha" ;;
     MikroTik_Systems) echo "mt" ;;
     *) echo "unknown/unsupported target repo: $1" >&2; exit 1 ;;
@@ -84,7 +85,7 @@ merge_file() {
 }
 
 if [ "$#" -eq 0 ]; then
-  TARGETS=(MediaRefinery Uploadarr HomeAssistant MikroTik_Systems)
+  TARGETS=(MediaRefinery Uploadarr Memberarr HomeAssistant MikroTik_Systems)
 else
   TARGETS=("$@")
 fi
