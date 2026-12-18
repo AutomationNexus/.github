@@ -135,6 +135,21 @@ on:
         required: false
         default: "."
         type: string
+      pip-audit-requirements:
+        description: >-
+          Space-separated hash-pinned requirements files (e.g. "requirements.txt") audited by
+          pip-audit in the security job; any known vulnerability fails the job. Empty (the
+          default) keeps the report-only audit of the runner environment.
+        required: false
+        default: ""
+        type: string
+      pip-audit-ignore-vulns:
+        description: >-
+          Space-separated vulnerability ids (e.g. "GHSA-xxxx-xxxx-xxxx PYSEC-2026-1") that
+          pip-audit-requirements ignores. Record why next to the input in the caller.
+        required: false
+        default: ""
+        type: string
       has-ha-validate:
         required: false
         default: false
@@ -1595,6 +1610,27 @@ jobs:
       - run: pip install bandit pip-audit
       - run: bandit -r ${{ inputs.security-paths }} -ll -f json -o bandit-report.json
       - run: pip-audit --format json --output pip-audit.json || true
+      # Opt-in gate: audit the caller's locked dependencies (not the runner environment).
+      # --disable-pip audits the pins as written instead of resolving them, which needs a
+      # fully hash-pinned file; --strict fails when a pinned package cannot be audited.
+      - name: pip-audit the locked requirements
+        if: inputs.pip-audit-requirements != ''
+        env:
+          REQUIREMENTS: ${{ inputs.pip-audit-requirements }}
+          IGNORE_VULNS: ${{ inputs.pip-audit-ignore-vulns }}
+        run: |
+          set -euo pipefail
+          set -f  # split the space-separated inputs on whitespace, never expand a glob
+          args=()
+          for f in $REQUIREMENTS; do
+            if [ ! -f "$f" ]; then
+              echo "::error title=pip-audit-requirements::'$f' is not a file in the repository."
+              exit 1
+            fi
+            args+=(-r "$f")
+          done
+          for v in $IGNORE_VULNS; do args+=(--ignore-vuln "$v"); done
+          pip-audit --strict --disable-pip --require-hashes --progress-spinner off "${args[@]}"
       # Diagnostics, not the verdict: bandit above is what fails this job. Nothing
       # downstream consumes this artifact, so a blob-storage blip must not turn a passing
       # security gate red — it uploads on `always()` precisely because the interesting
