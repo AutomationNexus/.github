@@ -1609,7 +1609,9 @@ jobs:
           python-version: ${{ inputs.python-version }}
       - run: pip install bandit pip-audit
       - run: bandit -r ${{ inputs.security-paths }} -ll -f json -o bandit-report.json
-      - run: pip-audit --format json --output pip-audit.json || true
+      # --cache-dir everywhere: platformdirs refuses the default ~/.cache on hosted runners
+      # ("/home/runner, writable by another user"), which crashes pip-audit before it audits.
+      - run: pip-audit --cache-dir "$RUNNER_TEMP/pip-audit-cache" --format json --output pip-audit.json || true
       # Opt-in gate: audit the caller's locked dependencies (not the runner environment).
       # --disable-pip audits the pins as written instead of resolving them, which needs a
       # fully hash-pinned file; --strict fails when a pinned package cannot be audited.
@@ -1630,7 +1632,8 @@ jobs:
             args+=(-r "$f")
           done
           for v in $IGNORE_VULNS; do args+=(--ignore-vuln "$v"); done
-          pip-audit --strict --disable-pip --require-hashes --progress-spinner off "${args[@]}"
+          pip-audit --strict --disable-pip --require-hashes --progress-spinner off \
+            --cache-dir "$RUNNER_TEMP/pip-audit-cache" "${args[@]}"
       # Diagnostics, not the verdict: bandit above is what fails this job. Nothing
       # downstream consumes this artifact, so a blob-storage blip must not turn a passing
       # security gate red — it uploads on `always()` precisely because the interesting
