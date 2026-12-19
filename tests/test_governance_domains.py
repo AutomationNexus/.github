@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import importlib.util
+import json
 import re
 import tempfile
 import unittest
@@ -137,6 +138,66 @@ class RealRegistryDomainTests(unittest.TestCase):
         if dirs is None:
             self.skipTest("validator does not define DOMAIN_DIRS yet")
         self.assertEqual(set(dirs), set(self.domains))
+
+    def test_every_domain_has_a_desk_claude_md(self) -> None:
+        # Each registered domain ships its desk rules; sync-workspace.sh renders them
+        # to <root>/<domain>/CLAUDE.md once that folder exists.
+        for domain_id, domain in self.domains.items():
+            desk = REPO_ROOT / domain["desk"]
+            self.assertEqual(desk, REPO_ROOT / "workspace" / "domains" / domain_id)
+            claude_md = desk / "CLAUDE.md"
+            self.assertTrue(claude_md.is_file(), f"{domain_id}: missing {claude_md.relative_to(REPO_ROOT)}")
+            text = claude_md.read_text(encoding="utf-8")
+            self.assertIn(f"# CLAUDE.md \u2014 {domain_id} desk", text, domain_id)
+            for repo_name in domain["repos"]:
+                self.assertIn(repo_name, text, f"{domain_id}: desk CLAUDE.md does not mention repo {repo_name}")
+
+    def test_every_domain_desk_settings_deny_secret_reads_and_apply_paths(self) -> None:
+        required_read = ["Read(**/*.pem)", "Read(**/*.key)", "Read(**/*.agekey)", "Read(**/.env)", "Read(**/state.json)"]
+        required_bash = ["git reset --hard", "git clean"]
+        for domain_id in self.domains:
+            path = REPO_ROOT / "workspace" / "domains" / domain_id / ".claude" / "settings.json"
+            self.assertTrue(path.is_file(), f"{domain_id}: missing {path.relative_to(REPO_ROOT)}")
+            permissions = json.loads(path.read_text(encoding="utf-8"))["permissions"]
+            deny = permissions["deny"]
+            for entry in required_read:
+                self.assertIn(entry, deny, f"{domain_id}: deny list lacks {entry}")
+            for needle in required_bash:
+                self.assertTrue(any(needle in item and item.startswith("Bash(") for item in deny), f"{domain_id}: deny list lacks Bash {needle}")
+            for tool in ("guarded-apply", "deploy-to-haos", "push-dashboard"):
+                self.assertTrue(any(tool in item and item.startswith("Bash(") for item in deny), f"{domain_id}: deny list lacks Bash {tool}")
+            for trunk in ("dev", "main", "master"):
+                self.assertTrue(any(item.startswith("Bash(git push origin") and trunk in item for item in deny), f"{domain_id}: deny list lacks push to {trunk}")
+            self.assertTrue(set(permissions.get("ask", [])) >= {"Bash(ssh:*)", "Bash(scp:*)"}, domain_id)
+
+    def test_domain_desk_agents_have_valid_frontmatter(self) -> None:
+        mutating = {"Edit", "Write", "NotebookEdit"}
+        read_only_desk_agents = {"infra-lead", "infra-inspector", "pack-integrator", "apps-lead"}
+        for domain_id in self.domains:
+            agents_dir = REPO_ROOT / "workspace" / "domains" / domain_id / ".claude" / "agents"
+            for agent in sorted(agents_dir.glob("*.md")) if agents_dir.is_dir() else []:
+                text = agent.read_text(encoding="utf-8").replace("\r\n", "\n")
+                self.assertTrue(text.startswith("---\n"), agent.name)
+                front = text.split("\n---\n", 1)[0].splitlines()[1:]
+                fields = {line.split(":", 1)[0]: line.split(":", 1)[1].strip() for line in front if ":" in line}
+                for key in ("name", "description", "tools", "model"):
+                    self.assertIn(key, fields, f"{agent.name}: missing {key}")
+                self.assertEqual(fields["name"], agent.stem)
+                if agent.stem in read_only_desk_agents:
+                    tools = {t.strip() for t in fields["tools"].split(",")}
+                    self.assertFalse(tools & mutating, f"{agent.name}: read-only desk agent has mutating tools {tools & mutating}")
+
+    def test_domain_desk_content_has_no_addresses_or_key_material(self) -> None:
+        # .github is public: desk content carries generic rules only, never live-system facts.
+        ipv4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
+        private_key = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+        files = [p for p in (REPO_ROOT / "workspace" / "domains").rglob("*") if p.is_file()]
+        self.assertTrue(files)
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            rel = path.relative_to(REPO_ROOT)
+            self.assertIsNone(ipv4.search(text), f"{rel}: contains an IPv4 address")
+            self.assertIsNone(private_key.search(text), f"{rel}: contains private key material")
 
 
 class SyntheticDomainTests(unittest.TestCase):

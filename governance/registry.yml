@@ -585,10 +585,11 @@ repositories:
       state can move to active: the first promote that seeds VERSION and cuts the first
       vX.Y.Z tag, and the settings.json deny list against the shared baseline (no
       local clone sits at the workspace root yet, so the validator's local checks warn
-      and skip). sync-shared-claude.sh does not target this repo yet: its default
-      TARGETS list and its repo_prefix map both omit Proxmox_Systems, so shared-core
-      updates are not propagated here until both are extended (a follow-up PR). Private
-      Free-plan repo, so no rulesets: CI guards plus auto-revert.
+      and skip). sync-shared-claude.sh targets this repo (default TARGETS list and
+      repo_prefix `px`); its first run is a separate human-confirmed step, and a shared
+      file that lacks the repo-specific marker is skipped with a warning until it is
+      migrated by hand. Private Free-plan repo, so no rulesets: CI guards plus
+      auto-revert.
 
   - repo: template-python-docker
     class: template

@@ -330,11 +330,12 @@ re-organisation:
   pins `auto-merge.yml` by commit SHA rather than `@v1`, so shared-workflow changes
   reach it only when the pin is bumped.
 - **Proxmox_Systems** needs its first promote and a deny-list check before `active`.
-  `scripts/sync-shared-claude.sh` does not target it yet (both its default `TARGETS`
-  list and its `repo_prefix` map omit it), so shared-core updates are not propagated
-  there until both are extended.
-- **Template bundle text** — `templates/B-python-pypi/CLAUDE.md` and `README.md` still
-  mention `CognitiveSystems` as a repo name. Templates were out of scope here; this
-  needs a `template-steward` pass plus a human-confirmed `scripts/sync-templates.sh`.
+  `scripts/sync-shared-claude.sh` now targets it (default `TARGETS` list and
+  `repo_prefix` `px`); the first run is a separate human-confirmed step, and shared
+  files without the `<!-- repo-specific -->` marker are skipped with a warning until
+  migrated by hand.
+- **Template bundle text** — `templates/B-python-pypi/CLAUDE.md` and `README.md` now
+  name `StackHull` instead of the old repo name `CognitiveSystems`; the `template-python-pypi`
+  repo gets the fix only after a human-confirmed `scripts/sync-templates.sh` run.
 - **`ci-health.yml`** hard-codes a short repo list (`MediaRefinery`, `Uploadarr`,
   `HomeAssistant`); Memberarr, StackHull and the twins are not swept.

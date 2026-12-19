@@ -17,7 +17,7 @@
 # sync-templates.sh.
 #
 # Usage:
-#   scripts/sync-shared-claude.sh                  # all 4 target repos
+#   scripts/sync-shared-claude.sh                  # every default target repo
 #   scripts/sync-shared-claude.sh Uploadarr        # one repo
 #
 # Requires: gh (authenticated, repo scope), git.
@@ -36,6 +36,7 @@ repo_prefix() {
     Memberarr)        echo "mb" ;;
     HomeAssistant)    echo "ha" ;;
     MikroTik_Systems) echo "mt" ;;
+    Proxmox_Systems)  echo "px" ;;
     *) echo "unknown/unsupported target repo: $1" >&2; exit 1 ;;
   esac
 }
@@ -85,7 +86,7 @@ merge_file() {
 }
 
 if [ "$#" -eq 0 ]; then
-  TARGETS=(MediaRefinery Uploadarr Memberarr HomeAssistant MikroTik_Systems)
+  TARGETS=(MediaRefinery Uploadarr Memberarr HomeAssistant MikroTik_Systems Proxmox_Systems)
 else
   TARGETS=("$@")
 fi
