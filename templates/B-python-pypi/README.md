@@ -1,6 +1,6 @@
 # Group B — Python package → PyPI (main-dev)
 
-Template for a Python package published to PyPI. Matches CognitiveSystems.
+Template for a Python package published to PyPI. Matches StackHull's PyPI packaging (StackHull itself is main-only; this template keeps the dev/main promote flow).
 
 CI/CD is provided by the org reusable workflows in `automationnexus/.github@v1`
 (this repo only holds thin wrappers in `.github/workflows/`).

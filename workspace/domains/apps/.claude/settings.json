@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "deny": [
+      "Read(C:/certificates/**)",
+      "Read(C:\\certificates\\**)",
+      "Read(//c/certificates/**)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
+      "Read(**/*.agekey)",
+      "Read(**/*.ppk)",
+      "Read(**/id_rsa*)",
+      "Read(**/id_ed25519*)",
+      "Read(**/*_openssh)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/secrets.yaml)",
+      "Read(**/*.secret.yaml)",
+      "Read(**/state.json)",
+      "Bash(*guarded-apply*)",
+      "Bash(*deploy-to-haos*)",
+      "Bash(*push-dashboard*)",
+      "Bash(git push origin dev:*)",
+      "Bash(git push origin main:*)",
+      "Bash(git push origin master:*)",
+      "Bash(git push origin HEAD:dev*)",
+      "Bash(git push origin HEAD:main*)",
+      "Bash(git push origin HEAD:master*)",
+      "Bash(git reset --hard:*)",
+      "Bash(git clean:*)",
+      "Bash(cat .env:*)",
+      "Bash(type .env:*)",
+      "Bash(Get-Content .env:*)"
+    ],
+    "ask": [
+      "Bash(ssh:*)",
+      "Bash(scp:*)"
+    ]
+  }
+}

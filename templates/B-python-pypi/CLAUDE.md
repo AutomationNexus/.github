@@ -41,7 +41,7 @@ Adjust lint/test commands here once real code replaces the `REPLACE_ME` stub.
 This is the org-standard shared core (sourced from `automationnexus/.github`
 `templates/_shared/.claude/` — keep the `<!-- repo-specific -->` marker in each file
 when customizing). Add domain engineer agents once the repo has real scope — see
-CognitiveSystems's `.claude/agents/` for the pattern to copy.
+StackHull's `.claude/agents/` for the pattern to copy.
 
 ## Slash commands
 
