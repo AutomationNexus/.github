@@ -14,7 +14,11 @@
 # marker file (the clone lives at <root>/platform/.github in the domain layout, so "my
 # parent" is no longer the root); without a marker, the parent of this clone (the parent of
 # its domain folder, if it sits in one). Either way the
-# root must hold a clone of AutomationNexus/.github (at .github/ or platform/.github/).
+# root must hold a clone of AutomationNexus/.github (at .github/ or platform/.github/), and a
+# domain folder (platform, cognitivesystems, stackhull, apps) or _worktrees/ is never the root:
+# a stray marker inside platform/ would otherwise make the platform desk the "root" and let a
+# --force run overwrite it. A directory whose parent holds the marker is refused for the same
+# reason.
 #
 # What is managed:
 #   workspace/CLAUDE.md, workspace/.claude/**  ->  <root>/CLAUDE.md, <root>/.claude/**
@@ -60,6 +64,21 @@ if [ -z "$WORKSPACE_ROOT" ]; then
   case "$(basename "$WORKSPACE_ROOT")" in
     platform|cognitivesystems|stackhull|apps) WORKSPACE_ROOT="$(cd "${WORKSPACE_ROOT}/.." && pwd)" ;;
   esac
+fi
+
+# A domain folder is never the root (see the header), whichever way it was picked.
+root_lc="$(basename -- "$WORKSPACE_ROOT" | tr 'A-Z' 'a-z')"
+for n in platform cognitivesystems stackhull apps _worktrees; do
+  if [ "$root_lc" = "$n" ]; then
+    echo "ERROR: refusing ${WORKSPACE_ROOT} as the workspace root: it is a domain folder" >&2
+    echo "       (a stray ${ROOT_MARKER} inside it? the marker belongs in the parent). Refusing to touch anything." >&2
+    exit 1
+  fi
+done
+if [ -f "$(dirname -- "$WORKSPACE_ROOT")/${ROOT_MARKER}" ]; then
+  echo "ERROR: refusing ${WORKSPACE_ROOT} as the workspace root: its parent holds ${ROOT_MARKER}," >&2
+  echo "       so it is a folder inside the real root. Refusing to touch anything." >&2
+  exit 1
 fi
 
 # Sanity: refuse to touch anything unless the root holds a clone of AutomationNexus/.github
@@ -118,12 +137,14 @@ managed_pairs() {
       ! -path './.backups/*' \
       ! -path './domains/*' \
       | sed 's|^\./||' | sort )
-  for d in "${ACTIVE_DOMAINS[@]}"; do
-    while IFS= read -r rel; do
-      printf 'domains/%s/%s\t%s/%s\n' "$d" "$rel" "$d" "$rel"
-    done < <( cd "${SRC}/domains/${d}" && find . -type f ! -name 'README.md' \
-        | sed 's|^\./||' | sort )
-  done
+  if [ "${#ACTIVE_DOMAINS[@]}" -gt 0 ]; then
+    for d in "${ACTIVE_DOMAINS[@]}"; do
+      while IFS= read -r rel; do
+        printf 'domains/%s/%s\t%s/%s\n' "$d" "$rel" "$d" "$rel"
+      done < <( cd "${SRC}/domains/${d}" && find . -type f ! -name 'README.md' \
+          | sed 's|^\./||' | sort )
+    done
+  fi
 }
 
 MANAGED_DEST_LIST="$(mktemp 2>/dev/null || mktemp -t syncws)"
@@ -135,7 +156,9 @@ managed_pairs | cut -f2 > "$MANAGED_DEST_LIST"
 # where <sub> is agents, commands, and every directory the canonical .claude/ ships.
 stale_files() {
   local base canon prefix sub f rel subs s
-  for base in "" "${ACTIVE_DOMAINS[@]}"; do
+  local -a bases=("")
+  if [ "${#ACTIVE_DOMAINS[@]}" -gt 0 ]; then bases+=("${ACTIVE_DOMAINS[@]}"); fi
+  for base in "${bases[@]}"; do
     if [ -z "$base" ]; then canon="${SRC}/.claude"; prefix=""; else canon="${SRC}/domains/${base}/.claude"; prefix="${base}/"; fi
     subs="agents commands"
     if [ -d "$canon" ]; then
@@ -221,9 +244,11 @@ backup_layer() { # destination folder, backup folder
   fi
 }
 backup_layer "$WORKSPACE_ROOT" "$BACKUP_DIR"
-for d in "${ACTIVE_DOMAINS[@]}"; do
-  backup_layer "${WORKSPACE_ROOT}/${d}" "${BACKUP_DIR}/${d}"
-done
+if [ "${#ACTIVE_DOMAINS[@]}" -gt 0 ]; then
+  for d in "${ACTIVE_DOMAINS[@]}"; do
+    backup_layer "${WORKSPACE_ROOT}/${d}" "${BACKUP_DIR}/${d}"
+  done
+fi
 echo "Backed up current root copies to workspace/.backups/${STAMP}/"
 
 # Copy canonical -> root.

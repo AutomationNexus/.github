@@ -121,8 +121,12 @@ scripts that look at it (`sync-workspace.sh`, `clean-workspace.sh`, `validate-go
 find the root by that marker (falling back to the clone's parent) and resolve a repo at either
 path, so repos can move into their domain folder one at a time. The four domain folders
 (`platform`, `cognitivesystems`, `stackhull`, `apps`) and `_worktrees/` are expected structure,
-never orphans. `workspace/domains/<d>/` (a domain desk) renders to `<root>/<d>/` only when that
-folder already exists.
+never orphans. A domain folder (or `_worktrees/`) is never accepted as the root itself — not via a
+stray marker inside `platform/`, an explicit `--root`, or a folder whose parent holds the marker —
+in all three scripts. `clean-workspace.sh` never offers a leftover that holds git checkouts below
+its top level (a case-variant or typo'd domain folder, `apps/<group>/<clone>`,
+`_worktrees/<dir>/<worktree>`): it is reported as protected/keep, and apply re-checks. `workspace/domains/<d>/`
+(a domain desk) renders to `<root>/<d>/` only when that folder already exists.
 
 `scripts/clean-workspace.sh` reclaims the workspace root to its target end state — **repo
 clones + `.claude/` + `CLAUDE.md`**, with pending work surviving as pushed branches inside

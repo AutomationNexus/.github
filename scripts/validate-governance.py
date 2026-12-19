@@ -9,9 +9,10 @@ Usage:
     python scripts/validate-governance.py [--live] [--workspace-root PATH]
 
 The workspace root (--workspace-root) is found from the `.an-workspace-root` marker file in an
-ancestor of this clone, falling back to the parent of this clone. A sibling repo is looked up
-at <root>/<name> (flat layout) or <root>/<domain>/<name> for the domain folders (platform,
-cognitivesystems, stackhull, apps) -- whichever holds the clone.
+ancestor of this clone, falling back to the parent of this clone. A domain folder (platform,
+cognitivesystems, stackhull, apps) is never accepted as the root, and neither is a directory
+whose parent holds the marker (exit 2). A sibling repo is looked up at <root>/<domain>/<name>
+(target layout, tried first) or <root>/<name> (flat layout) -- whichever holds the clone.
 
 Always runs (no live GitHub calls): registry schema/cross-reference checks, agent/command
 file discovery vs registration, mutation-class-vs-tool-grant checks, sibling repo-core team
@@ -452,11 +453,26 @@ def default_workspace_root() -> Path:
     return parent.parent if parent.name in DOMAIN_DIRS else parent
 
 
+def workspace_root_problem(workspace_root: Path) -> str | None:
+    """Why this path cannot be the workspace root, or None. A domain folder (or _worktrees/) is
+    never the root, and neither is a directory whose parent holds the marker: a stray marker
+    inside platform/ (which holds .github plus its desk's CLAUDE.md) would otherwise make the
+    platform desk the "root". Same rule as scripts/clean-workspace.sh and sync-workspace.sh."""
+    resolved = workspace_root.resolve()
+    if resolved.name.lower() in (*DOMAIN_DIRS, "_worktrees"):
+        return f"{resolved} is a domain folder, not the workspace root (a stray {ROOT_MARKER} inside it? the marker belongs in the parent)"
+    if (resolved.parent / ROOT_MARKER).is_file():
+        return f"{resolved} sits inside the workspace root (its parent holds {ROOT_MARKER}); use that parent"
+    return None
+
+
 def resolve_repo(workspace_root: Path, name: str) -> Path | None:
-    """Locate a repo clone under the workspace root: flat (<root>/<name>) or in a domain folder
-    (<root>/<domain>/<name>). A real clone (has .git) wins over a bare directory, so a leftover
-    empty folder at the old flat path never shadows the moved clone. None if neither exists."""
-    found = [c for c in [workspace_root / name, *(workspace_root / d / name for d in DOMAIN_DIRS)] if c.is_dir()]
+    """Locate a repo clone under the workspace root: in a domain folder (<root>/<domain>/<name>,
+    the target layout) or flat (<root>/<name>, the transition layout). Domain paths are tried
+    first, the same order scripts/clean-workspace.sh uses when a repo exists at both. A real
+    clone (has .git) wins over a bare directory, so a leftover empty folder at the old flat
+    path never shadows the moved clone. None if neither exists."""
+    found = [c for c in [*(workspace_root / d / name for d in DOMAIN_DIRS), workspace_root / name] if c.is_dir()]
     for candidate in found:
         if (candidate / ".git").exists():
             return candidate
@@ -837,6 +853,11 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     report = Report()
+
+    root_problem = workspace_root_problem(args.workspace_root)
+    if root_problem is not None:
+        print(f"ERROR: --workspace-root: {root_problem}", file=sys.stderr)
+        return 2
 
     if not REGISTRY_PATH.is_file():
         print(f"ERROR: {REGISTRY_PATH} not found", file=sys.stderr)

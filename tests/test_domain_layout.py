@@ -7,7 +7,12 @@ these fixtures build temp roots with fake git repos and prove that:
 
 - clean-workspace.sh finds repos at the flat AND the domain path, never offers a domain
   folder, _worktrees/ or a desk's CLAUDE.md/.claude as an orphan, classifies worktrees in
-  _worktrees/ like any other, and still refuses to remove anything protected;
+  _worktrees/ like any other, and still refuses to remove anything protected -- including any
+  leftover folder that holds git checkouts below its top level (a case-variant or typo'd
+  domain folder, apps/<group>/<clone>, _worktrees/<dir>/<worktree>), at scan time and again
+  at apply time;
+- all three tools refuse a domain folder as the workspace root, however it was picked (a stray
+  marker inside platform/, an explicit root, a folder whose parent holds the marker);
 - sync-workspace.sh finds the root by marker, removes a file the canonical source dropped
   (with a backup, gated behind --force), leaves every other local file alone, and renders a
   domain desk only into a folder that already exists;
@@ -19,10 +24,13 @@ Everything runs in temp dirs; nothing here touches the real workspace.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -384,31 +392,36 @@ class CleanVerifyAndRootTests(unittest.TestCase, ToolEnv):
         res = self.bash(self.script, "--root", str(self.ws / "apps"), "--verify")
         self.assertEqual(2, res.returncode, res.stdout + res.stderr)
 
+    def test_platform_holding_the_github_clone_cannot_be_the_root_via_explicit_root(self) -> None:
+        # platform/ passes the identity check (it holds .github and its desk's CLAUDE.md), so
+        # only the domain-folder rule stops it.
+        res = self.bash(self.script, "--root", str(self.ws / "platform"), "--verify")
+        self.assertEqual(2, res.returncode, res.stdout + res.stderr)
+        self.assertIn("domain folder", res.stderr)
+
+    def test_a_stray_marker_inside_platform_cannot_make_platform_the_root(self) -> None:
+        write(self.ws / "platform" / ".an-workspace-root", "")
+        res = self.verify()   # the script lives in platform/.github: the nearest marker is now platform/
+        self.assertEqual(2, res.returncode, res.stdout + res.stderr)
+        self.assertIn("domain folder", res.stderr)
+
+    def test_a_folder_inside_the_marker_root_cannot_be_the_root(self) -> None:
+        other = self.ws / "other"
+        init_github_clone(other / ".github")
+        write(other / "CLAUDE.md", "# desk\n")
+        res = self.bash(self.script, "--root", str(other), "--verify")
+        self.assertEqual(2, res.returncode, res.stdout + res.stderr)
+        self.assertIn("its parent holds", res.stderr)
+
 
 # ---------------------------------------------------------------------------
 # clean-workspace.sh --apply on the domain layout (fresh fixture per test)
 # ---------------------------------------------------------------------------
 
-@unittest.skipUnless(BASH and GIT, "requires bash and git")
-class CleanApplyDomainLayoutTests(unittest.TestCase, ToolEnv):
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.base = Path(self._tmp.name)
-        self.home = self.base / "home"
-        self.home.mkdir()
-        self.ws = self.base / "ws"
-        build_domain_root(self.ws)
-        factory = RepoFactory(self.base)
-        org_github_clone(factory, self.ws / "platform" / ".github")
-        self.repo = factory.clone(self.ws / "apps" / "Uploadarr", "Uploadarr")
-        self.merged_wt = self.ws / "_worktrees" / "Uploadarr-merged"
-        factory.branch_worktree(self.repo, "feature-merged", self.merged_wt, merge_into_dev=True)
-        self.loose_domain = write(self.ws / "apps" / "scratch-loose" / "notes.txt").parent
-        self.loose_wt = write(self.ws / "_worktrees" / "loose-artifact" / "notes.txt").parent
-        self.lost = init_github_clone(self.ws / "_worktrees" / "lost-checkout")
+class ApplyMixin(ToolEnv):
+    """scan / write a decisions file / --apply against self.ws (needs .base, .home, .ws)."""
 
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
+    ws: Path
 
     def scan(self) -> subprocess.CompletedProcess[str]:
         return self.bash(CLEAN_SCRIPT, "--root", str(self.ws), "--check", "--format", "tsv",
@@ -436,6 +449,28 @@ class CleanApplyDomainLayoutTests(unittest.TestCase, ToolEnv):
         decisions = self.write_decisions(parse_scan_id(scan.stdout), rows)
         return self.bash(CLEAN_SCRIPT, "--root", str(self.ws), "--apply", "--decisions",
                          str(decisions), "--no-fetch", "--no-gh")
+
+
+@unittest.skipUnless(BASH and GIT, "requires bash and git")
+class CleanApplyDomainLayoutTests(ApplyMixin, unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.home = self.base / "home"
+        self.home.mkdir()
+        self.ws = self.base / "ws"
+        build_domain_root(self.ws)
+        factory = RepoFactory(self.base)
+        org_github_clone(factory, self.ws / "platform" / ".github")
+        self.repo = factory.clone(self.ws / "apps" / "Uploadarr", "Uploadarr")
+        self.merged_wt = self.ws / "_worktrees" / "Uploadarr-merged"
+        factory.branch_worktree(self.repo, "feature-merged", self.merged_wt, merge_into_dev=True)
+        self.loose_domain = write(self.ws / "apps" / "scratch-loose" / "notes.txt").parent
+        self.loose_wt = write(self.ws / "_worktrees" / "loose-artifact" / "notes.txt").parent
+        self.lost = init_github_clone(self.ws / "_worktrees" / "lost-checkout")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
 
     def assert_layout_intact(self) -> None:
         for d in DOMAINS:
@@ -488,6 +523,158 @@ class CleanApplyDomainLayoutTests(unittest.TestCase, ToolEnv):
         verify = self.bash(CLEAN_SCRIPT, "--root", str(self.ws), "--verify")
         self.assertEqual(0, verify.returncode, verify.stdout + verify.stderr)
         self.assertIn("clean=yes", verify.stdout)
+
+
+# ---------------------------------------------------------------------------
+# clean-workspace.sh: a leftover that holds git checkouts is never offered for removal
+# ---------------------------------------------------------------------------
+
+def build_nested_clone_root(ws: Path) -> None:
+    """A root whose leftovers all hide clones one or more levels down, plus two plain scratch
+    folders (the control: those must still be offered). No lower-case apps/ or stackhull/ here,
+    so Apps/ and Stackhull/ can exist on a case-insensitive filesystem too."""
+    ws.mkdir(parents=True, exist_ok=True)
+    write(ws / ".an-workspace-root", "")
+    make_desk(ws)
+    make_desk(ws / "platform")
+    make_desk(ws / "cognitivesystems")
+    (ws / "Apps" / "Uploadarr" / ".git").mkdir(parents=True)            # case-variant domain
+    write(ws / "Stackhull" / "notes.txt")                                # case-variant, no clone
+    (ws / "infra" / "ARCRunner" / ".git").mkdir(parents=True)           # not a domain at all
+    (ws / "infra" / "LSIOCatalog" / ".git").mkdir(parents=True)
+    (ws / "app" / "Uploadarr" / ".git").mkdir(parents=True)             # typo'd domain
+    (ws / "cognitivesystems" / "group" / "Proxmox_Systems" / ".git").mkdir(parents=True)
+    write(ws / "_worktrees" / "mydir" / "wt-a" / ".git", "gitdir: nowhere\n")
+    (ws / "deep" / "a" / "b" / ".git").mkdir(parents=True)              # three levels down
+    write(ws / "scratch" / "notes.txt")
+    write(ws / "cognitivesystems" / "scratch-loose" / "notes.txt")
+
+
+PROTECTED_LEFTOVERS = {
+    "od:Apps": "1 git checkout",
+    "od:Stackhull": "0 git checkout",
+    "od:infra": "2 git checkout",
+    "od:app": "1 git checkout",
+    "od:cognitivesystems/group": "1 git checkout",
+    "od:_worktrees/mydir": "1 git checkout",
+    "od:deep": "1 git checkout",
+}
+
+
+@unittest.skipUnless(BASH and GIT, "requires bash and git")
+class CleanNestedCloneScanTests(unittest.TestCase, ToolEnv):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.base = Path(cls._tmp.name)
+        cls.home = cls.base / "home"
+        cls.home.mkdir()
+        cls.ws = cls.base / "ws"
+        build_nested_clone_root(cls.ws)
+        org_github_clone(RepoFactory(cls.base), cls.ws / "platform" / ".github")
+        cls.scan = run_bash(tool_env(cls.base, cls.home), CLEAN_SCRIPT, "--root", str(cls.ws),
+                            "--check", "--format", "tsv", "--no-fetch", "--no-gh")
+        cls.items = parse_items(cls.scan.stdout)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
+
+    def test_scan_succeeds(self) -> None:
+        self.assertEqual(0, self.scan.returncode, self.scan.stdout + self.scan.stderr)
+
+    def test_every_folder_holding_a_checkout_is_protected_and_never_offered(self) -> None:
+        for item_id, count in PROTECTED_LEFTOVERS.items():
+            with self.subTest(item=item_id):
+                rec = self.items[item_id]
+                self.assertEqual(("protected", "keep"), (rec["state"], rec["action"]), rec)
+                self.assertIn(count, rec["note"])
+
+    def test_case_variant_domain_folder_is_reported_not_scanned(self) -> None:
+        rec = self.items["od:Apps"]
+        self.assertIn("letter case", rec["note"])
+        self.assertIn("'apps'", rec["note"])
+        # its clone is not a scanned repo: no per-repo items, and not listed as a repo either
+        self.assertFalse([i for i in self.items if i.startswith(("co:Uploadarr", "br:Uploadarr"))])
+
+    def test_plain_scratch_folders_are_still_offered(self) -> None:
+        offered = {i for i, rec in self.items.items() if rec["kind"] == "orphan" and rec["action"] == "approve"}
+        self.assertEqual({"od:scratch", "od:cognitivesystems/scratch-loose"}, offered)
+
+    def test_nothing_with_a_checkout_is_offered_in_any_form(self) -> None:
+        for item_id, rec in self.items.items():
+            if item_id in PROTECTED_LEFTOVERS:
+                self.assertNotIn(rec["action"], ("approve", "remove"), item_id)
+
+    def test_domain_folders_themselves_are_still_not_orphans(self) -> None:
+        for name in ("platform", "cognitivesystems", "_worktrees"):
+            self.assertNotIn(f"od:{name}", self.items)
+
+    def test_verify_lists_all_of_them_as_extras(self) -> None:
+        res = self.bash(CLEAN_SCRIPT, "--root", str(self.ws), "--verify")
+        self.assertEqual(1, res.returncode, res.stdout + res.stderr)
+        extras = [ln for ln in res.stdout.splitlines() if ln.startswith("@@VERIFY")][0].split("extras=")[1]
+        expected = {"Apps", "Stackhull", "infra", "app", "deep", "scratch",
+                    "cognitivesystems/group", "cognitivesystems/scratch-loose", "_worktrees/mydir"}
+        self.assertEqual(expected, set(extras.split(", ")))
+
+
+@unittest.skipUnless(BASH and GIT, "requires bash and git")
+class CleanNestedCloneApplyTests(ApplyMixin, unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.home = self.base / "home"
+        self.home.mkdir()
+        self.ws = self.base / "ws"
+        build_nested_clone_root(self.ws)
+        org_github_clone(RepoFactory(self.base), self.ws / "platform" / ".github")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_a_decision_naming_a_folder_with_checkouts_is_rejected_and_nothing_is_removed(self) -> None:
+        scan = self.scan()
+        for item_id in PROTECTED_LEFTOVERS:
+            with self.subTest(item=item_id):
+                res = self.apply(item_id, scan=scan)
+                self.assertEqual(3, res.returncode, res.stdout + res.stderr)
+        for clone in (
+            self.ws / "Apps" / "Uploadarr", self.ws / "infra" / "ARCRunner",
+            self.ws / "infra" / "LSIOCatalog", self.ws / "app" / "Uploadarr",
+            self.ws / "cognitivesystems" / "group" / "Proxmox_Systems",
+            self.ws / "_worktrees" / "mydir" / "wt-a", self.ws / "deep" / "a" / "b",
+        ):
+            with self.subTest(clone=clone.relative_to(self.ws).as_posix()):
+                self.assertTrue((clone / ".git").exists())
+
+    def test_plain_scratch_is_still_removed(self) -> None:
+        res = self.apply("od:scratch", "od:cognitivesystems/scratch-loose")
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        self.assertFalse((self.ws / "scratch").exists())
+        self.assertFalse((self.ws / "cognitivesystems" / "scratch-loose").exists())
+        self.assertTrue((self.ws / "Apps" / "Uploadarr" / ".git").exists())
+
+    def test_a_checkout_that_appears_after_the_scan_stops_the_removal(self) -> None:
+        mixed = self.ws / "scratch-mixed"
+        write(mixed / "notes.txt")
+        (mixed / "sub").mkdir()
+        scan = self.scan()
+        self.assertEqual("approve", parse_items(scan.stdout)["od:scratch-mixed"]["action"])
+        # A checkout moves in below the top level after the human approved the folder. The apply
+        # run re-scans first, so it sees the folder as protected now and rejects the decision
+        # before removing anything (the per-record check in apply_record is the second line).
+        write(mixed / "sub" / ".git", "")
+        res = self.apply("od:scratch-mixed", scan=scan)
+        self.assertEqual(3, res.returncode, res.stdout + res.stderr)
+        self.assertIn("protected", res.stderr)
+        self.assertTrue((mixed / "sub" / ".git").exists())
+        self.assertTrue((mixed / "notes.txt").exists())
+
+    def test_a_case_variant_folder_cannot_be_removed_even_if_it_holds_no_clone(self) -> None:
+        res = self.apply("od:Stackhull")
+        self.assertEqual(3, res.returncode, res.stdout + res.stderr)
+        self.assertTrue((self.ws / "Stackhull" / "notes.txt").exists())
 
 
 # ---------------------------------------------------------------------------
@@ -557,7 +744,7 @@ class SyncWorkspaceDomainTests(SyncFixture, unittest.TestCase):
         (self.ws / ".an-workspace-root").unlink()   # no marker: _worktrees/ is not a root
         res = self.bash(script, "--check", cwd=wt)
         self.assertEqual(1, res.returncode, res.stdout + res.stderr)
-        self.assertIn("does not look like", res.stderr)
+        self.assertIn("domain folder", res.stderr)
 
     def test_root_found_without_marker_through_the_domain_folder(self) -> None:
         (self.ws / ".an-workspace-root").unlink()
@@ -581,6 +768,49 @@ class SyncWorkspaceDomainTests(SyncFixture, unittest.TestCase):
         res = self.sync("--check")
         self.assertEqual(1, res.returncode, res.stdout + res.stderr)
         self.assertIn("does not look like", res.stderr)
+
+    def test_stray_marker_inside_platform_cannot_make_the_platform_desk_the_root(self) -> None:
+        write(self.ws / "platform" / "CLAUDE.md", "# platform desk\n")
+        write(self.ws / "platform" / ".an-workspace-root", "")
+        res = self.sync("--force")   # the clone is platform/.github: the nearest marker is platform/
+        self.assertEqual(1, res.returncode, res.stdout + res.stderr)
+        self.assertIn("domain folder", res.stderr)
+        self.assertEqual("# platform desk\n", (self.ws / "platform" / "CLAUDE.md").read_text())
+        self.assertFalse((self.ws / "platform" / ".claude").exists())
+        self.assertEqual([], self.backups())
+
+    def test_stray_marker_inside_platform_is_refused_even_without_the_real_marker(self) -> None:
+        write(self.ws / "platform" / "CLAUDE.md", "# platform desk\n")
+        write(self.ws / "platform" / ".an-workspace-root", "")
+        (self.ws / ".an-workspace-root").unlink()
+        res = self.sync("--force")
+        self.assertEqual(1, res.returncode, res.stdout + res.stderr)
+        self.assertEqual("# platform desk\n", (self.ws / "platform" / "CLAUDE.md").read_text())
+        self.assertEqual([], self.backups())
+
+    def test_a_folder_whose_parent_holds_the_marker_is_refused(self) -> None:
+        inner = init_github_clone(self.ws / "other" / ".github")
+        (inner / "scripts").mkdir()
+        shutil.copy(SYNC_SCRIPT, inner / "scripts" / "sync-workspace.sh")
+        write(inner / "workspace" / "CLAUDE.md", "# org\n")
+        write(self.ws / "other" / ".an-workspace-root", "")
+        res = self.bash(inner / "scripts" / "sync-workspace.sh", "--force", cwd=inner)
+        self.assertEqual(1, res.returncode, res.stdout + res.stderr)
+        self.assertIn("its parent holds", res.stderr)
+        self.assertFalse((self.ws / "other" / "CLAUDE.md").exists())
+
+    def test_empty_domain_list_is_never_expanded_bare(self) -> None:
+        # bash < 4.4 under `set -u` aborts on "${empty[@]}"; every expansion of the (often empty)
+        # domain list must sit behind a length guard. Newer bash cannot show the difference, so
+        # check the script text, and run the no-domain path once for the behaviour.
+        lines = SYNC_SCRIPT.read_text().splitlines()
+        hits = [i for i, ln in enumerate(lines) if '"${ACTIVE_DOMAINS[@]}"' in ln]
+        self.assertTrue(hits)
+        for i in hits:
+            window = "\n".join(lines[max(0, i - 1): i + 1])
+            self.assertIn("${#ACTIVE_DOMAINS[@]}", window, f"unguarded expansion at line {i + 1}: {lines[i].strip()}")
+        self.assertFalse((self.canon / "domains").exists())
+        self.assertEqual(0, self.sync("--force").returncode)
 
     def test_check_reports_a_stale_agent_and_changes_nothing(self) -> None:
         stale = write(self.ws / ".claude" / "agents" / "gamma.md", "gone from canonical\n")
@@ -722,6 +952,42 @@ class ValidatorLayoutTests(unittest.TestCase):
             VALIDATOR.resolve_repo(self.ws, "Proxmox_Systems"),
         )
         self.assertIsNone(VALIDATOR.resolve_repo(self.ws, "Memberarr"))
+
+    def test_resolve_repo_prefers_the_domain_path_when_both_are_clones(self) -> None:
+        # the same order clean-workspace.sh uses for a flat twin of a domain repo
+        (self.ws / "Uploadarr" / ".git").mkdir(parents=True)
+        (self.ws / "apps" / "Uploadarr" / ".git").mkdir(parents=True)
+        self.assertEqual(self.ws / "apps" / "Uploadarr", VALIDATOR.resolve_repo(self.ws, "Uploadarr"))
+        shutil.rmtree(self.ws / "apps")
+        self.assertEqual(self.ws / "Uploadarr", VALIDATOR.resolve_repo(self.ws, "Uploadarr"))
+
+    def test_workspace_root_problem_refuses_domain_folders_and_folders_inside_the_root(self) -> None:
+        (self.ws / "platform").mkdir()
+        (self.ws / "other").mkdir()
+        self.assertIsNone(VALIDATOR.workspace_root_problem(self.ws))
+        for name in (*DOMAINS, "_worktrees", "Platform", "APPS"):
+            with self.subTest(name=name):
+                self.assertIn("domain folder", VALIDATOR.workspace_root_problem(self.ws / name))
+        write(self.ws / ".an-workspace-root", "")
+        self.assertIsNone(VALIDATOR.workspace_root_problem(self.ws))
+        self.assertIn("sits inside the workspace root", VALIDATOR.workspace_root_problem(self.ws / "other"))
+
+    def test_a_stray_marker_in_platform_makes_the_default_root_refused(self) -> None:
+        write(self.ws / ".an-workspace-root", "")
+        write(self.ws / "platform" / ".an-workspace-root", "")
+        with mock.patch.object(VALIDATOR, "REPO_ROOT", self.ws / "platform" / ".github"):
+            root = VALIDATOR.default_workspace_root()
+        self.assertEqual(self.ws / "platform", root)
+        self.assertIsNotNone(VALIDATOR.workspace_root_problem(root))
+
+    def test_main_exits_2_for_a_domain_folder_root(self) -> None:
+        (self.ws / "platform").mkdir()
+        argv = ["validate-governance.py", "--workspace-root", str(self.ws / "platform")]
+        err = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(err):
+            code = VALIDATOR.main()
+        self.assertEqual(2, code)
+        self.assertIn("domain folder", err.getvalue())
 
     def test_resolve_repo_prefers_the_real_clone_over_a_leftover_folder(self) -> None:
         (self.ws / "Uploadarr").mkdir()   # empty leftover at the old flat path

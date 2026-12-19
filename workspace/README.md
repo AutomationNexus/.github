@@ -25,7 +25,10 @@ copied into place by `scripts/sync-workspace.sh`.
   outside the managed set are never touched.
 - The root is found by its `.an-workspace-root` marker file (searched upward from the
   clone, so the clone may live at `platform/.github` or in `_worktrees/`), falling back to
-  the clone's parent for the flat layout. A `domains/<d>/` subtree here renders to
+  the clone's parent for the flat layout. A domain folder (`platform`, `cognitivesystems`,
+  `stackhull`, `apps`) or `_worktrees/` is never accepted as the root, and neither is a
+  directory whose parent holds the marker (so a stray marker inside `platform/` cannot make
+  the platform desk the root). A `domains/<d>/` subtree here renders to
   `<root>/<d>/` only when that folder already exists at the root; it is never copied to the
   root itself.
 

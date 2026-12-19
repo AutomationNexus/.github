@@ -59,7 +59,10 @@
 #   _worktrees/<repo>-<purpose>/  the one place a worktree belongs (classified like any worktree)
 #   .an-workspace-root            marker file: how scripts find the root from any clone
 # <domain> is one of platform, cognitivesystems, stackhull, apps. Anything else sitting in
-# the root, in a domain folder or in _worktrees/ is a leftover and is reported as an orphan.
+# the root, in a domain folder or in _worktrees/ is a leftover and is reported as an orphan --
+# unless it contains a git checkout (found up to GIT_SEARCH_DEPTH levels down: a typo'd or
+# differently-cased domain folder, apps/<group>/<clone>, _worktrees/<dir>/<worktree>): that is
+# real work, so it is reported as protected/keep and can never be approved for removal.
 #
 # Exit codes: 0 clean/success, 1 verify found extras, 2 usage,
 #             3 decisions invalid/missing approval, 4 state changed since the scan,
@@ -84,6 +87,8 @@ ORG="AutomationNexus"
 ROOT_MARKER=".an-workspace-root"
 WORKTREES_DIR="_worktrees"
 DOMAIN_DIRS=(platform cognitivesystems stackhull apps)
+# How deep below a leftover directory to look for git checkouts before offering it for removal.
+GIT_SEARCH_DEPTH=4
 
 # Root detection: the marker file wins -- the .github clone no longer has to be a direct child
 # of the root (it lives at platform/.github in the domain layout, and a worktree of it lives
@@ -193,6 +198,16 @@ assert_safe_root() {
   ROOT="$(cd "$ROOT" 2>/dev/null && pwd -P)" || die "workspace root not found"
   [ "$ROOT" != "/" ] && [ "$ROOT" != "$HOME" ] || die "refusing to operate on $ROOT"
   case "$ROOT" in [A-Za-z]:|/?) die "refusing to operate on drive root: $ROOT" ;; esac
+  # A domain folder (or _worktrees/) is never the root, even if a stray marker file or an
+  # explicit --root points at it: it holds a desk and clones, and the identity check below
+  # would otherwise pass for platform/ (it holds .github + its desk's CLAUDE.md). A directory
+  # whose parent holds the marker is by definition a folder inside the root, not the root.
+  local root_lc; root_lc="$(basename -- "$ROOT" | tr 'A-Z' 'a-z')"
+  local _n
+  for _n in "${DOMAIN_DIRS[@]}" "$WORKTREES_DIR"; do
+    [ "$root_lc" != "$_n" ] || die "refusing ${ROOT} as the workspace root: it is a domain folder (a stray ${ROOT_MARKER} inside it? the marker belongs in the parent)"
+  done
+  [ ! -f "$(dirname -- "$ROOT")/${ROOT_MARKER}" ] || die "refusing ${ROOT} as the workspace root: its parent holds ${ROOT_MARKER}, so it is a folder inside the real root"
   # Identity check: the workspace root is the directory holding a clone of the org's
   # `.github` repo (flat at <root>/.github, or <root>/platform/.github in the domain layout)
   # and a root CLAUDE.md. Deliberately NOT keyed on any app repo, which can be retired
@@ -267,6 +282,18 @@ is_domain_dir_name() {
 is_structural_name() { # a name that is part of the expected layout, never an orphan
   [ "$1" = "$WORKTREES_DIR" ] && return 0
   is_domain_dir_name "$1"
+}
+structural_case_variant() { # name -> prints the layout folder it differs from only in letter case
+  local c lc_n
+  lc_n="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
+  for c in "${DOMAIN_DIRS[@]}" "$WORKTREES_DIR"; do
+    if [ "$lc_n" = "$c" ] && [ "$1" != "$c" ]; then printf '%s' "$c"; return 0; fi
+  done
+  return 1
+}
+count_git_checkouts() { # dir -> number of .git entries (clone dir or worktree file) below it
+  if [ -L "$1" ] || [ ! -d "$1" ]; then printf '0'; return 0; fi
+  { find "$1" -maxdepth "$GIT_SEARCH_DEPTH" -name .git -prune 2>/dev/null || true; } | wc -l | tr -d ' '
 }
 
 # ---------- gh ----------
@@ -480,17 +507,20 @@ name_listed() { # file name -> 0 if column 1 of the tab-separated file holds the
 }
 
 discover_repos() {
-  local flat="${TMPD}/repos.flat" dom="${TMPD}/repos.domain" p d name
+  local flat="${TMPD}/repos.flat" dom="${TMPD}/repos.domain" p q name
   : > "$flat"; : > "$dom"; : > "$REPOS_FILE"; : > "$DUPS_FILE"
+  # Walk the names as they are on disk (not the canonical names), so a folder that differs from
+  # a domain name only in letter case is never silently treated as that domain -- it is
+  # reported as a protected case-variant instead (see scan_orphans).
   for p in "$ROOT"/*/; do
-    if [ -d "${p}.git" ]; then printf '%s\t%s\n' "$(basename "${p%/}")" "${p%/}" >> "$flat"; fi
-  done
-  for d in "${DOMAIN_DIRS[@]}"; do
-    [ -d "${ROOT}/${d}" ] || continue
-    [ ! -e "${ROOT}/${d}/.git" ] || continue   # a clone that merely shares a domain's name
-    for p in "${ROOT}/${d}"/*/; do
-      if [ -d "${p}.git" ]; then printf '%s\t%s\n' "$(basename "${p%/}")" "${p%/}" >> "$dom"; fi
-    done
+    name="$(basename "${p%/}")"
+    if [ -d "${p}.git" ]; then
+      printf '%s\t%s\n' "$name" "${p%/}" >> "$flat"
+    elif is_domain_dir_name "$name"; then
+      for q in "${p}"*/; do
+        if [ -d "${q}.git" ]; then printf '%s\t%s\n' "$(basename "${q%/}")" "${q%/}" >> "$dom"; fi
+      done
+    fi
   done
   while IFS="$TAB" read -r name p; do
     if name_listed "$dom" "$name"; then printf '%s\t%s\n' "$name" "$p" >> "$DUPS_FILE"
@@ -762,7 +792,7 @@ scan_stray_dirs() { # repo path: unregistered dirs under <repo>/.claude/worktree
 }
 
 scan_orphan_entry() { # path id-name in_worktrees(0|1): classify one leftover entry
-  local p="$1" idname="$2" in_wt="$3" npath sugg mt kind sz files note
+  local p="$1" idname="$2" in_wt="$3" npath sugg mt kind sz files note gits
   npath="$(norm_path "$p")"
   if registered_path "$npath"; then return 0; fi   # registered worktree (handled per repo)
   sugg="$(suggested_repo "$(basename "$p")")"
@@ -786,6 +816,16 @@ scan_orphan_entry() { # path id-name in_worktrees(0|1): classify one leftover en
     return 0
   fi
   if [ -d "$p" ]; then
+    # A folder that holds git checkouts below its top level (apps/group/<clone>, a typo'd
+    # domain folder, _worktrees/<dir>/<worktree>, ...) is not scratch: removing it would
+    # destroy clones and any unpushed work in them. Report it, never offer it.
+    gits="$(count_git_checkouts "$p")"
+    if [ "${gits:-0}" -gt 0 ]; then
+      emit "od:${idname}" orphan "$sugg" "$sugg" "$npath" protected keep \
+        "" "" "?" "no" "" "" "git-nested" "0" "no" "0" "$mt" "exists|git-nested|${gits}|${mt}" \
+        "contains ${gits} git checkout(s) below its top level, so it is not a plain scratch folder; reported only, may hold unpushed work -- move or remove it by hand"
+      return 0
+    fi
     kind="dir"
     sz="$(du -sk "$p" 2>/dev/null | cut -f1 || echo 0)"
     files="$(find "$p" -type f 2>/dev/null | wc -l | tr -d ' ')"
@@ -814,13 +854,29 @@ scan_structural_dir() { # path name: the children of a domain folder or of _work
   return 0
 }
 
+scan_case_variant() { # path name canonical: a root folder named like a layout folder in other case
+  local p="$1" name="$2" canon="$3" npath sugg mt gits
+  npath="$(norm_path "$p")"
+  sugg="$(suggested_repo "$name")"
+  mt="$(stat -c %Y "$p" 2>/dev/null || echo 0)"
+  gits="$(count_git_checkouts "$p")"
+  emit "od:${name}" orphan "$sugg" "$sugg" "$npath" protected keep \
+    "" "" "?" "no" "" "" "case-variant" "0" "no" "0" "$mt" "exists|case-variant|${gits}|${mt}" \
+    "differs only in letter case from the layout folder '${canon}' (${gits} git checkout(s) inside); its contents are NOT scanned and it is never offered for removal -- rename it to '${canon}' by hand"
+  return 0
+}
+
 scan_orphans() {
-  local p name
+  local p name canon
   for p in "$ROOT"/*; do
     [ -e "$p" ] || [ -L "$p" ] || continue
     name="$(basename "$p")"
     if is_protected_base_name "$name"; then continue; fi
     if [ -d "$p/.git" ]; then continue; fi          # clone
+    if [ ! -L "$p" ] && [ -d "$p" ] && canon="$(structural_case_variant "$name")"; then
+      scan_case_variant "$p" "$name" "$canon"
+      continue
+    fi
     # The domain folders and _worktrees/ are the layout itself, not leftovers: look inside
     # them instead of offering them for deletion. (A link of that name is still just a link.)
     if [ ! -L "$p" ] && [ -d "$p" ] && is_structural_name "$name"; then
@@ -1056,10 +1112,16 @@ apply_record() { # record line
     orphan)
       is_within "$ROOT" "$path" || { action_marker "$id" refused "outside workspace root"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; }
       if is_protected_base_name "$(basename "$path")"; then action_marker "$id" refused "protected"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
-      if [ "$(dirname "$path")" = "$ROOT" ] && is_structural_name "$(basename "$path")"; then
+      if [ "$(dirname "$path")" = "$ROOT" ] && { is_structural_name "$(basename "$path")" || structural_case_variant "$(basename "$path")" >/dev/null; }; then
         action_marker "$id" refused "part of the workspace layout"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
       fi
       if [ -e "$path/.git" ]; then action_marker "$id" refused "is a git checkout"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
+      # Re-checked at apply time (not only at scan time): a clone moved in since the scan, or a
+      # nested one the scan never offered, must stop the removal.
+      local nested_gits; nested_gits="$(count_git_checkouts "$path")"
+      if [ "${nested_gits:-0}" -gt 0 ]; then
+        action_marker "$id" refused "contains ${nested_gits} git checkout(s)"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+      fi
       if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would remove ${path}"; ACT_OK=$((ACT_OK+1)); return 0; fi
       if safe_remove_path "$path"; then
         action_marker "$id" removed "orphan removed ($([ -n "$TRASH_DIR" ] && echo moved to trash || echo unrecoverable))"; ACT_OK=$((ACT_OK+1))
