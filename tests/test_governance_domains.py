@@ -225,7 +225,7 @@ class SyntheticDomainTests(unittest.TestCase):
         registry = copy.deepcopy(self.registry)
         registry["domains"][0]["id"] = "Bad_ID"
         errors = messages(self.run_check(registry), "ERROR")
-        self.assertTrue(any_contains(errors, "id must match"))
+        self.assertTrue(any_contains(errors, "id is missing or invalid"))
 
     def test_wrong_desk_path(self) -> None:
         registry = copy.deepcopy(self.registry)
@@ -281,6 +281,123 @@ class SyntheticDomainTests(unittest.TestCase):
         VALIDATOR.check_top_level({"schema_version": 1}, report)
         self.assertTrue(any_contains(messages(report, "ERROR"), "missing required key 'domains'"))
 
+    # -- unhashable / null values must be validation errors, never a crash --
+
+    def test_list_valued_domain_id_is_an_error_not_a_crash(self) -> None:
+        registry = copy.deepcopy(self.registry)
+        registry["domains"][0]["id"] = ["d1"]
+        errors = messages(self.run_check(registry), "ERROR")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertTrue(any_contains(errors, "id is missing or invalid"))
+
+    def test_null_domain_id_gives_one_clear_error(self) -> None:
+        registry = copy.deepcopy(self.registry)
+        registry["domains"][0]["id"] = None
+        errors = messages(self.run_check(registry), "ERROR")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertTrue(any_contains(errors, "id is missing or invalid"))
+
+    def test_missing_domain_id_gives_one_clear_error_without_cascade(self) -> None:
+        # r1 is listed by the id-less entry and r1.domain names the missing id:
+        # that must not add "not listed" / "not a declared domain" / "disagrees" errors.
+        registry = copy.deepcopy(self.registry)
+        del registry["domains"][0]["id"]
+        errors = messages(self.run_check(registry), "ERROR")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertTrue(any_contains(errors, "id is missing or invalid"))
+        self.assertTrue(any_contains(errors, "'D1'"))  # identified by its title
+
+    def test_dict_valued_domain_id_is_an_error_not_a_crash(self) -> None:
+        registry = copy.deepcopy(self.registry)
+        registry["domains"][1]["id"] = {"x": 1}
+        errors = messages(self.run_check(registry), "ERROR")
+        self.assertTrue(any_contains(errors, "id is missing or invalid"))
+
+    def test_list_valued_domain_owning_team_is_an_error_not_a_crash(self) -> None:
+        registry = copy.deepcopy(self.registry)
+        registry["domains"][0]["owning_team"] = ["automationnexus-a"]
+        errors = messages(self.run_check(registry), "ERROR")
+        self.assertTrue(any_contains(errors, "is not a known human team"))
+
+    def test_list_valued_repo_domain_is_an_error_not_a_crash(self) -> None:
+        repos = copy.deepcopy(self.repos)
+        repos["r1"]["domain"] = ["d1"]
+        errors = messages(self.run_check(repos=repos), "ERROR")
+        self.assertTrue(any_contains(errors, "domain must be a non-empty string"))
+
+    def test_null_repo_domain_is_an_error(self) -> None:
+        repos = copy.deepcopy(self.repos)
+        repos["r1"]["domain"] = None
+        errors = messages(self.run_check(repos=repos), "ERROR")
+        self.assertTrue(any_contains(errors, "repo 'r1': domain must be a non-empty string"))
+
+    def test_empty_repo_domain_is_an_error(self) -> None:
+        repos = copy.deepcopy(self.repos)
+        repos["r1"]["domain"] = ""
+        errors = messages(self.run_check(repos=repos), "ERROR")
+        self.assertTrue(any_contains(errors, "repo 'r1': domain must be a non-empty string"))
+
+    def test_missing_repo_domain_key_is_reported_once_by_check_repositories(self) -> None:
+        repos = copy.deepcopy(self.repos)
+        del repos["r1"]["domain"]
+        self.assertEqual(messages(self.run_check(repos=repos), "ERROR"), [])
+
+    def test_null_repo_domain_is_an_error_end_to_end(self) -> None:
+        registry = copy.deepcopy(self.registry)
+        registry["repositories"] = [self.full_repo("r1", domain=None), self.full_repo("r2", team="automationnexus-b", domain="d2")]
+        report = VALIDATOR.Report()
+        repos = VALIDATOR.check_repositories(registry, self.teams, report)
+        VALIDATOR.check_domains(registry, self.teams, repos, report, desk_root=self.desk_root)
+        self.assertTrue(any_contains(messages(report, "ERROR"), "repo 'r1': domain must be a non-empty string"))
+
+    @staticmethod
+    def full_repo(name: str, team: str = "automationnexus-a", **overrides: Any) -> dict[str, Any]:
+        repo: dict[str, Any] = {
+            "repo": name, "class": "full", "default_branch": "dev", "branch_flow": "x", "team_policy": "full-core",
+            "dev_only_files": True, "sync_role": "consumer", "domain": "d1", "owning_team": team, "state": "active",
+            "domain_agents": ["a"],
+        }
+        repo.update(overrides)
+        return repo
+
+    def check_repo_report(self, **overrides: Any) -> Any:
+        report = VALIDATOR.Report()
+        VALIDATOR.check_repositories({"repositories": [self.full_repo("r1", **overrides)]}, self.teams, report)
+        return report
+
+    def test_repositories_valid_baseline_has_no_errors(self) -> None:
+        self.assertEqual(messages(self.check_repo_report(), "ERROR"), [])
+
+    def test_repositories_list_valued_owning_team_is_an_error_not_a_crash(self) -> None:
+        errors = messages(self.check_repo_report(owning_team=["automationnexus-a"]), "ERROR")
+        self.assertTrue(any_contains(errors, "is not a known human team"))
+
+    def test_repositories_list_valued_enums_are_errors_not_crashes(self) -> None:
+        for field, needle in (
+            ("state", "invalid state"),
+            ("class", "invalid class"),
+            ("team_policy", "invalid team_policy"),
+            ("sync_role", "invalid sync_role"),
+        ):
+            with self.subTest(field=field):
+                errors = messages(self.check_repo_report(**{field: ["x"]}), "ERROR")
+                self.assertTrue(any_contains(errors, needle), errors)
+
+    def test_repositories_list_valued_name_is_an_error_not_a_crash(self) -> None:
+        errors = messages(self.check_repo_report(repo=["r1"]), "ERROR")
+        self.assertTrue(any_contains(errors, "repo name ['r1'] must be a string"))
+
+    def test_exceptions_list_valued_owner_and_id_are_errors_not_crashes(self) -> None:
+        report = VALIDATOR.Report()
+        exceptions = [
+            {"id": "e1", "description": "d", "owner": ["automationnexus-a"], "review_trigger": "t"},
+            {"id": ["e2"], "description": "d", "owner": "automationnexus-a", "review_trigger": "t"},
+        ]
+        VALIDATOR.check_exceptions({"exceptions": exceptions}, self.teams, report)
+        errors = messages(report, "ERROR")
+        self.assertTrue(any_contains(errors, "is not a known human team"))
+        self.assertTrue(any_contains(errors, "must be a string"))
+
 
 class SyntheticExternalDependencyTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -332,6 +449,34 @@ class SyntheticExternalDependencyTests(unittest.TestCase):
     def test_missing_required_key(self) -> None:
         dep = {k: v for k, v in self.dep.items() if k != "review_trigger"}
         self.assertTrue(any_contains(messages(self.run_check(dep), "ERROR"), "missing required key 'review_trigger'"))
+
+    # -- unhashable values must be validation errors, never a crash --
+
+    def test_list_valued_id_is_an_error_not_a_crash(self) -> None:
+        dep = {**self.dep, "id": ["image"]}
+        self.assertTrue(any_contains(messages(self.run_check(dep), "ERROR"), "id ['image'] must be a non-empty string"))
+
+    def test_list_valued_consumed_by_entry_is_an_error_not_a_crash(self) -> None:
+        dep = {**self.dep, "consumed_by": ["d1", ["d2"]]}
+        self.assertTrue(any_contains(messages(self.run_check(dep), "ERROR"), "is not a declared domain"))
+
+    def test_dict_valued_consumed_by_entry_is_an_error_not_a_crash(self) -> None:
+        dep = {**self.dep, "consumed_by": [{"d1": 1}]}
+        self.assertTrue(any_contains(messages(self.run_check(dep), "ERROR"), "is not a declared domain"))
+
+    def test_list_valued_owning_team_is_an_error_not_a_crash(self) -> None:
+        dep = {**self.dep, "owning_team": ["automationnexus-a"]}
+        self.assertTrue(any_contains(messages(self.run_check(dep), "ERROR"), "not a known human team"))
+
+    def test_list_valued_state_and_visibility_are_errors_not_crashes(self) -> None:
+        dep = {**self.dep, "state": ["active"], "visibility": ["public"]}
+        errors = messages(self.run_check(dep), "ERROR")
+        self.assertTrue(any_contains(errors, "invalid state"))
+        self.assertTrue(any_contains(errors, "visibility must be"))
+
+    def test_list_valued_repo_is_an_error_not_a_crash(self) -> None:
+        dep = {**self.dep, "repo": ["someone/Thing"]}
+        self.assertTrue(any_contains(messages(self.run_check(dep), "ERROR"), "must look like <account>/<name>"))
 
 
 if __name__ == "__main__":

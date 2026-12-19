@@ -32,8 +32,10 @@ convenience summary; the registry is authoritative if they ever disagree.
   `dev`→`main` promote flow below does not apply to it. Feature branch → PR →
   `main`; a release is a `chore/release-*` PR to `main` plus a human-pushed
   `vX.Y.Z` tag that triggers its own repo-local `release.yml` (PyPI via OIDC
-  trusted publishing). Of the shared workflows it calls only `auto-merge.yml@v1`
-  (see the `stackhull-main-only` exception in `governance/registry.yml`).
+  trusted publishing). Of the shared workflows it calls only `auto-merge.yml`,
+  pinned by commit SHA rather than the floating `@v1` tag, so changes shipped to
+  `v1` reach it only when the pin is bumped (see the `stackhull-main-only`
+  exception in `governance/registry.yml`).
 - **Real app repos**: `MediaRefinery`, `Uploadarr`, `Memberarr` — each has
   `dev`/`main`, a `pyproject.toml`, and a `release.yml` that tags `vX.Y.Z`.
   These 3 are the full pyproject-scoped auto-versioning scope (see below).

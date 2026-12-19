@@ -14,7 +14,7 @@ repo clones in the workspace, in priority order:
 1. **Secrets**: committed or staged secret material in any clone (`.env` values,
    tokens, private keys, `secrets.yaml`, HomeAssistant `.storage/`, MediaRefinery
    `master.key`/`config.db`, Uploadarr tracker/session credentials, StackHull
-   `state.json`, Memberarr PayPal and media-stack client credentials, and the
+   `state.json`, Memberarr payment-provider and media-stack client credentials, and the
    `*.age` baselines and keys of MikroTik_Systems / Proxmox_Systems). Never print a
    secret value — report path + kind only.
 2. **Workflows**: consumer wrappers must call

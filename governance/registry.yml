@@ -47,7 +47,9 @@ human_teams:
     state: active
 
   # Domain teams: each holds write on exactly the repos of its own domain (see
-  # `domains:` below). They replaced the single app-maintainers team, which is retired.
+  # `domains:` below). They replace the single app-maintainers team, which is retired in
+  # this registry; deleting the live GitHub team is a human-confirmed admin step that
+  # follows this change.
   - slug: automationnexus-cognitivesystems
     purpose: Owns the cognitivesystems domain -- the live-infrastructure digital twins (Proxmox_Systems, MikroTik_Systems, HomeAssistant).
     default_repo_permission: write
@@ -423,8 +425,10 @@ repositories:
       ("CognitiveSystems" now survives only as the infrastructure brand and the id of the
       cognitivesystems domain -- never as a repo name). Public and main-only: there is no
       dev branch, so none of the dev -> main promote machinery applies -- see exception
-      stackhull-main-only. Of the org's shared workflows it calls only auto-merge.yml@v1
-      (main-only mode); everything else (CI, CodeQL, docs, release) is repo-local. Its
+      stackhull-main-only. Of the org's shared workflows it calls only auto-merge.yml
+      (main-only mode), pinned by commit SHA (annotated "# v1") rather than the floating
+      @v1 tag -- verified live 2026-12-19 -- so changes shipped to v1 reach it only when
+      that pin is bumped; everything else (CI, CodeQL, docs, release) is repo-local. Its
       jobs run on GitHub-hosted runners -- see exception public-repo-ci-github-hosted.
       The product is also the org's frontend design-system reference implementation
       (governance/design-system.md). Verified live 2026-12-19: default branch main, no
@@ -491,13 +495,11 @@ repositories:
       Uploadarr. billing-engineer (ledger, PayPal Subscriptions webhooks, enforcer,
       Wizarr/Tautulli/Seerr clients) plays the role Uploadarr's tracker-engineer does;
       frontend-engineer covers the admin dashboard and member portal. No longer a
-      scaffold (2026-12-19): the repo's own CLAUDE.md reports v1 code-complete on dev --
-      ledger, admin and member-portal surfaces, the dry-run enforcer, the PayPal
-      sandbox backend and the installable pack -- with live PayPal and non-dry-run
-      enforcement still to build. Frontend adopts the org design system (vendored
-      tokens.shared.css is byte-identical to design/tokens.shared.css). Coverage gate at
-      the org baseline (backend 90; frontend lines 89, functions 86, branches 77,
-      statements 86).
+      scaffold (2026-12-19): the repo's own CLAUDE.md reports v1 code-complete on dev,
+      with the remaining work tracked in the repo. Frontend adopts the org design system
+      (vendored tokens.shared.css is byte-identical to design/tokens.shared.css).
+      Coverage gate at the org baseline (backend 90; frontend lines 89, functions 86,
+      branches 77, statements 86).
 
   - repo: HomeAssistant
     class: config-only
@@ -583,7 +585,10 @@ repositories:
       state can move to active: the first promote that seeds VERSION and cuts the first
       vX.Y.Z tag, and the settings.json deny list against the shared baseline (no
       local clone sits at the workspace root yet, so the validator's local checks warn
-      and skip). Private Free-plan repo, so no rulesets: CI guards plus auto-revert.
+      and skip). sync-shared-claude.sh does not target this repo yet: its default
+      TARGETS list and its repo_prefix map both omit Proxmox_Systems, so shared-core
+      updates are not propagated here until both are extended (a follow-up PR). Private
+      Free-plan repo, so no rulesets: CI guards plus auto-revert.
 
   - repo: template-python-docker
     class: template
@@ -712,7 +717,8 @@ exceptions:
     description: >
       StackHull is a public, main-only repo: it has no dev branch, so the org's dev ->
       auto-merge -> promote-dev-to-main -> main flow does not apply to it. Feature
-      branches are PR'd straight into main (auto-merge.yml@v1 in its main-only mode); a
+      branches are PR'd straight into main (auto-merge.yml in its main-only mode, pinned by
+      commit SHA rather than the floating @v1 tag); a
       release is a chore/release-* PR into main followed by a human-pushed vX.Y.Z tag,
       which triggers the repo's own release.yml -- that refuses a tag whose commit is not
       on main, checks the tag against the package version, and publishes to PyPI by OIDC

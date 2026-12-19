@@ -326,8 +326,13 @@ re-organisation:
 - **StackHull**: no ruleset applied yet and no CODEOWNERS file; its `.claude/` team is
   local-only until committed by PR after a sensitivity review; its workflows still use
   the bare `ubuntu-latest` label (convention is `ubuntu-24.04`); its vendored
-  `tokens.shared.css` differs from the canonical file in the header comment only.
+  `tokens.shared.css` differs from the canonical file in the header comment only; it
+  pins `auto-merge.yml` by commit SHA rather than `@v1`, so shared-workflow changes
+  reach it only when the pin is bumped.
 - **Proxmox_Systems** needs its first promote and a deny-list check before `active`.
+  `scripts/sync-shared-claude.sh` does not target it yet (both its default `TARGETS`
+  list and its `repo_prefix` map omit it), so shared-core updates are not propagated
+  there until both are extended.
 - **Template bundle text** — `templates/B-python-pypi/CLAUDE.md` and `README.md` still
   mention `CognitiveSystems` as a repo name. Templates were out of scope here; this
   needs a `template-steward` pass plus a human-confirmed `scripts/sync-templates.sh`.
