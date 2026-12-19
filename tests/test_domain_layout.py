@@ -28,12 +28,13 @@ import contextlib
 import importlib.util
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -911,6 +912,276 @@ class CleanDeepCloneAndBareRepoTests(DomainRootCase):
                 self.assertTrue(marker.exists(), marker)
 
 
+class DomainRootLinkCase(DomainRootCase):
+    """DomainRootCase plus directory links (junctions on Windows) that are taken down before the
+    temp tree is walked -- and also when setUp skips, which never runs tearDown."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._links: list[Path] = []
+        self.addCleanup(self._tmp.cleanup)
+        self.addCleanup(self.drop_links)
+
+    def drop_links(self) -> None:
+        while self._links:
+            remove_dir_link(self._links.pop())
+
+    def tearDown(self) -> None:
+        self.drop_links()
+        super().tearDown()
+
+    def link(self, link: Path, target: Path) -> None:
+        if not make_dir_link(link, target):
+            self.skipTest("cannot create a directory link on this platform")
+        self._links.append(link)
+
+
+@unittest.skipUnless(BASH and GIT, "requires bash and git")
+class CleanLinkedStrayTests(DomainRootLinkCase):
+    """A link under <repo>/.claude/worktrees/ is a link, not a remnant. The scan used to resolve it
+    (norm_path is `cd && pwd -P`), record its TARGET as the stray's path and offer it, and apply
+    then deleted the target -- here a tracked src/ and an untracked precious.env."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.src = write(self.repo / "src" / "app.py", "print('tracked')\n").parent
+        git(self.repo, "add", "-A")
+        self.factory.commit(self.repo, "add src")
+        self.precious = write(self.src / "precious.env", "SECRET=1\n")
+        self.stray_base = self.repo / ".claude" / "worktrees"
+        self.stray_base.mkdir(parents=True)
+        self.lnk = self.stray_base / "lnk"
+        self.link(self.lnk, self.src)
+        self.plain = write(self.stray_base / "plain" / "notes.txt").parent
+        self.inner = self.plain / "inner"
+        self.link(self.inner, self.src)   # a link INSIDE a plain remnant
+
+    def assert_target_intact(self) -> None:
+        self.assertEqual("print('tracked')\n", (self.src / "app.py").read_text())
+        self.assertEqual("SECRET=1\n", self.precious.read_text())
+        self.assertTrue(self.lnk.exists())
+
+    def test_scan_reports_the_link_as_a_link_and_never_offers_what_it_points_at(self) -> None:
+        scan = self.scan()
+        self.assertEqual(0, scan.returncode, scan.stdout + scan.stderr)
+        items = parse_items(scan.stdout)
+        rec = items["sw:Uploadarr:.claude/worktrees/lnk"]
+        self.assertEqual(("orphan-link", "orphan-link", "keep"), (rec["kind"], rec["state"], rec["action"]), rec)
+        # recorded under its own path, not the resolved one
+        self.assertTrue(rec["path"].replace("\\", "/").endswith("/.claude/worktrees/lnk"), rec["path"])
+        plain = items["sw:Uploadarr:.claude/worktrees/plain"]
+        self.assertEqual(("stray", "approve"), (plain["state"], plain["action"]), plain)
+        offered = {i for i, r in items.items() if r["kind"] in ("stray", "orphan") and r["action"] == "approve"}
+        self.assertEqual({"sw:Uploadarr:.claude/worktrees/plain"}, offered)
+
+    def test_apply_cannot_remove_the_link_and_the_target_survives(self) -> None:
+        res = self.apply("sw:Uploadarr:.claude/worktrees/lnk")
+        self.assertEqual(3, res.returncode, res.stdout + res.stderr)
+        self.assertIn("not removable", res.stderr)
+        self.assert_target_intact()
+
+    def test_a_plain_remnant_is_still_removed_and_a_link_inside_it_is_not_followed(self) -> None:
+        res = self.apply("sw:Uploadarr:.claude/worktrees/plain")
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        self.assertFalse(self.plain.exists())
+        self.assert_target_intact()
+
+
+@unittest.skipUnless(BASH and GIT, "requires bash and git")
+class CleanLinkedStrayContainerTests(DomainRootLinkCase):
+    """The same, one level up: <repo>/.claude/worktrees or <repo>/.claude is itself a link into
+    the root, so every child of the target used to be offered -- the desk's CLAUDE.md included."""
+
+    def assert_nothing_offered_from_under_the_repo(self, items: dict[str, dict[str, str]], link_id: str) -> None:
+        rec = items[link_id]
+        self.assertEqual(("orphan-link", "keep"), (rec["kind"], rec["action"]), rec)
+        self.assertEqual([], [i for i in items if i.startswith("sw:Uploadarr:.claude/worktrees/")])
+
+    def assert_desk_and_repo_intact(self) -> None:
+        self.assertEqual("# desk\n", (self.ws / "platform" / "CLAUDE.md").read_text())
+        self.assertTrue((self.ws / "platform" / ".claude" / "settings.json").is_file())
+        self.assertTrue((self.ws / "platform" / ".github" / ".git").exists())
+        self.assertTrue((self.repo / ".git").exists())
+
+    def test_a_linked_worktrees_folder_offers_nothing_from_its_target(self) -> None:
+        (self.repo / ".claude").mkdir()
+        self.link(self.repo / ".claude" / "worktrees", self.ws / "platform")
+        scan = self.scan()
+        self.assertEqual(0, scan.returncode, scan.stdout + scan.stderr)
+        self.assert_nothing_offered_from_under_the_repo(parse_items(scan.stdout), "sw:Uploadarr:.claude/worktrees")
+        # the id the old scan offered for the desk file must be unknown now
+        res = self.apply("sw:Uploadarr:.claude/worktrees/CLAUDE.md")
+        self.assertEqual(3, res.returncode, res.stdout + res.stderr)
+        self.assert_desk_and_repo_intact()
+
+    def test_a_linked_dot_claude_offers_nothing_from_its_target(self) -> None:
+        elsewhere = write(self.ws / "apps" / "elsewhere" / "worktrees" / "orphan-child" / "notes.txt").parents[2]
+        self.link(self.repo / ".claude", elsewhere)
+        scan = self.scan()
+        self.assertEqual(0, scan.returncode, scan.stdout + scan.stderr)
+        self.assert_nothing_offered_from_under_the_repo(parse_items(scan.stdout), "sw:Uploadarr:.claude")
+        res = self.apply("sw:Uploadarr:.claude/worktrees/orphan-child")
+        self.assertEqual(3, res.returncode, res.stdout + res.stderr)
+        self.assertTrue((elsewhere / "worktrees" / "orphan-child" / "notes.txt").is_file())
+        self.assert_desk_and_repo_intact()
+
+
+@unittest.skipUnless(BASH and GIT, "requires bash and git")
+class CleanPruneSensitiveFilesTests(DomainRootCase):
+    """--prune removes without anyone looking at the list, so it leaves a merged worktree that
+    holds ignored secrets (.env, keys) alone; --apply, with a human's approval, still may."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        add_exclude(self.repo, ".env")
+        self.sens_wt = self.ws / "_worktrees" / "Uploadarr-sens"
+        self.factory.branch_worktree(self.repo, "sens", self.sens_wt, merge_into_dev=True)
+        self.secret = write(self.sens_wt / ".env", "SECRET=1\n")
+        self.plain_wt = self.ws / "_worktrees" / "Uploadarr-plain"
+        self.factory.branch_worktree(self.repo, "plain", self.plain_wt, merge_into_dev=True)
+
+    def test_prune_keeps_the_worktree_with_ignored_secrets_and_still_removes_the_plain_one(self) -> None:
+        rec = parse_items(self.scan().stdout)["wt:Uploadarr:Uploadarr-sens"]
+        self.assertEqual(("merged", "remove", "yes"), (rec["state"], rec["action"], rec["sensitive"]), rec)
+        res = self.prune()
+        out = res.stdout + res.stderr
+        self.assertEqual(5, res.returncode, out)   # a refusal is not a clean run
+        self.assertIn("ignored sensitive files", out)
+        self.assertTrue(self.secret.is_file())
+        self.assertTrue(self.sens_wt.is_dir())
+        self.assertFalse(self.plain_wt.exists())
+
+    def test_apply_with_approval_still_removes_it(self) -> None:
+        res = self.apply("wt:Uploadarr:Uploadarr-sens")
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        self.assertFalse(self.sens_wt.exists())
+
+
+@unittest.skipUnless(BASH and GIT, "requires bash and git")
+class CleanPruneRecheckTests(DomainRootCase):
+    """The scan is minutes old when --prune removes a worktree, so it looks again right before
+    (dirty now: kept), and only line-ending noise may be forced away. A `git` shim simulates the
+    late edit: one worktree gets a new file the moment the scan has finished (before the re-check),
+    the other the moment git is asked to remove it (after the re-check, so only the dropped
+    --force can save the file)."""
+
+    SHIM = (
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        '  *"Uploadarr-recheck status --porcelain"*)\n'
+        '    if [ ! -e "$AN_SHIM_DIR/fired-recheck" ] && grep -q "@@PLAN" "$AN_REPORT" 2>/dev/null; then\n'
+        '      : > "$AN_SHIM_DIR/fired-recheck"\n'
+        '      echo "late edit" > "$AN_LATE_RECHECK"\n'
+        "    fi ;;\n"
+        '  *"worktree remove"*"Uploadarr-force"*)\n'
+        '    if [ ! -e "$AN_SHIM_DIR/fired-force" ]; then\n'
+        '      : > "$AN_SHIM_DIR/fired-force"\n'
+        '      echo "late edit" > "$AN_LATE_FORCE"\n'
+        "    fi ;;\n"
+        "esac\n"
+        'exec "$AN_REAL_GIT" "$@"\n'
+    )
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.recheck_wt = self.ws / "_worktrees" / "Uploadarr-recheck"
+        self.force_wt = self.ws / "_worktrees" / "Uploadarr-force"
+        self.plain_wt = self.ws / "_worktrees" / "Uploadarr-plain"
+        for branch, wt in (("recheck", self.recheck_wt), ("force", self.force_wt), ("plain", self.plain_wt)):
+            self.factory.branch_worktree(self.repo, branch, wt, merge_into_dev=True)
+        self.shim_dir = self.base / "shim"
+        shim = write(self.shim_dir / "git", self.SHIM)
+        shim.chmod(0o755)
+        self.report = self.base / "prune-report.txt"
+
+    def shimmed_env(self) -> dict[str, str]:
+        env = self.env()
+        path_key = next(k for k in env if k.upper() == "PATH")
+        env[path_key] = str(self.shim_dir) + os.pathsep + env[path_key]
+        env.update({
+            "AN_SHIM_DIR": self.shim_dir.as_posix(),
+            "AN_REPORT": self.report.as_posix(),
+            "AN_REAL_GIT": Path(GIT or "git").as_posix(),
+            "AN_LATE_RECHECK": (self.recheck_wt / "late-edit.txt").as_posix(),
+            "AN_LATE_FORCE": (self.force_wt / "late-edit.txt").as_posix(),
+        })
+        return env
+
+    def test_a_worktree_edited_after_the_scan_is_kept_not_force_removed(self) -> None:
+        res = run_bash(self.shimmed_env(), CLEAN_SCRIPT, "--root", str(self.ws), "--prune",
+                       "--no-fetch", "--no-gh", "--report", str(self.report))
+        out = res.stdout + res.stderr
+        # the shim must really have fired, or this proves nothing
+        self.assertTrue((self.shim_dir / "fired-recheck").exists(), out)
+        self.assertTrue((self.shim_dir / "fired-force").exists(), out)
+        self.assertEqual(5, res.returncode, out)
+        # edited before the re-check: refused, edit and worktree kept
+        self.assertIn("dirty now", out)
+        self.assertEqual("late edit\n", (self.recheck_wt / "late-edit.txt").read_text())
+        # edited after the re-check: without --force git itself refuses, edit and worktree kept
+        self.assertEqual("late edit\n", (self.force_wt / "late-edit.txt").read_text())
+        self.assertTrue((self.force_wt / ".git").exists())
+        # the untouched worktree is still pruned
+        self.assertFalse(self.plain_wt.exists())
+
+
+@unittest.skipUnless(BASH and GIT, "requires bash and git")
+class CleanDecisionsAgeTests(ApplyMixin, unittest.TestCase):
+    """The age check of a decisions file must not depend on GNU `date -d` (BSD/macOS date errored
+    and the check was silently skipped), and a scan_id that cannot be aged is refused."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.home = self.base / "home"
+        self.home.mkdir()
+        self.ws = self.base / "ws"
+        build_domain_root(self.ws)
+        org_github_clone(RepoFactory(self.base), self.ws / "platform" / ".github")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def apply_with_scan_id(self, scan_id: str) -> subprocess.CompletedProcess[str]:
+        decisions = self.write_decisions(scan_id, [("od:scratch", "x")])
+        return self.bash(CLEAN_SCRIPT, "--root", str(self.ws), "--apply", "--decisions", str(decisions),
+                         "--no-fetch", "--no-gh")
+
+    def test_an_old_scan_is_refused_with_its_age_and_an_unstamped_one_is_refused_too(self) -> None:
+        forty_ago = (datetime.now(timezone.utc) - timedelta(minutes=40)).strftime("%Y%m%dT%H%M%SZ")
+        res = self.apply_with_scan_id(f"{forty_ago}-1")
+        self.assertEqual(3, res.returncode, res.stdout + res.stderr)
+        match = re.search(r"is (\d+) minutes old", res.stderr)
+        self.assertIsNotNone(match, res.stderr)
+        self.assertTrue(40 <= int(match.group(1)) <= 90, res.stderr)   # the scan itself takes a while
+        years_ago = self.apply_with_scan_id("20200101T000000Z-1")
+        self.assertEqual(3, years_ago.returncode, years_ago.stdout + years_ago.stderr)
+        self.assertIn("minutes old", years_ago.stderr)
+        for bad in ("not-a-stamp", "2026-12-06"):
+            with self.subTest(scan_id=bad):
+                res = self.apply_with_scan_id(bad)
+                self.assertEqual(3, res.returncode, res.stdout + res.stderr)
+                self.assertIn("cannot be checked", res.stderr)
+
+
+@unittest.skipUnless(BASH and GIT, "requires bash and git")
+class CleanEmptyRepoScanTests(DomainRootCase):
+    """A repo with no commit yet made `rev-parse --abbrev-ref HEAD` print "HEAD" and fail, so the
+    current branch became two lines and the scan emitted a broken co: record."""
+
+    def test_a_repo_without_commits_adds_no_broken_record(self) -> None:
+        empty = self.ws / "apps" / "Empty"
+        empty.mkdir(parents=True)
+        git(empty, "init", "--quiet")
+        scan = self.scan()
+        self.assertEqual(0, scan.returncode, scan.stdout + scan.stderr)
+        for line in scan.stdout.splitlines():
+            if line.startswith("@@ITEM\t"):
+                with self.subTest(item=line.split("\t")[1]):
+                    self.assertEqual(len(ITEM_FIELDS) + 1, len(line.split("\t")), line)
+        self.assertEqual([], [i for i in parse_items(scan.stdout) if i.startswith("co:Empty")])
+
+
 class CleanScriptShellPortabilityTests(unittest.TestCase):
     """bash 3.2 (macOS) has no mapfile, and under `set -u` bash < 4.4 aborts on an empty
     "${array[@]}" -- newer bash cannot show the difference, so check the script text."""
@@ -923,6 +1194,12 @@ class CleanScriptShellPortabilityTests(unittest.TestCase):
         for number, line in self.code_lines():
             with self.subTest(line=number):
                 self.assertNotRegex(line, r"\b(mapfile|readarray)\b")
+
+    def test_no_gnu_only_date_parsing(self) -> None:
+        # `date -d STAMP` is GNU-only; on BSD/macOS it errored and the age check was skipped
+        for number, line in self.code_lines():
+            with self.subTest(line=number):
+                self.assertNotRegex(line, r"\bdate\s+(-[a-zA-Z]+\s+)*-d\b")
 
     def test_every_expansion_of_the_repo_list_is_behind_a_length_guard(self) -> None:
         lines = CLEAN_SCRIPT.read_text(encoding="utf-8").splitlines()

@@ -68,6 +68,13 @@
 # is never removed (by --apply or --prune) while another checkout, a bare repository or a
 # registered worktree of any scanned repo sits inside it -- git ignores ignored content (an
 # ignored .claude/worktrees/<x>) when it decides a worktree is clean, so it would be deleted too.
+# A symlink or NTFS junction is never a leftover to remove: an entry under <repo>/.claude/worktrees/
+# that is a link, or a <repo>/.claude or <repo>/.claude/worktrees that is one, is reported as
+# orphan-link/keep (its contents are not scanned) -- resolving it would point the removal at the
+# link's TARGET -- and --apply refuses any stray whose path is a link or is not a direct child of
+# the repo's .claude/worktrees/. --prune re-checks a worktree right before removing it (dirty now:
+# kept; forced only for pure line-ending noise) and leaves one with ignored sensitive files
+# (.env, keys) to --apply, where a human approves it.
 #
 # Exit codes: 0 clean/success, 1 verify found extras, 2 usage,
 #             3 decisions invalid/missing approval, 4 state changed since the scan,
@@ -740,7 +747,10 @@ scan_repo() { # repo path
     END { flush() }')
 
   # 2) primary checkout: report trunk dirtiness, re-point a parked merged branch
-  cur="$(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?')"
+  # A repo with no commit yet makes rev-parse print "HEAD" AND fail: with `|| echo '?'` inside the
+  # substitution that was two lines ("HEAD" newline "?") and a malformed co: record. Fail -> '?'.
+  cur="$(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null)" || cur='?'
+  cur="${cur%%$'\n'*}"
   dirty="$(dirty_state "$repo")"
   tip="$(git -C "$repo" rev-parse HEAD 2>/dev/null || true)"
   age="$(commit_age_days "$repo" HEAD)"
@@ -851,16 +861,49 @@ scan_repo() { # repo path
   return 0
 }
 
+scan_link_entry() { # id repo path: a symlink/junction met while looking for leftovers
+  # Recorded under its OWN path, never the resolved one (norm_path would give the link's target,
+  # which can be any folder of the root), and as a kind that --apply never accepts.
+  local id="$1" rn="$2" p="$3" mt
+  mt="$(stat -c %Y "$p" 2>/dev/null || echo 0)"
+  emit "$id" orphan-link "$rn" "$rn" "$p" orphan-link keep \
+    "" "" "?" "no" "" "" "link" "0" "no" "0" "$mt" "exists|link|${mt}" \
+    "symlink/junction; reported only, never removed, and nothing behind it is scanned or offered"
+  return 0
+}
+
 scan_stray_dirs() { # repo path: unregistered dirs under <repo>/.claude/worktrees/
-  local repo="$1" rn p npath name sz mt nested
+  local repo="$1" rn p npath name sz mt nested lnk wtbase
   rn="$(basename "$repo")"
+  # A link on the way in (<repo>/.claude, <repo>/.claude/worktrees) or as an entry is only a
+  # link: norm_path resolves it, so a "remnant" recorded from it would be its TARGET -- any
+  # folder of the root, a tracked src/ or the desk's CLAUDE.md -- and removing the remnant would
+  # delete that. Reported, never offered.
+  for lnk in ".claude" ".claude/worktrees"; do
+    if [ -L "${repo}/${lnk}" ]; then
+      scan_link_entry "sw:${rn}:${lnk}" "$rn" "${repo}/${lnk}"
+      return 0
+    fi
+  done
   [ -d "${repo}/.claude/worktrees" ] || return 0
+  wtbase="$(norm_path "${repo}/.claude/worktrees")"
   for p in "${repo}/.claude/worktrees"/*; do
-    [ -e "$p" ] || continue
+    [ -e "$p" ] || [ -L "$p" ] || continue
+    name="$(basename "$p")"
+    if [ -L "$p" ]; then
+      scan_link_entry "sw:${rn}:.claude/worktrees/${name}" "$rn" "$p"
+      continue
+    fi
     npath="$(norm_path "$p")"
     registered_path "$npath" && continue
-    name="$(basename "$p")"
     mt="$(stat -c %Y "$p" 2>/dev/null || echo 0)"
+    # Not a link, yet it must still resolve to a direct child of <repo>/.claude/worktrees/.
+    if [ "$(lc_path "$(dirname -- "$npath")")" != "$(lc_path "$wtbase")" ]; then
+      emit "sw:${rn}:.claude/worktrees/${name}" stray "$rn" "$rn" "$npath" protected keep \
+        "" "" "?" "no" "" "" "elsewhere" "0" "no" "0" "$mt" "exists|elsewhere|${mt}" \
+        "resolves outside ${rn}/.claude/worktrees/ (${npath}); reported only"
+      continue
+    fi
     # A remnant is only a remnant when nothing inside it is a git repository, at any depth: a
     # worktree whose registration was lost (dir/.git), or a clone left deeper down
     # (leftover/sub/Clone2/.git), is real work. Reported, never offered for removal.
@@ -1024,6 +1067,19 @@ DEC_APPROVED_AT=""
 DEC_REMOVE_IDS="${TMPD}/remove_ids.txt"
 : > "$DEC_REMOVE_IDS"
 
+epoch_from_stamp() { # YYYYMMDDTHHMMSS (UTC) -> epoch seconds; days-from-civil, no external date
+  local s="$1" y m d hh mm ss era yoe doy doe days
+  y=$((10#${s:0:4})); m=$((10#${s:4:2})); d=$((10#${s:6:2}))
+  hh=$((10#${s:9:2})); mm=$((10#${s:11:2})); ss=$((10#${s:13:2}))
+  if [ "$m" -le 2 ]; then y=$((y - 1)); m=$((m + 9)); else m=$((m - 3)); fi   # March-based year
+  era=$((y / 400))
+  yoe=$((y - era * 400))
+  doy=$(( (153 * m + 2) / 5 + d - 1 ))
+  doe=$((yoe * 365 + yoe / 4 - yoe / 100 + doy))
+  days=$((era * 146097 + doe - 719468))
+  printf '%s' $((days * 86400 + hh * 3600 + mm * 60 + ss))
+}
+
 load_decisions() {
   local line ver="" id decision fp note
   ver="$(head -n 1 "$DECISIONS" 2>/dev/null || true)"
@@ -1042,18 +1098,23 @@ load_decisions() {
   [ -n "$DEC_APPROVED_BY" ] || { printf 'ERROR: decisions file has no approved_by\n' >&2; exit 3; }
   [ -n "$DEC_APPROVED_AT" ] || { printf 'ERROR: decisions file has no approved_at\n' >&2; exit 3; }
 
-  # freshness: scan_id embeds YYYYMMDDTHHMMSSZ
+  # freshness: scan_id embeds YYYYMMDDTHHMMSSZ. The age is computed with plain arithmetic (no
+  # `date -d`, which only GNU date has: BSD/macOS date errored and the check was silently
+  # skipped). A scan_id that does not carry a stamp cannot be aged, so it is refused.
   local stamp epoch now age_min
   stamp="$(printf '%s' "$DEC_SCAN_ID" | sed 's/-.*//' | sed 's/^\([0-9]\{8\}T[0-9]\{6\}\)Z$/\1/')"
-  if epoch="$(date -u -d "${stamp:0:4}-${stamp:4:2}-${stamp:6:2} ${stamp:9:2}:${stamp:11:2}:${stamp:13:2}" +%s 2>/dev/null)"; then
-    now="$(date -u +%s)"
-    age_min=$(( (now - epoch) / 60 ))
-    [ "$age_min" -le "$SCAN_MAX_AGE_MIN" ] || {
-      printf 'ERROR: approved scan is %s minutes old (max %s); re-scan and re-confirm\n' \
-        "$age_min" "$SCAN_MAX_AGE_MIN" >&2
-      exit 3
-    }
-  fi
+  case "$stamp" in
+    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+    *) printf 'ERROR: decisions scan_id has no YYYYMMDDTHHMMSSZ timestamp, so its age cannot be checked: %s\n' "$DEC_SCAN_ID" >&2; exit 3 ;;
+  esac
+  epoch="$(epoch_from_stamp "$stamp")"
+  now="$(date -u +%s)"
+  age_min=$(( (now - epoch) / 60 ))
+  [ "$age_min" -le "$SCAN_MAX_AGE_MIN" ] || {
+    printf 'ERROR: approved scan is %s minutes old (max %s); re-scan and re-confirm\n' \
+      "$age_min" "$SCAN_MAX_AGE_MIN" >&2
+    exit 3
+  }
 
   local row
   while IFS= read -r row; do
@@ -1177,6 +1238,18 @@ apply_record() { # record line
       ;;
     stray)
       is_within "$ROOT" "$path" || { action_marker "$id" refused "outside workspace root"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; }
+      if is_protected_base_name "$(basename "$path")"; then action_marker "$id" refused "protected"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
+      # The recorded path must still be a plain directory sitting directly in
+      # <repo>/.claude/worktrees/, reached through no link: a link (or a path that resolves
+      # elsewhere) would send the removal to its target, which can be any folder of the root.
+      local sw_repo sw_base; sw_repo="$(repo_dir_for "$repo")"
+      if [ -L "$path" ] || [ -L "${sw_repo}/.claude" ] || [ -L "${sw_repo}/.claude/worktrees" ]; then
+        action_marker "$id" refused "is, or is reached through, a symlink or junction"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+      fi
+      sw_base="$(norm_path "${sw_repo}/.claude/worktrees")"
+      if [ "$(lc_path "$(dirname -- "$path")")" != "$(lc_path "$sw_base")" ]; then
+        action_marker "$id" refused "is not a direct child of ${repo}/.claude/worktrees/"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+      fi
       if [ -e "$path/.git" ]; then action_marker "$id" refused "live git metadata appeared"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
       # Same nested check as for orphans, at any depth: leftover/sub/Clone2/.git is a clone.
       local stray_nested; stray_nested="$(nested_work_below "$path" 1)"
@@ -1268,7 +1341,7 @@ run_apply() {
 # ---------- legacy prune (merged-only, same semantics as before) ----------
 run_prune() {
   run_scan
-  local rec id kind repo path branch tip ok repo_dir repo_path nested_here
+  local rec id kind repo path branch tip ok repo_dir repo_path nested_here now_dirty
   while IFS= read -r rec; do
     [ -n "$rec" ] || continue
     id="$(printf '%s' "$rec" | cut -f1)"
@@ -1288,7 +1361,33 @@ run_prune() {
           ACT_REFUSED=$((ACT_REFUSED+1))
           continue
         fi
-        ok=1; git -C "$(repo_dir_for "$repo")" worktree remove --force "$path" >/dev/null 2>&1 || ok=0
+        # Ignored files that look like secrets (.env, keys, ...) are exactly what a removal
+        # destroys without a trace: only --apply, with a human's approval, may take them.
+        if [ "$(printf '%s' "$rec" | cut -f16)" = "yes" ]; then
+          note "KEPT worktree ${path##*/} [${branch}]: holds ignored sensitive files (.env, keys, ...); --prune never removes those -- approve it in a decisions file for --apply"
+          ACT_REFUSED=$((ACT_REFUSED+1))
+          continue
+        fi
+        # The scan is minutes old by now: look at the worktree again right before removing it, as
+        # --apply does. Dirty now means someone is working in it; only line-ending noise (crlf)
+        # may be forced away, anything else is left for git to refuse.
+        if [ ! -d "$path" ]; then
+          note "KEPT worktree ${path##*/} [${branch}]: the path no longer exists"
+          ACT_REFUSED=$((ACT_REFUSED+1))
+          continue
+        fi
+        now_dirty="$(dirty_state "$path")"
+        if [ "$now_dirty" = "dirty" ]; then
+          note "KEPT worktree ${path##*/} [${branch}]: working tree is dirty now"
+          ACT_REFUSED=$((ACT_REFUSED+1))
+          continue
+        fi
+        ok=1
+        if [ "$now_dirty" = "crlf" ]; then
+          git -C "$(repo_dir_for "$repo")" worktree remove --force "$path" >/dev/null 2>&1 || ok=0
+        else
+          git -C "$(repo_dir_for "$repo")" worktree remove "$path" >/dev/null 2>&1 || ok=0
+        fi
         if [ "$ok" -eq 1 ]; then note "removed worktree ${path##*/} [${branch}]"; ACT_OK=$((ACT_OK+1))
         else note "FAILED to remove worktree ${path##*/}"; ACT_FAILED=$((ACT_FAILED+1)); fi
         ;;

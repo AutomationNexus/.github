@@ -129,7 +129,13 @@ in all three scripts. `clean-workspace.sh` never offers a leftover that holds gi
 re-checks. The same rule guards every removal, by `--apply` and `--prune` alike: a merged worktree that
 holds a nested clone, bare repository or another registered worktree (git ignores ignored content when
 it judges a worktree clean, so `git worktree remove` would take it along), and a stray dir under
-`.claude/worktrees/` with a repository anywhere inside, are protected. `sync-workspace.sh` also refuses
+`.claude/worktrees/` with a repository anywhere inside, are protected. A symlink or NTFS junction is never
+a leftover: an entry under `<repo>/.claude/worktrees/` that is a link (or a `.claude` / `.claude/worktrees` that is
+one) is reported as `orphan-link`/keep with nothing behind it scanned, and `--apply` refuses a stray whose path
+is a link or not a direct child of that folder, so a link can never get its target deleted. `--prune` looks at a
+worktree again right before removing it (dirty now: kept; only pure line-ending noise is forced), and leaves one
+holding ignored secrets (`.env`, keys) to `--apply`; a decisions file whose `scan_id` cannot be aged is refused.
+`sync-workspace.sh` also refuses
 `/`, a drive root and `$HOME` as the root, and refuses a root where a domain folder, a desk's
 `CLAUDE.md`/`.claude`, or a parent of any managed file is a symlink or an NTFS junction. `workspace/domains/<d>/`
 (a domain desk) renders to `<root>/<d>/` only when that folder already exists.
