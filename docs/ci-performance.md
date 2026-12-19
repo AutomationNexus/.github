@@ -6,7 +6,7 @@ need a longer sample.
 
 ## Where the time goes
 
-A single CI run never took two hours. A green CognitiveSystems pull-request run sat at a median
+A single CI run never took two hours. A green StackHull (then named CognitiveSystems) pull-request run sat at a median
 of 11.4 minutes and a p90 of 24.5 minutes before this work; Uploadarr was 13.5 / 24.2. The "two
 hours" was pull-request **lead time** (CS p90 233 minutes), and only ~30 % of that had CI running:
 the rest was reruns (median 2, p90 5 runs per PR) and time between runs.
@@ -29,8 +29,8 @@ Inside a run, the cost was serial structure, not CPU:
 | `test-shards` / `e2e-shards` inputs, each shard exporting `CI_SHARD_INDEX` / `CI_SHARD_TOTAL` | shared `ci.yml` | CS pytest ×2, Uploadarr e2e ×3 |
 | Routing and shard counts readable from the caller repo's `vars` | shared `ci.yml` | a setting reaches stacked PRs whose branch predates the wrapper change |
 | Aggregate `ci / test` and `ci / e2e` keep the original check names | shared `ci.yml` | `auto-merge.yml` and rulesets key on the same names |
-| CS visual gate split into three files, visual project using two workers | CognitiveSystems `frontend/` | local run: 44 passed in 6.3 min vs ~14 min for the single file |
-| pytest-split dependency | CognitiveSystems, Uploadarr | each shard selects its slice; no durations file required |
+| CS visual gate split into three files, visual project using two workers | StackHull `frontend/` | local run: 44 passed in 6.3 min vs ~14 min for the single file |
+| pytest-split dependency | StackHull, Uploadarr | each shard selects its slice; no durations file required |
 
 Nothing was removed from the gates: every security scan, test, axe scan and coverage threshold
 runs as before. Coverage gates are enforced on the aggregate job after `coverage combine`.
@@ -85,7 +85,7 @@ Guidance from the measurements:
   commit (human-confirmed).
 - Per-repo: set the shard counts back to 1 through the repository variables — no wrapper PR
   needed, and it applies to stacked PRs immediately.
-- CognitiveSystems visual split: revert that commit to restore the single file.
+- StackHull visual split: revert that commit to restore the single file.
 
 ## Public repos on GitHub-hosted runners
 

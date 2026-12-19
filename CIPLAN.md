@@ -2,9 +2,14 @@
 
 ## Repo Categorization
 
+> Snapshot of the original CI standardization pass. The canonical repo list (with domain,
+> owning team and branch flow) is `repositories:` in `governance/registry.yml`; Memberarr,
+> MikroTik_Systems and Proxmox_Systems postdate this table and are not tracked here.
+> `StackHull` is the repo formerly named `CognitiveSystems`.
+
 | Repo | Template | Runner | Has Frontend | Has E2E | Has Integration | Has Security | Has Semgrep | Has Nightly | Has Docs | Release Type |
 |------|----------|--------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|---|
-| CognitiveSystems | main-dev | `[linux,x64,k3s,ubuntu-latest]` | ✓ | ✓ | - | ✓ | +Add | - | - | pypi |
+| StackHull | main-only (repo-local CI) | GitHub-hosted `ubuntu-latest` (public repo) | ✓ | ✓ | - | ✓ | +Add | - | - | pypi |
 | HomeAssistant | main-dev | `[linux,x64,k3s,ubuntu-latest]` | - | - | - | - | - | - | - | none (addon-validate) |
 | MediaRefinery | main-dev | `[linux,x64,k3s,ubuntu-latest]` | ✓ | ✓ | - | ✓ | ✓ | ✓ | ✓ | docker |
 | Uploadarr | main-dev | `[linux,x64,k3s,ubuntu-latest]` | ✓ | ✓ | - | ✓ | ✓ | ✓ | ✓ | docker |

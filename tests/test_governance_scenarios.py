@@ -59,7 +59,7 @@ class GovernanceScenarioTests(unittest.TestCase):
         self.assertEqual(cmd["confirmation_class"], "repo-write")
         self.assertIn("pr", cmd["outputs"])
         # Track A's only mandatory role is the shared QA gate -- no domain dispatch.
-        self.assertIn("qa-gatekeeper", self.repo_roster("CognitiveSystems"))
+        self.assertIn("qa-gatekeeper", self.repo_roster("StackHull"))
         execute_doc = EXECUTE_MD.read_text(encoding="utf-8")
         self.assertIn("Track A", execute_doc)
         self.assertIn("Skip steps 2 and 4", execute_doc)

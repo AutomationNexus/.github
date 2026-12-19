@@ -301,13 +301,14 @@ mapping, and per-repo rollout status.
 The AI agent organization (org-tier + per-repo teams), the human GitHub teams that
 actually hold permissions, repository ownership, and every documented exception are
 tracked in [`governance/registry.yml`](governance/registry.yml) — the single source of
-truth. Read [`governance/README.md`](governance/README.md) first for terminology and
+truth, which also groups every repo into one of four domains (platform,
+cognitivesystems, stackhull, apps) with an owning team each. Read [`governance/README.md`](governance/README.md) first for terminology and
 the human-vs-AI distinction (AI agents hold no GitHub permissions or team membership;
 only `human_teams` do), then [`governance/organogram.md`](governance/organogram.md) for
 the rendered hierarchy and repo/team/task matrix, and
 [`governance/conformance.md`](governance/conformance.md) for the full per-repo
 conformance record (expected vs. actual agents/commands, routing correctness, drift,
-and confirmed exceptions across all 11 repos). Validate the registry and every
+and confirmed exceptions, as of the 2026-07 audit pass). Validate the registry and every
 agent/command file against it with:
 
 ```bash

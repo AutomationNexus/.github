@@ -11,6 +11,8 @@ It must: verify the target repo's `dev` CI is green; agree the bump-type with th
 (`human-confirmation-required` per `CLAUDE.md`'s "Unified authority and confirmation");
 then monitor promote run → promote PR → main CI → release tag, reporting each gate.
 
-Scope guard: only CognitiveSystems / MediaRefinery / Uploadarr are
-versioned. HomeAssistant promotes without a version bump. The `template-*` repositories
-have no promote workflow — refuse with an explanation.
+Scope guard: MediaRefinery / Uploadarr / Memberarr are pyproject-versioned;
+HomeAssistant / MikroTik_Systems / Proxmox_Systems are version-file-scoped (`VERSION`).
+StackHull is main-only (no `dev`, no promote workflow — its releases are a `chore/release-*`
+PR plus a human-pushed tag) and the `template-*` repositories have no promote workflow —
+refuse both with an explanation.

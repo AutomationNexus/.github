@@ -27,12 +27,22 @@ convenience summary; the registry is authoritative if they ever disagree.
   automationnexus/.github/.github/workflows/<name>.yml@v1`), the 5
   `templates/<group>/` starter bundles, and `scripts/sync-templates.sh`. Uses
   `master` as its trunk (no `dev`/`main` split — it isn't an application).
-- **Real app repos**: `CognitiveSystems`, `MediaRefinery`,
-  `Uploadarr`, `Memberarr` — each has `dev`/`main`, a `pyproject.toml`, and a
-  `release.yml` that tags `vX.Y.Z`. These 4 are the full auto-versioning
-  scope (see below). `HomeAssistant` also has `dev`/`main` and a promote
-  workflow but no `pyproject.toml` — it's a Home Assistant config repo, not
-  a versioned package.
+- **`StackHull`** — the platform product repo (public; formerly named
+  `CognitiveSystems`). It is **main-only**: no `dev` branch, so the
+  `dev`→`main` promote flow below does not apply to it. Feature branch → PR →
+  `main`; a release is a `chore/release-*` PR to `main` plus a human-pushed
+  `vX.Y.Z` tag that triggers its own repo-local `release.yml` (PyPI via OIDC
+  trusted publishing). Of the shared workflows it calls only `auto-merge.yml@v1`
+  (see the `stackhull-main-only` exception in `governance/registry.yml`).
+- **Real app repos**: `MediaRefinery`, `Uploadarr`, `Memberarr` — each has
+  `dev`/`main`, a `pyproject.toml`, and a `release.yml` that tags `vX.Y.Z`.
+  These 3 are the full pyproject-scoped auto-versioning scope (see below).
+- **Infrastructure twins and config repos** (private, `dev`/`main`, no
+  `pyproject.toml`): `HomeAssistant` (Home Assistant config), `MikroTik_Systems`
+  (the router fleet's digital twin) and `Proxmox_Systems` (the Proxmox host
+  twin). They are version-file-scoped, not packages. For the twins the live
+  system is canonical and the human pull/review/PR path is the only route from
+  live data into Git; a merge, promote or tag never writes to a router or host.
 - **Templates** (`template-python-docker`, `template-python-pypi`,
   `template-docker-ha-addon`, `template-ha-config`,
   `template-infra-main-only`) — real, live starter repos synced from
@@ -42,6 +52,41 @@ convenience summary; the registry is authoritative if they ever disagree.
   one, for its own build/test tooling — its `promote-dev-to-main.yml` passes no
   `bump-type` input, so it stays outside auto-versioning scope despite the file's
   presence. Don't conflate "has a `pyproject.toml`" with "is in bump-type scope."
+
+## Domains
+
+The org is organised into four **domains**. Every repo belongs to exactly one;
+the canonical list (with owning team and repos) is `domains:` in
+`governance/registry.yml`, rendered in `governance/organogram.md`.
+
+| Domain | Owning team | Repos |
+|--------|-------------|-------|
+| `platform` | `automationnexus-platform` | `.github`, the 5 `template-*` repos |
+| `cognitivesystems` | `automationnexus-cognitivesystems` | `Proxmox_Systems`, `MikroTik_Systems`, `HomeAssistant` |
+| `stackhull` | `automationnexus-stackhull` | `StackHull` |
+| `apps` | `automationnexus-apps` | `Uploadarr`, `Memberarr`, `MediaRefinery` |
+
+"CognitiveSystems" is the infrastructure **brand** and the id of the
+`cognitivesystems` domain. It is not a repo name — the product repo is
+`StackHull`. The cross-cutting teams (`automationnexus-admins`,
+`-platform`, `-security`, `-release`) sit across all domains.
+
+Work runs at one of three tiers: the **org desk** (workspace root), a
+**domain desk** (`<root>/<domain>/`, canonical source `workspace/domains/<id>/`
+in `.github`), or a **repo** session. **Open Claude at the lowest folder
+containing all the repos you'll touch** — one repo → that repo; several repos
+in one domain → the domain folder; repos in different domains, or governance,
+release, audit and cleanup work → the workspace root.
+
+Clones are moving from the flat layout (`<root>/<repo>`) to the domain layout
+(`<root>/<domain>/<repo>`), one repo at a time; the workspace tooling accepts
+either location during the transition. In the domain layout, parallel-branch
+worktrees live under `<root>/_worktrees/<repo>-<purpose>` instead of next to the
+clone (the `../<repo>-<purpose>` examples in this file are the flat-layout form).
+`CLAUDE.md` cascades up through the domain folder; `.claude/` does not.
+
+Hosts, addresses, tunnels, VM ids and other live-system specifics never live in
+this public repo or in this file — they stay in the private repos' own docs.
 
 ## Branch/PR flow (hard rule)
 
@@ -63,7 +108,7 @@ repo. Always: feature branch → PR → `dev` → CI green →
   a CI-Bot App token, waits for PR checks to go green, then immediately runs
   `gh pr merge`. It is not GitHub's native auto-merge queue. That native
   repo setting (**Allow auto-merge**) is unused org-wide and intentionally
-  kept **off** on all 11 repos (it can only be enabled on public repos on the
+  kept **off** on every org repo (it can only be enabled on public repos on the
   org's Free plan anyway, so it could never be turned on uniformly) — see
   `automationnexus/.github`'s `README.md` ("Auto-merge mechanism (org-wide)
   and the native `allow_auto_merge` setting") for the full record.
@@ -96,11 +141,13 @@ themes, 1440/1024/390.
 - One palette: **Glacier**, dark default plus light. A repo needing another
   palette records an `exceptions:` entry in `governance/registry.yml` — never a
   silent fork. Only `mediarefinery-tailwind` is registered today.
-- Adopted (`active`): CognitiveSystems (reference implementation, v1.5.1) and
+- Adopted (`active`): StackHull (reference implementation) and
   Uploadarr (tokens, fonts, Radix boundary, and the CI axe gate at zero
   violations — `.github` #83; its native-first migration is complete: dialogs,
   checkbox and switch are native elements, and Radix remains only for
-  DropdownMenu, Tabs and Tooltip — Uploadarr #126, #128–#134).
+  DropdownMenu, Tabs and Tooltip — Uploadarr #126, #128–#134). Memberarr
+  vendors the same tokens byte-identically; its axe gate is not yet re-verified
+  (`governance/design-system.md` §5).
 - Change it in `.github` by PR (human-merged) and re-vendor — not in a consumer
   repo, and not as a local override. `scripts/sync-design.sh --check` is the
   desired automation; until it exists, re-vendoring is a manual copy with a
@@ -137,16 +184,14 @@ visibility (the dispatch input, not the title text, is what actually drives
 the bump). **Never hand-edit a version in `pyproject.toml` or `VERSION`** —
 both are fully automated now.
 
-Scope: CognitiveSystems, MediaRefinery, Uploadarr, Memberarr,
-`template-python-docker`, `template-python-pypi` (all pyproject-scoped).
-HomeAssistant is
-version-file-scoped (tracked via issue #68): its own
-`promote-dev-to-main.yml` wrapper sets `version-file: VERSION` and calls the
-new `release-tag.yml` on `main` pushes. (Sequencing note: the shared-workflow
-side landed first in `automationnexus/.github`; HomeAssistant's consumer
-wrapper is a separate follow-up — until it merges and a promote runs, it has
-no `vX.Y.Z` tag yet, so `org-project-sync.yml` still reports its merges as
-"On Dev".)
+Scope: MediaRefinery, Uploadarr, Memberarr, `template-python-docker`,
+`template-python-pypi` (all pyproject-scoped). HomeAssistant, MikroTik_Systems
+and Proxmox_Systems are version-file-scoped (tracked via issue #68): each
+`promote-dev-to-main.yml` wrapper sets `version-file: VERSION` and a
+`release-tag.yml` caller cuts the tag on `main` pushes. `Proxmox_Systems` is new
+and has not promoted yet — its first promote seeds `VERSION` and cuts its first
+tag. `StackHull` is **out of scope**: it is main-only and releases by its own
+`chore/release-*` PR plus a human tag.
 
 ## Why a temp branch
 
@@ -230,14 +275,14 @@ something another agent or a future session can rely on. Do not turn them
 into committed scratchpads: don't commit agent-to-agent status reports,
 progress logs, or coordination files to a repo unless that repo's
 deliverables explicitly require them. A repo's own `CLAUDE.local.md` may
-hold personal resume notes (CognitiveSystems' is a live example) but it is
+hold personal resume notes (StackHull's is a live example) but it is
 gitignored and personal — never canonical, never committed, never something
 another session should be expected to have read.
 
 ### Workspace cleanup (leftover hygiene)
 
-The workspace base's target end state is **repo clones + `.claude/` + `CLAUDE.md`** — nothing
-else. Pending work survives as a pushed branch inside its clone, not as a loose worktree,
+The workspace base's target end state is **repo clones (grouped in domain folders) +
+`_worktrees/` + `.claude/` + `CLAUDE.md`** — nothing else. Pending work survives as a pushed branch inside its clone, not as a loose worktree,
 artifact directory, or scratch folder. `/clean-workspace` (human-confirmed,
 `platform-engineer`) is the only path that removes leftovers:
 
@@ -304,15 +349,20 @@ If the shared-workflow *internals* are the question (not a specific repo's
 symptom), `automationnexus/.github`'s own `README.md` and `CLAUDE.md` are the
 canonical source — read those before guessing at what a generic input does.
 
-## Agent organization (org tier ↔ repo tier)
+## Agent organization (org tier ↔ domain tier ↔ repo tier)
 
-This workspace runs a two-tier Claude Code agent organization:
+This workspace runs a three-tier Claude Code agent organization (see
+"Domains" above for the domain tier):
 
 - **Org tier ("CTO desk")** — a session opened at THIS directory (the
   workspace root) loads `.claude/agents/` (6 org agents) and
-  `.claude/commands/` (org commands). Use it for cross-repo planning, status
+  `.claude/commands/` (org commands). Use it for cross-domain planning, status
   sweeps, promote/release orchestration, template/workspace syncs,
   shared-workflow design in `.github`, and org-wide security audits.
+- **Domain tier (desks)** — a session opened at `<domain>/` loads that domain
+  desk's `CLAUDE.md` and `.claude/` plus this file. Use it to plan and
+  coordinate work that spans several repos inside one domain; each repo
+  session then implements its own part.
 - **Repo tier (departments)** — a session opened inside a repo loads only
   that repo's `.claude/` team (domain engineers, QA gate, repo commands).
   Use it for all implementation work on that repo.

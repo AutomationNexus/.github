@@ -4,8 +4,8 @@ One frontend stack, one token layer, one widget policy, one accessibility gate a
 the org's web UIs. Approved by the operator on 2026-11-24. This file is normative for
 every repo that ships a React SPA; `design/tokens.shared.css` is its machine-readable half.
 
-**Wave 1:** CognitiveSystems + Uploadarr. MediaRefinery is a registered `exceptions:`
-entry in `registry.yml`.
+**Wave 1:** StackHull + Uploadarr. Memberarr (the apps domain's newest pack) follows the
+same contract. MediaRefinery is a registered `exceptions:` entry in `registry.yml`.
 
 ## 1. The fixed stack
 
@@ -30,7 +30,7 @@ entry in `registry.yml`.
    keyboard selection. Installing `@radix-ui/*` before the widget exists is a rejected
    change: bundle weight and supply-chain surface for zero call sites.
 3. **Wrapped, never imported by a page.** Every Radix package is imported only inside the
-   repo's wrapper directory (`src/components/primitives/`; CognitiveSystems' existing
+   repo's wrapper directory (`src/components/primitives/`; StackHull's existing
    `src/components/ui/` is accepted until its rename PR). Pages import the wrapper.
    Wrappers keep a stable public prop API so a widget library can be swapped without
    touching pages.
@@ -43,7 +43,7 @@ entry in `registry.yml`.
   component-layer tokens (panels, rows, shell geometry) and **may not redefine a token
   declared in the shared file**.
 - Every color is defined in both theme blocks. Dark is the default theme in
-  CognitiveSystems; a consumer may invert which theme is the default but must define both.
+  StackHull; a consumer may invert which theme is the default but must define both.
 - No component rule hardcodes a color; component CSS references tokens.
 - The shared palette is **Glacier**. A repo that needs a different palette for brand
   reasons records a `palette-override` entry (owner + review trigger) — a deliberate,
@@ -70,13 +70,14 @@ contract unifies the substrate, not the screens.
 
 | Repo | Shared tokens | Fonts | Widget policy | a11y gate | State |
 |---|---|---|---|---|---|
-| CognitiveSystems | canonical source; vendored and shipped at v1.5.1 (`00bd29d2…`) | Inter + JetBrains Mono Variable, latin slice | native today; Radix per-widget going forward | Playwright + axe, green | `active` |
+| StackHull | canonical source (`00bd29d2…`); its own vendored copy differs from `design/tokens.shared.css` only in the header comment (checked 2026-12-19) | Inter + JetBrains Mono Variable, latin slice | native today; Radix per-widget going forward | Playwright + axe, green | `active` |
 | Uploadarr | vendored + aliased onto the shared names (#110); palette is the shared **Glacier** (operator decision 2026-11-24 — no override) | Inter + JetBrains Mono Variable, latin slice | **Native-first migration complete** (§1 rule 1, one widget per PR — Uploadarr #126, #128–#134): Dialog, ConfirmDialog, Drawer, Sheet and the command palette are native `<dialog>`; Checkbox and Switch are native `<input type="checkbox">`. Radix remains for DropdownMenu, Tabs and Tooltip only, each behind `components/primitives/` (boundary test-enforced), with the Tabs widget need stated in its wrapper and in Uploadarr's ADR 0006. No `exceptions:` entry was needed | CI-enforced axe gate in the shared `ci / e2e` job (#114): every dashboard route × 1440/1024/390 × both themes at **zero violations** (`axe-playwright-python`, WCAG 2.1 AA tags), with the allowlist in `tests/e2e_frontend/test_a11y_axe.py` empty by design (a new entry must name the milestone that deletes it, and a stale entry fails the run); green on merged `dev` since 2026-11-24. Each migrated widget also has its own scan of its interactive states (`test_a11y_widget_*.py`: same rule set, widths and themes, no deferral list) | `active` |
+| Memberarr | vendored at `frontend/src/styles/tokens.shared.css`, byte-identical to `design/tokens.shared.css` (git blob checked 2026-12-19); self-hosted `fonts.css` present | Inter + JetBrains Mono Variable, latin slice (self-hosted via `fonts.css`) | not re-audited | `tests/e2e_frontend/test_a11y_axe.py` is present; its CI result and zero-violation status were not re-run for this table | `needs-verification` |
 | MediaRefinery | Tailwind today — registered exception | — | Headless UI — registered exception | — | `exception` |
 
 ## 6. Reference implementation
 
-CognitiveSystems `frontend/`: `src/styles/tokens.css` (imports the shared file) →
+StackHull `frontend/`: `src/styles/tokens.css` (imports the shared file) →
 `base.css` → `components.css` → `pages/*.css`; `e2e/visual.spec.ts` (invariant-based —
 no pixel baselines) and `scripts/check-selectors.mjs`. New repos start from these, not
 from a blank sheet.

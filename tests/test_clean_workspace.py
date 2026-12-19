@@ -60,7 +60,7 @@ class CleanWorkspaceTests(unittest.TestCase):
         )
         self.gh.chmod(0o755)
 
-        self.cs = self.make_clone("CognitiveSystems")
+        self.cs = self.make_clone("StackHull")
         self.make_clone("MediaRefinery")
         self.make_clone("Uploadarr")
         self.gh_clone = self.make_clone(".github")
@@ -68,11 +68,11 @@ class CleanWorkspaceTests(unittest.TestCase):
         (self.ws / ".claude").mkdir()
         (self.ws / "CLAUDE.md").write_text("# workspace\n")
 
-        self.merged_wt = self.ws / "CognitiveSystems-merged"
-        self.pending_wt = self.ws / "CognitiveSystems-pending"
-        self.dirty_wt = self.ws / "CognitiveSystems-dirty"
-        self.detached_wt = self.ws / "CognitiveSystems-detached"
-        self.squashed_wt = self.ws / "CognitiveSystems-squashed"
+        self.merged_wt = self.ws / "StackHull-merged"
+        self.pending_wt = self.ws / "StackHull-pending"
+        self.dirty_wt = self.ws / "StackHull-dirty"
+        self.detached_wt = self.ws / "StackHull-detached"
+        self.squashed_wt = self.ws / "StackHull-squashed"
 
         self.make_branch_worktree("feature-merged", self.merged_wt, merge_into_dev=True)
         self.make_branch_worktree("feature-pending", self.pending_wt, push=True)
@@ -231,15 +231,15 @@ class CleanWorkspaceTests(unittest.TestCase):
 
     def test_merged_worktree_and_branch_removed(self) -> None:
         result = self.approve(
-            "wt:CognitiveSystems:CognitiveSystems-merged",
-            "br:CognitiveSystems:feature-merged",
+            "wt:StackHull:StackHull-merged",
+            "br:StackHull:feature-merged",
         )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertFalse(self.merged_wt.exists())
         self.assertEqual("", git(self.cs, "branch", "--list", "feature-merged").stdout.strip())
 
     def test_pending_worktree_removed_branch_retained(self) -> None:
-        result = self.approve("wt:CognitiveSystems:CognitiveSystems-pending")
+        result = self.approve("wt:StackHull:StackHull-pending")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertFalse(self.pending_wt.exists())
         self.assertNotEqual("", git(self.cs, "branch", "--list", "feature-pending").stdout.strip())
@@ -247,7 +247,7 @@ class CleanWorkspaceTests(unittest.TestCase):
     def test_dirty_worktree_refused_even_if_approved(self) -> None:
         scan = self.scan()
         scan_id, items = self.parse(scan.stdout)
-        item = "wt:CognitiveSystems:CognitiveSystems-dirty"
+        item = "wt:StackHull:StackHull-dirty"
         self.assertIn(item, items)
         self.assertEqual("keep-dirty", items[item]["state"])
         decisions = self.write_decisions(scan_id, [(item, items[item]["fp"])])
@@ -263,8 +263,8 @@ class CleanWorkspaceTests(unittest.TestCase):
         self.prs.write_text(f"77\tfeature-squashed\tMERGED\tfalse\t2026-12-01T00:00:00Z\t{tip}\n")
         scan = self.scan()
         _, items = self.parse(scan.stdout)
-        self.assertEqual("merged", items["wt:CognitiveSystems:CognitiveSystems-squashed"]["state"])
-        result = self.approve("wt:CognitiveSystems:CognitiveSystems-squashed")
+        self.assertEqual("merged", items["wt:StackHull:StackHull-squashed"]["state"])
+        result = self.approve("wt:StackHull:StackHull-squashed")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertFalse(self.squashed_wt.exists())
 
@@ -280,7 +280,7 @@ class CleanWorkspaceTests(unittest.TestCase):
         )
         scan = self.scan()
         _, items = self.parse(scan.stdout)
-        item = "wt:CognitiveSystems:CognitiveSystems-detached"
+        item = "wt:StackHull:StackHull-detached"
         self.assertEqual("approve", items[item]["action"], items[item])
         result = self.approve(item)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
@@ -293,11 +293,11 @@ class CleanWorkspaceTests(unittest.TestCase):
         (self.merged_wt / "uncommitted.txt").write_text("x\n")
         scan = self.scan()
         _, items = self.parse(scan.stdout)
-        self.assertEqual("keep", items["br:CognitiveSystems:feature-merged"]["action"])
-        self.assertEqual("keep", items["wt:CognitiveSystems:CognitiveSystems-merged"]["action"])
+        self.assertEqual("keep", items["br:StackHull:feature-merged"]["action"])
+        self.assertEqual("keep", items["wt:StackHull:StackHull-merged"]["action"])
 
     def test_detached_unique_tip_gets_rescue_branch(self) -> None:
-        result = self.approve("wt:CognitiveSystems:CognitiveSystems-detached")
+        result = self.approve("wt:StackHull:StackHull-detached")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertFalse(self.detached_wt.exists())
         rescue = git(self.cs, "branch", "--list", "cleanws/rescue/*").stdout.strip()
@@ -313,15 +313,15 @@ class CleanWorkspaceTests(unittest.TestCase):
         self.assertTrue((self.ws / "CLAUDE.md").exists())
 
     def test_stray_worktree_dir_removed(self) -> None:
-        result = self.approve("sw:CognitiveSystems:.claude/worktrees/agent-dead")
+        result = self.approve("sw:StackHull:.claude/worktrees/agent-dead")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertFalse((self.cs / ".claude" / "worktrees" / "agent-dead").exists())
 
     def test_decisions_refusals(self) -> None:
         scan = self.scan()
         scan_id, items = self.parse(scan.stdout)
-        approved = ("wt:CognitiveSystems:CognitiveSystems-pending", items[
-            "wt:CognitiveSystems:CognitiveSystems-pending"
+        approved = ("wt:StackHull:StackHull-pending", items[
+            "wt:StackHull:StackHull-pending"
         ]["fp"])
 
         # bad header
@@ -386,7 +386,7 @@ class CleanWorkspaceTests(unittest.TestCase):
         # The human resolves the kept dirty worktree out-of-band (PR, stash, or
         # explicit abandon); once that happens the base reaches its target state.
         subprocess.run(
-            ("git", "-C", str(self.ws / "CognitiveSystems"),
+            ("git", "-C", str(self.ws / "StackHull"),
              "worktree", "remove", "--force", str(self.dirty_wt)),
             check=True, capture_output=True,
         )
