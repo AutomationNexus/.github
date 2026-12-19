@@ -8,6 +8,11 @@ management of its own and cannot assume it is present -- do not make it a hard r
 Usage:
     python scripts/validate-governance.py [--live] [--workspace-root PATH]
 
+The workspace root (--workspace-root) is found from the `.an-workspace-root` marker file in an
+ancestor of this clone, falling back to the parent of this clone. A sibling repo is looked up
+at <root>/<name> (flat layout) or <root>/<domain>/<name> for the domain folders (platform,
+cognitivesystems, stackhull, apps) -- whichever holds the clone.
+
 Always runs (no live GitHub calls): registry schema/cross-reference checks, agent/command
 file discovery vs registration, mutation-class-vs-tool-grant checks, sibling repo-core team
 presence, and each full-core/meta-core repo's .claude/settings.json deny list against the
@@ -53,6 +58,13 @@ GOVERNANCE_DIR = REPO_ROOT / "governance"
 REGISTRY_PATH = GOVERNANCE_DIR / "registry.yml"
 SCHEMA_PATH = GOVERNANCE_DIR / "schema.json"
 ORGANOGRAM_PATH = GOVERNANCE_DIR / "organogram.md"
+
+# Workspace layout. The root holds clones either flat (<root>/<repo>) or grouped by domain
+# (<root>/<domain>/<repo>); the move happens one repo at a time, so both must resolve. Keep
+# DOMAIN_DIRS identical to DOMAIN_DIRS in scripts/clean-workspace.sh.
+ROOT_MARKER = ".an-workspace-root"
+DOMAIN_DIRS = ("platform", "cognitivesystems", "stackhull", "apps")
+DOMAIN_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 VERIFICATION_STATES = {"active", "desired", "exception", "needs-verification", "permission-limited"}
 AUTHORITY_CLASSES = {"read-only", "repo-write", "cross-repo-write", "admin-state", "human-confirmation-required"}
@@ -421,6 +433,36 @@ def load_settings_deny(path: Path) -> set[str] | None:
     return {str(d) for d in deny}
 
 
+def find_workspace_root(start: Path) -> Path | None:
+    """Nearest ancestor of `start` (inclusive) holding the workspace-root marker file."""
+    for candidate in (start, *start.parents):
+        if (candidate / ROOT_MARKER).is_file():
+            return candidate
+    return None
+
+
+def default_workspace_root() -> Path:
+    """Marker-located root (searched above this clone, so a marker inside the repo can never
+    make the repo itself the root), else the parent of this clone -- the flat-layout default --
+    or the parent of its domain folder when the clone sits in one (platform/.github)."""
+    found = find_workspace_root(REPO_ROOT.parent)
+    if found is not None:
+        return found
+    parent = REPO_ROOT.parent
+    return parent.parent if parent.name in DOMAIN_DIRS else parent
+
+
+def resolve_repo(workspace_root: Path, name: str) -> Path | None:
+    """Locate a repo clone under the workspace root: flat (<root>/<name>) or in a domain folder
+    (<root>/<domain>/<name>). A real clone (has .git) wins over a bare directory, so a leftover
+    empty folder at the old flat path never shadows the moved clone. None if neither exists."""
+    found = [c for c in [workspace_root / name, *(workspace_root / d / name for d in DOMAIN_DIRS)] if c.is_dir()]
+    for candidate in found:
+        if (candidate / ".git").exists():
+            return candidate
+    return found[0] if found else None
+
+
 def check_settings_denylist(repos: dict[str, dict[str, Any]], workspace_root: Path, report: Report) -> None:
     """Compare each full-core/meta-core repo's actual .claude/settings.json deny list against
     the mandatory baseline in templates/_shared/.claude/settings.json.template. Repos may add
@@ -436,8 +478,8 @@ def check_settings_denylist(repos: dict[str, dict[str, Any]], workspace_root: Pa
         if name == ".github":
             settings_path = REPO_ROOT / ".claude" / "settings.json"
         else:
-            sibling = workspace_root / name
-            if not sibling.is_dir():
+            sibling = resolve_repo(workspace_root, name)
+            if sibling is None:
                 report.warn("settings-denylist", f"{name}: sibling clone not found under {workspace_root} -- skipped local denylist check")
                 continue
             settings_path = sibling / ".claude" / "settings.json"
@@ -457,8 +499,8 @@ def check_sibling_repo_teams(repos: dict[str, dict[str, Any]], repo_core_team: d
         if name == ".github":
             agents_dir = REPO_ROOT / ".claude" / "agents"
         else:
-            sibling = workspace_root / name
-            if not sibling.is_dir():
+            sibling = resolve_repo(workspace_root, name)
+            if sibling is None:
                 report.warn("repositories", f"{name}: sibling clone not found under {workspace_root} -- skipped local team check")
                 continue
             agents_dir = sibling / ".claude" / "agents"
@@ -485,8 +527,8 @@ def check_sibling_repo_domain_agents(repos: dict[str, dict[str, Any]], repo_core
         if name == ".github":
             agents_dir = REPO_ROOT / ".claude" / "agents"
         else:
-            sibling = workspace_root / name
-            if not sibling.is_dir():
+            sibling = resolve_repo(workspace_root, name)
+            if sibling is None:
                 report.warn("repositories", f"{name}: sibling clone not found under {workspace_root} -- skipped domain-agent check")
                 continue
             agents_dir = sibling / ".claude" / "agents"
@@ -542,6 +584,57 @@ def check_command_content_invariants(report: Report) -> None:
                 report.error("command-content", f"{path.relative_to(REPO_ROOT)}: missing required phrase {phrase!r}")
 
 
+def workspace_sync_plan(src: Path, workspace_root: Path) -> tuple[list[tuple[Path, Path]], list[str], list[str], list[str]]:
+    """The managed set scripts/sync-workspace.sh uses, computed the same way (keep the two in
+    step). Returns (pairs, active_domains, skipped_domains, stale):
+
+    - pairs: (canonical file, destination file) -- everything under workspace/ except
+      README.md and .backups/, with workspace/domains/<d>/X mapped to <root>/<d>/X;
+    - active_domains / skipped_domains: a domain desk renders only into a folder that already
+      exists at the root (and is not itself a repo clone); the rest are skipped, not drift;
+    - stale: destination files (root-relative) under a managed .claude/ subtree (agents/,
+      commands/, and any directory canonical .claude/ ships) that canonical no longer has.
+    """
+    pairs: list[tuple[Path, Path]] = []
+    for path in sorted(src.rglob("*")):
+        rel = path.relative_to(src)
+        if not path.is_file() or path.name == "README.md" or ".backups" in rel.parts or rel.parts[0] == "domains":
+            continue
+        pairs.append((path, workspace_root / rel))
+    active: list[str] = []
+    skipped: list[str] = []
+    domains_dir = src / "domains"
+    if domains_dir.is_dir():
+        for dd in sorted(p for p in domains_dir.iterdir() if p.is_dir()):
+            if not DOMAIN_NAME_RE.fullmatch(dd.name):
+                continue
+            target = workspace_root / dd.name
+            if target.is_dir() and not (target / ".git").exists():
+                active.append(dd.name)
+            else:
+                skipped.append(dd.name)
+        for d in active:
+            for path in sorted((domains_dir / d).rglob("*")):
+                if path.is_file() and path.name != "README.md":
+                    pairs.append((path, workspace_root / d / path.relative_to(domains_dir / d)))
+    managed_dests = {dest for _, dest in pairs}
+    stale: list[str] = []
+    for base in ["", *active]:
+        canon_claude = (src / "domains" / base / ".claude") if base else (src / ".claude")
+        dest_claude = (workspace_root / base / ".claude") if base else (workspace_root / ".claude")
+        subs = ["agents", "commands"]
+        if canon_claude.is_dir():
+            subs += [s.name for s in sorted(canon_claude.iterdir()) if s.is_dir() and s.name not in subs]
+        for sub in subs:
+            sub_dir = dest_claude / sub
+            if not sub_dir.is_dir():
+                continue
+            for path in sorted(sub_dir.rglob("*")):
+                if path.is_file() and path.name != "README.md" and path not in managed_dests:
+                    stale.append(path.relative_to(workspace_root).as_posix())
+    return pairs, active, skipped, stale
+
+
 def check_workspace_sync_drift(workspace_root: Path, report: Report) -> None:
     """Compare the canonical workspace/ layer here against its generated copy at the org
     workspace root -- the same comparison scripts/sync-workspace.sh --check performs (reused
@@ -554,28 +647,26 @@ def check_workspace_sync_drift(workspace_root: Path, report: Report) -> None:
     like the other not-yet-synced findings in this script."""
     src = REPO_ROOT / "workspace"
     sentinel_repos = ["MediaRefinery", "Uploadarr"]
-    if not all((workspace_root / r).is_dir() for r in sentinel_repos):
+    if not all(resolve_repo(workspace_root, r) is not None for r in sentinel_repos):
         report.warn("workspace-sync", "no full org workspace checkout found (sibling repo clones absent) -- skipped, expected in an isolated .github-only clone")
         return
-    managed = [
-        p for p in src.rglob("*")
-        if p.is_file() and p.name != "README.md" and ".backups" not in p.relative_to(src).parts
-    ]
+    pairs, _active, _skipped, stale = workspace_sync_plan(src, workspace_root)
     drifted: list[str] = []
     missing: list[str] = []
-    for path in managed:
-        rel = path.relative_to(src)
-        dest = workspace_root / rel
+    for path, dest in pairs:
+        rel = dest.relative_to(workspace_root).as_posix()
         if not dest.is_file():
-            missing.append(str(rel))
+            missing.append(rel)
         elif path.read_bytes() != dest.read_bytes():
-            drifted.append(str(rel))
-    if drifted or missing:
+            drifted.append(rel)
+    if drifted or missing or stale:
         detail = []
         if drifted:
             detail.append(f"drifted: {sorted(drifted)}")
         if missing:
             detail.append(f"missing at root: {sorted(missing)}")
+        if stale:
+            detail.append(f"stale at root (removed from canonical): {sorted(stale)}")
         report.warn("workspace-sync", f"generated workspace root is out of sync with canonical workspace/ ({'; '.join(detail)}) -- run scripts/sync-workspace.sh to refresh (human-confirmed)")
 
 
@@ -739,7 +830,7 @@ def check_live_projects(report: Report) -> None:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", help="also query live GitHub state via gh (best-effort)")
-    parser.add_argument("--workspace-root", type=Path, default=REPO_ROOT.parent, help="directory containing sibling repo clones (default: parent of this repo)")
+    parser.add_argument("--workspace-root", type=Path, default=default_workspace_root(), help="workspace root holding the repo clones, flat or under domain folders (default: the ancestor holding .an-workspace-root, else the parent of this repo)")
     return parser.parse_args()
 
 

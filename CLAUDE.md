@@ -111,8 +111,18 @@ first.
 `workspace/` is the canonical, versioned source for the AutomationNexus workspace root's
 `CLAUDE.md` + `.claude/` (the "CTO desk": 6 org agents + 9 org commands). The workspace
 root is not a git repo, so `scripts/sync-workspace.sh` copies this layer into place locally;
-`--check` reports drift and `--force` backs up before overwrite. Edit `workspace/` here via
-PR to `master`, never the root copies.
+`--check` reports drift and `--force` backs up before overwrite (or before deleting a **stale**
+file: one under the managed `.claude/` subtrees that `workspace/` no longer ships). Edit
+`workspace/` here via PR to `master`, never the root copies.
+
+The workspace root may be flat (`<root>/<repo>`) or grouped by domain (`<root>/<domain>/<repo>`,
+worktrees in `<root>/_worktrees/`, a `.an-workspace-root` marker file at the root); the three
+scripts that look at it (`sync-workspace.sh`, `clean-workspace.sh`, `validate-governance.py`)
+find the root by that marker (falling back to the clone's parent) and resolve a repo at either
+path, so repos can move into their domain folder one at a time. The four domain folders
+(`platform`, `cognitivesystems`, `stackhull`, `apps`) and `_worktrees/` are expected structure,
+never orphans. `workspace/domains/<d>/` (a domain desk) renders to `<root>/<d>/` only when that
+folder already exists.
 
 `scripts/clean-workspace.sh` reclaims the workspace root to its target end state — **repo
 clones + `.claude/` + `CLAUDE.md`**, with pending work surviving as pushed branches inside
@@ -122,7 +132,8 @@ dirs, and orphan scratch/artifact directories and classifies each (merged / acti
 pending / stale / orphan / keep-dirty); `--apply --decisions <file>` removes only the
 exact IDs in a `scan_id`-stamped, human-approved decisions file, after re-scanning and
 comparing per-item fingerprints (state moved → exit 4; refused/failed → exit 5, never
-force-retried); `--verify` asserts the base holds only clones + `.claude` + `CLAUDE.md`.
+force-retried); `--verify` asserts the base holds only clones (flat or under a domain folder)
++ `_worktrees/` + `.claude` + `CLAUDE.md`.
 Uncommitted work is never removed — it is reported and kept. `--prune` is the legacy
 merged-only path (tip is an ancestor of `origin/dev`/`main`/`master`, or `gh` reports a
 MERGED PR for the branch). `/clean-workspace` (org tier) is the only sanctioned path and

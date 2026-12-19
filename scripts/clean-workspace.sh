@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Reclaim the AutomationNexus workspace base: leave only repo clones + .claude/ + CLAUDE.md.
 #
-# The workspace root is NOT a git repository. It holds sibling clones of every org repo,
-# and over time they leak local state: harness worktree-isolation sandboxes (auto-removed
+# The workspace root is NOT a git repository. It holds clones of every org repo -- flat
+# siblings (the legacy layout) or grouped under the domain folders (<root>/<domain>/<repo>,
+# the target layout; both are discovered while repos are moved one at a time) -- and over
+# time they leak local state: harness worktree-isolation sandboxes (auto-removed
 # only when unchanged, so any that did real work leak forever), manually-created sibling
 # worktrees, merged-and-remote-deleted local branches, checkouts parked on an already-merged
 # branch, and ad-hoc scratch/artifact directories beside the clones. Stale local state is a
@@ -22,7 +24,8 @@
 #
 # Safety invariants (apply to every mode):
 #   * local-only: never pushes, never touches a protected trunk;
-#   * clones, .claude/, CLAUDE.md, CLAUDE.local.md are never removable;
+#   * clones, .claude/, CLAUDE.md, CLAUDE.local.md, the root marker file, the domain
+#     folders and _worktrees/ are never removable;
 #   * uncommitted work is never removed (dirty trees are kept and reported);
 #   * nothing outside the workspace root is ever touched;
 #   * the only thing that authorises a non-merged removal is a decisions file whose
@@ -49,6 +52,15 @@
 #          --no-fetch  --no-gh  --gh-bin PATH  --active-days N
 #          --scan-max-age-min N  --trash-dir DIR
 #
+# Workspace layout (every path below is relative to the root):
+#   <repo>/                       flat clone                       (legacy, still accepted)
+#   <domain>/<repo>/              clone grouped by domain          (target)
+#   <domain>/CLAUDE.md, .claude/  the domain desk's layer          (expected, never removable)
+#   _worktrees/<repo>-<purpose>/  the one place a worktree belongs (classified like any worktree)
+#   .an-workspace-root            marker file: how scripts find the root from any clone
+# <domain> is one of platform, cognitivesystems, stackhull, apps. Anything else sitting in
+# the root, in a domain folder or in _worktrees/ is a leftover and is reported as an orphan.
+#
 # Exit codes: 0 clean/success, 1 verify found extras, 2 usage,
 #             3 decisions invalid/missing approval, 4 state changed since the scan,
 #             5 one or more actions failed or were refused.
@@ -65,8 +77,36 @@ shopt -s dotglob nullglob
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-ROOT="$(cd "${REPO_DIR}/.." && pwd)"
 ORG="AutomationNexus"
+
+# Expected workspace structure. Keep DOMAIN_DIRS in step with the domains of the org layout
+# (platform, cognitivesystems, stackhull, apps); a registry-driven list can replace it later.
+ROOT_MARKER=".an-workspace-root"
+WORKTREES_DIR="_worktrees"
+DOMAIN_DIRS=(platform cognitivesystems stackhull apps)
+
+# Root detection: the marker file wins -- the .github clone no longer has to be a direct child
+# of the root (it lives at platform/.github in the domain layout, and a worktree of it lives
+# under _worktrees/). The search starts above the clone, so a marker file inside the repo can
+# never make the repo itself the root. Without a marker, fall back to the parent of this clone
+# (or, for a clone sitting in a domain folder, the parent of that folder).
+find_marker_root() { # start dir -> the nearest ancestor holding the marker
+  local d="$1" up
+  while [ -n "$d" ]; do
+    if [ -f "${d}/${ROOT_MARKER}" ]; then printf '%s' "$d"; return 0; fi
+    up="$(dirname -- "$d")"
+    [ "$up" != "$d" ] || return 1
+    d="$up"
+  done
+  return 1
+}
+ROOT="$(find_marker_root "$(dirname -- "$REPO_DIR")" || true)"
+if [ -z "$ROOT" ]; then
+  ROOT="$(cd "${REPO_DIR}/.." && pwd)"
+  for _d in "${DOMAIN_DIRS[@]}"; do
+    if [ "$(basename "$ROOT")" = "$_d" ]; then ROOT="$(cd "${ROOT}/.." && pwd)"; break; fi
+  done
+fi
 MODE="check"
 DECISIONS=""
 REPORT=""
@@ -93,7 +133,8 @@ usage() {
 #   clean-workspace.sh --prune [options]      (legacy: provably-merged removals only)
 #
 # Options:
-#   --root DIR              workspace root (default: parent of this clone)
+#   --root DIR              workspace root (default: the nearest ancestor of this clone holding
+#                           .an-workspace-root, else the parent of this clone)
 #   --org NAME              GitHub org (default: AutomationNexus)
 #   --report FILE           also write the machine-readable marker stream to FILE
 #   --format table|tsv      stdout: human table + markers, or markers only
@@ -153,15 +194,22 @@ assert_safe_root() {
   [ "$ROOT" != "/" ] && [ "$ROOT" != "$HOME" ] || die "refusing to operate on $ROOT"
   case "$ROOT" in [A-Za-z]:|/?) die "refusing to operate on drive root: $ROOT" ;; esac
   # Identity check: the workspace root is the directory holding a clone of the org's
-  # `.github` repo and a root CLAUDE.md. Deliberately NOT keyed on any app repo, which can be
-  # retired (CognitiveSystems was) without the workspace root ceasing to be the root.
+  # `.github` repo (flat at <root>/.github, or <root>/platform/.github in the domain layout)
+  # and a root CLAUDE.md. Deliberately NOT keyed on any app repo, which can be retired
+  # (CognitiveSystems was) without the workspace root ceasing to be the root.
   local not_root="${ROOT} does not look like the ${ORG} workspace root"
-  [ -d "${ROOT}/.github" ] || die "${not_root} (missing .github/)"
-  [ -e "${ROOT}/.github/.git" ] || die "${not_root} (.github/ is not a git clone)"
+  local gh_dir="" cand
+  for cand in "${ROOT}/platform/.github" "${ROOT}/.github"; do
+    if [ -e "${cand}/.git" ]; then gh_dir="$cand"; break; fi
+  done
+  if [ -z "$gh_dir" ]; then
+    [ -d "${ROOT}/.github" ] || die "${not_root} (missing .github/); also looked for platform/.github/"
+    die "${not_root} (.github/ is not a git clone)"
+  fi
   command -v git >/dev/null 2>&1 || die "git is not on PATH; cannot check the workspace root"
   local origin_url org_lc
   # --git-dir, not -C: with a broken .github/.git, -C would fall through to an enclosing repo.
-  origin_url="$(git --git-dir="${ROOT}/.github/.git" remote get-url origin 2>/dev/null || true)"
+  origin_url="$(git --git-dir="${gh_dir}/.git" remote get-url origin 2>/dev/null || true)"
   [ -n "$origin_url" ] || die "${not_root} (could not read the origin remote of .github/; MSYS_NO_PATHCONV=1 can cause this)"
   # Strip https credentials (user:token@) only when they contain no '/', so the exact
   # comparison below still pins the host to github.com.
@@ -208,8 +256,17 @@ is_within() { # root path
   return 1
 }
 is_protected_base_name() {
-  case "$1" in .claude|CLAUDE.md|CLAUDE.local.md) return 0 ;; esac
+  case "$1" in .claude|CLAUDE.md|CLAUDE.local.md|"$ROOT_MARKER") return 0 ;; esac
   return 1
+}
+is_domain_dir_name() {
+  local d
+  for d in "${DOMAIN_DIRS[@]}"; do [ "$d" = "$1" ] && return 0; done
+  return 1
+}
+is_structural_name() { # a name that is part of the expected layout, never an orphan
+  [ "$1" = "$WORKTREES_DIR" ] && return 0
+  is_domain_dir_name "$1"
 }
 
 # ---------- gh ----------
@@ -232,9 +289,13 @@ TMPD="$(mktemp -d 2>/dev/null || mktemp -d -t cleanws)"
 ITEMS_FILE="${TMPD}/items.tsv"
 PR_DIR="${TMPD}/prs"
 WTS_FILE="${TMPD}/worktrees.txt"
+REPOS_FILE="${TMPD}/repos.tsv"       # name<TAB>path of every clone that is scanned
+DUPS_FILE="${TMPD}/repo-dups.tsv"    # name<TAB>path of a second clone of an already-scanned repo
 mkdir -p "$PR_DIR"
 : > "$ITEMS_FILE"
 : > "$WTS_FILE"
+: > "$REPOS_FILE"
+: > "$DUPS_FILE"
 cleanup() { rm -rf "$TMPD" 2>/dev/null || true; }
 trap cleanup EXIT
 
@@ -408,6 +469,54 @@ worktree_path_for_branch() { # repo branch -> path of the worktree that has it c
 
 registered_path() { # normalized path -> 0 if registered anywhere
   grep -Fxq -- "$1" "$WTS_FILE"
+}
+
+# ---------- repo discovery ----------
+# Clones are found flat (<root>/<repo>) and grouped (<root>/<domain>/<repo>), so repos can
+# move into their domain folder one at a time. A repo present at both places is scanned at its
+# domain path (the target layout) and the flat copy is reported, never silently ignored.
+name_listed() { # file name -> 0 if column 1 of the tab-separated file holds the name
+  awk -F "$TAB" -v n="$2" '$1==n {f=1} END {exit f?0:1}' "$1"
+}
+
+discover_repos() {
+  local flat="${TMPD}/repos.flat" dom="${TMPD}/repos.domain" p d name
+  : > "$flat"; : > "$dom"; : > "$REPOS_FILE"; : > "$DUPS_FILE"
+  for p in "$ROOT"/*/; do
+    if [ -d "${p}.git" ]; then printf '%s\t%s\n' "$(basename "${p%/}")" "${p%/}" >> "$flat"; fi
+  done
+  for d in "${DOMAIN_DIRS[@]}"; do
+    [ -d "${ROOT}/${d}" ] || continue
+    [ ! -e "${ROOT}/${d}/.git" ] || continue   # a clone that merely shares a domain's name
+    for p in "${ROOT}/${d}"/*/; do
+      if [ -d "${p}.git" ]; then printf '%s\t%s\n' "$(basename "${p%/}")" "${p%/}" >> "$dom"; fi
+    done
+  done
+  while IFS="$TAB" read -r name p; do
+    if name_listed "$dom" "$name"; then printf '%s\t%s\n' "$name" "$p" >> "$DUPS_FILE"
+    else printf '%s\t%s\n' "$name" "$p" >> "$REPOS_FILE"; fi
+  done < "$flat"
+  while IFS="$TAB" read -r name p; do
+    if name_listed "$REPOS_FILE" "$name"; then printf '%s\t%s\n' "$name" "$p" >> "$DUPS_FILE"
+    else printf '%s\t%s\n' "$name" "$p" >> "$REPOS_FILE"; fi
+  done < "$dom"
+}
+
+repo_dir_for() { # repo name -> path of the clone that was scanned
+  local p
+  p="$(awk -F "$TAB" -v n="$1" '$1==n {print $2; exit}' "$REPOS_FILE" 2>/dev/null || true)"
+  printf '%s' "${p:-${ROOT}/$1}"
+}
+
+scan_duplicate_clones() {
+  local name p chosen
+  while IFS="$TAB" read -r name p; do
+    [ -n "$name" ] || continue
+    chosen="$(repo_dir_for "$name")"
+    emit "dup:${name}:${p#"${ROOT}"/}" duplicate "$name" "$name" "$p" duplicate keep \
+      "" "" "?" "no" "" "" "dup" "0" "no" "0" "0" "exists|dup|${p}" \
+      "second clone of ${name}; ${chosen#"${ROOT}"/} is the one scanned. Finish the move or remove this copy by hand (reported only)"
+  done < "$DUPS_FILE"
 }
 
 suggested_repo() {
@@ -652,36 +761,73 @@ scan_stray_dirs() { # repo path: unregistered dirs under <repo>/.claude/worktree
   return 0
 }
 
+scan_orphan_entry() { # path id-name in_worktrees(0|1): classify one leftover entry
+  local p="$1" idname="$2" in_wt="$3" npath sugg mt kind sz files note
+  npath="$(norm_path "$p")"
+  if registered_path "$npath"; then return 0; fi   # registered worktree (handled per repo)
+  sugg="$(suggested_repo "$(basename "$p")")"
+  mt="$(stat -c %Y "$p" 2>/dev/null || echo 0)"
+  if [ ! -L "$p" ] && [ -e "$p/.git" ]; then
+    # An unregistered git checkout. Outside _worktrees/ a worktree stub is skipped (as it
+    # always was); inside it can only be a worktree whose registration was lost (moved
+    # without `git worktree repair`) and may hold unpushed work, so it is reported, never
+    # offered for removal.
+    if [ "$in_wt" -eq 1 ]; then
+      emit "od:${idname}" orphan "$sugg" "$sugg" "$npath" protected keep \
+        "" "" "?" "no" "" "" "git-checkout" "0" "no" "0" "$mt" "exists|git|${mt}" \
+        "unregistered git checkout inside ${WORKTREES_DIR}/ (moved without 'git worktree repair'?); reported only, may hold unpushed work"
+    fi
+    return 0
+  fi
+  if [ -L "$p" ]; then
+    emit "od:${idname}" orphan-link "$sugg" "$sugg" "$npath" orphan-link keep \
+      "" "" "?" "no" "" "" "link" "0" "no" "0" "$mt" "exists|link|${mt}" \
+      "symlink/junction; reported only, never removed"
+    return 0
+  fi
+  if [ -d "$p" ]; then
+    kind="dir"
+    sz="$(du -sk "$p" 2>/dev/null | cut -f1 || echo 0)"
+    files="$(find "$p" -type f 2>/dev/null | wc -l | tr -d ' ')"
+  else
+    kind="file"; sz="$(du -k "$p" 2>/dev/null | cut -f1 || echo 0)"; files=1
+  fi
+  note="no live git metadata"
+  if [ "${files:-0}" -eq 0 ]; then note="empty directory remnant"; fi
+  emit "od:${idname}" orphan "$sugg" "$sugg" "$npath" orphan approve \
+    "" "" "?" "no" "" "" "$kind" "0" "no" "${sz:-0}" "$mt" "exists|${sz:-0}|${mt}" \
+    "$note"
+  return 0
+}
+
+scan_structural_dir() { # path name: the children of a domain folder or of _worktrees/
+  local dir="$1" dname="$2" in_wt=0 p name
+  if [ "$dname" = "$WORKTREES_DIR" ]; then in_wt=1; fi
+  for p in "$dir"/*; do
+    [ -e "$p" ] || [ -L "$p" ] || continue
+    name="$(basename "$p")"
+    if is_protected_base_name "$name"; then continue; fi   # the desk's CLAUDE.md / .claude
+    # a clone is scanned as a repo; in _worktrees/ a clone is not expected, so it is reported
+    if [ "$in_wt" -eq 0 ] && [ -d "$p/.git" ]; then continue; fi
+    scan_orphan_entry "$p" "${dname}/${name}" "$in_wt"
+  done
+  return 0
+}
+
 scan_orphans() {
-  local p npath name kind sz files mt sugg
+  local p name
   for p in "$ROOT"/*; do
     [ -e "$p" ] || [ -L "$p" ] || continue
     name="$(basename "$p")"
     if is_protected_base_name "$name"; then continue; fi
     if [ -d "$p/.git" ]; then continue; fi          # clone
-    npath="$(norm_path "$p")"
-    if registered_path "$npath"; then continue; fi   # registered worktree (handled)
-    if [ -f "$p/.git" ]; then continue; fi           # stray worktree (handled per repo)
-    sugg="$(suggested_repo "$name")"
-    mt="$(stat -c %Y "$p" 2>/dev/null || echo 0)"
-    if [ -L "$p" ]; then
-      emit "od:${name}" orphan-link "$sugg" "$sugg" "$npath" orphan-link keep \
-        "" "" "?" "no" "" "" "link" "0" "no" "0" "$mt" "exists|link|${mt}" \
-        "symlink/junction; reported only, never removed"
+    # The domain folders and _worktrees/ are the layout itself, not leftovers: look inside
+    # them instead of offering them for deletion. (A link of that name is still just a link.)
+    if [ ! -L "$p" ] && [ -d "$p" ] && is_structural_name "$name"; then
+      scan_structural_dir "$p" "$name"
       continue
     fi
-    if [ -d "$p" ]; then
-      kind="dir"
-      sz="$(du -sk "$p" 2>/dev/null | cut -f1 || echo 0)"
-      files="$(find "$p" -type f 2>/dev/null | wc -l | tr -d ' ')"
-    else
-      kind="file"; sz="$(du -k "$p" 2>/dev/null | cut -f1 || echo 0)"; files=1
-    fi
-    local note="no live git metadata"
-    [ "${files:-0}" -eq 0 ] && note="empty directory remnant"
-    emit "od:${name}" orphan "$sugg" "$sugg" "$npath" orphan approve \
-      "" "" "?" "no" "" "" "$kind" "0" "no" "${sz:-0}" "$mt" "exists|${sz:-0}|${mt}" \
-      "$note"
+    scan_orphan_entry "$p" "$name" 0
   done
   return 0
 }
@@ -692,18 +838,25 @@ run_scan() {
   marker "@@CLEANWS${TAB}v=2${TAB}mode=${MODE}${TAB}scan_id=${SCAN_ID}${TAB}root=${ROOT}${TAB}org=${ORG}${TAB}gh=${GH_STATE}${TAB}fetch=$([ "$DO_FETCH" -eq 1 ] && echo yes || echo no)${TAB}active_days=${ACTIVE_DAYS}"
   [ "$FORMAT" = "table" ] && { log "clean-workspace: mode=${MODE}  root=${ROOT}  gh=${GH_STATE}  scan_id=${SCAN_ID}"; log ""; }
 
+  discover_repos
+  local -a repo_paths=()
+  mapfile -t repo_paths < <(cut -f2 "$REPOS_FILE")
+  if [ "$FORMAT" = "table" ]; then
+    log "repos: ${#repo_paths[@]} scanned ($(grep -c . "$DUPS_FILE" || true) duplicate clone(s) reported); layout: flat <root>/<repo> or <root>/<domain>/<repo>"
+    log ""
+  fi
+
   local repo
-  while IFS= read -r repo; do
-    [ -n "$repo" ] || continue
+  for repo in "${repo_paths[@]}"; do
     scan_repo "$repo"
-  done < <(for p in "$ROOT"/*/; do [ -d "${p}.git" ] && printf '%s\n' "${p%/}"; done)
+  done
 
   # stray/unregistered worktree remnants inside clones
-  while IFS= read -r repo; do
-    [ -n "$repo" ] || continue
+  for repo in "${repo_paths[@]}"; do
     scan_stray_dirs "$repo"
-  done < <(for p in "$ROOT"/*/; do [ -d "${p}.git" ] && printf '%s\n' "${p%/}"; done)
+  done
 
+  scan_duplicate_clones
   scan_orphans
 
   marker "@@PLAN${TAB}remove=${REMOVE_N}${TAB}approve=${APPROVE_N}${TAB}keep=${KEEP_N}"
@@ -825,7 +978,7 @@ apply_record() { # record line
   case "$kind" in
     worktree)
       if [ ! -d "$path" ]; then action_marker "$id" refused "path no longer exists"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
-      local now_dirty repo_dir; repo_dir="$ROOT/$repo"
+      local now_dirty repo_dir; repo_dir="$(repo_dir_for "$repo")"
       now_dirty="$(dirty_state "$path")"
       if [ "$now_dirty" = "dirty" ]; then
         action_marker "$id" refused "working tree is dirty now"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
@@ -867,14 +1020,15 @@ apply_record() { # record line
       if [ -e "$path/.git" ]; then action_marker "$id" refused "live git metadata appeared"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
       if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would remove ${path}"; ACT_OK=$((ACT_OK+1)); return 0; fi
       if safe_remove_path "$path"; then
-        git -C "$ROOT/$repo" worktree prune >/dev/null 2>&1 || true
+        git -C "$(repo_dir_for "$repo")" worktree prune >/dev/null 2>&1 || true
         action_marker "$id" removed "stray worktree directory removed"; ACT_OK=$((ACT_OK+1))
       else
         action_marker "$id" failed "could not remove ${path}"; ACT_FAILED=$((ACT_FAILED+1))
       fi
       ;;
     checkout)
-      local repo_dir="$ROOT/$repo" base
+      local repo_dir base
+      repo_dir="$(repo_dir_for "$repo")"
       now_dirty="$(dirty_state "$repo_dir")"
       if [ "$now_dirty" = "dirty" ]; then action_marker "$id" refused "checkout is dirty now"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
       if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would re-point ${branch}"; ACT_OK=$((ACT_OK+1)); return 0; fi
@@ -887,7 +1041,7 @@ apply_record() { # record line
       fi
       ;;
     branch)
-      local repo_dir="$ROOT/$repo"
+      local repo_dir; repo_dir="$(repo_dir_for "$repo")"
       if git -C "$repo_dir" worktree list --porcelain 2>/dev/null | grep -Fq "branch refs/heads/${branch}"; then
         action_marker "$id" refused "branch is checked out in a worktree"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
       fi
@@ -901,8 +1055,11 @@ apply_record() { # record line
       ;;
     orphan)
       is_within "$ROOT" "$path" || { action_marker "$id" refused "outside workspace root"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; }
-      case "$(basename "$path")" in .claude|CLAUDE.md|CLAUDE.local.md) action_marker "$id" refused "protected"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0 ;; esac
-      [ -d "$path/.git" ] && { action_marker "$id" refused "is a clone"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; }
+      if is_protected_base_name "$(basename "$path")"; then action_marker "$id" refused "protected"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
+      if [ "$(dirname "$path")" = "$ROOT" ] && is_structural_name "$(basename "$path")"; then
+        action_marker "$id" refused "part of the workspace layout"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+      fi
+      if [ -e "$path/.git" ]; then action_marker "$id" refused "is a git checkout"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
       if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would remove ${path}"; ACT_OK=$((ACT_OK+1)); return 0; fi
       if safe_remove_path "$path"; then
         action_marker "$id" removed "orphan removed ($([ -n "$TRASH_DIR" ] && echo moved to trash || echo unrecoverable))"; ACT_OK=$((ACT_OK+1))
@@ -940,7 +1097,7 @@ run_apply() {
 # ---------- legacy prune (merged-only, same semantics as before) ----------
 run_prune() {
   run_scan
-  local rec id kind repo path branch tip ok
+  local rec id kind repo path branch tip ok repo_dir repo_path
   while IFS= read -r rec; do
     [ -n "$rec" ] || continue
     id="$(printf '%s' "$rec" | cut -f1)"
@@ -951,24 +1108,28 @@ run_prune() {
     case "$(printf '%s' "$rec" | cut -f7)" in remove|repoint) ;; *) continue ;; esac
     case "$kind" in
       worktree)
-        ok=1; git -C "$ROOT/$repo" worktree remove --force "$path" >/dev/null 2>&1 || ok=0
+        ok=1; git -C "$(repo_dir_for "$repo")" worktree remove --force "$path" >/dev/null 2>&1 || ok=0
         if [ "$ok" -eq 1 ]; then note "removed worktree ${path##*/} [${branch}]"; ACT_OK=$((ACT_OK+1))
         else note "FAILED to remove worktree ${path##*/}"; ACT_FAILED=$((ACT_FAILED+1)); fi
         ;;
       checkout)
-        base="$(default_base_branch "$ROOT/$repo")"
-        git -C "$ROOT/$repo" switch "$base" >/dev/null 2>&1 || git -C "$ROOT/$repo" switch -c "$base" --track "origin/$base" >/dev/null 2>&1 || true
-        git -C "$ROOT/$repo" merge --ff-only "origin/$base" >/dev/null 2>&1 || true
+        repo_dir="$(repo_dir_for "$repo")"
+        base="$(default_base_branch "$repo_dir")"
+        git -C "$repo_dir" switch "$base" >/dev/null 2>&1 || git -C "$repo_dir" switch -c "$base" --track "origin/$base" >/dev/null 2>&1 || true
+        git -C "$repo_dir" merge --ff-only "origin/$base" >/dev/null 2>&1 || true
         note "re-pointed checkout [${branch}] -> ${base}"; ACT_OK=$((ACT_OK+1))
         ;;
       branch)
-        if git -C "$ROOT/$repo" branch -D "$branch" >/dev/null 2>&1; then
+        if git -C "$(repo_dir_for "$repo")" branch -D "$branch" >/dev/null 2>&1; then
           note "deleted branch ${branch}"; ACT_OK=$((ACT_OK+1))
         else note "FAILED to delete branch ${branch}"; ACT_FAILED=$((ACT_FAILED+1)); fi
         ;;
     esac
   done < "$ITEMS_FILE"
-  for repo_path in "$ROOT"/*/; do [ -d "${repo_path}.git" ] && git -C "${repo_path%/}" worktree prune >/dev/null 2>&1 || true; done
+  while IFS= read -r repo_path; do
+    [ -n "$repo_path" ] || continue
+    git -C "$repo_path" worktree prune >/dev/null 2>&1 || true
+  done < <(cut -f2 "$REPOS_FILE")
   marker "@@SUMMARY${TAB}mode=prune${TAB}removed=${ACT_OK}${TAB}failed=${ACT_FAILED}${TAB}refused=0${TAB}scan_id=${SCAN_ID}"
   log ""
   log "clean-workspace: pruned ${ACT_OK} leftover(s); ${KEEP_N} kept for review."
@@ -996,17 +1157,34 @@ run_template() {
 
 # ---------- verify ----------
 run_verify() {
-  local p name extras="" n=0
+  local p q name qname extras="" n=0
+  add_extra() { extras="${extras}${extras:+, }$1"; n=$((n + 1)); }
   for p in "$ROOT"/*; do
     [ -e "$p" ] || [ -L "$p" ] || continue
     name="$(basename "$p")"
-    is_protected_base_name "$name" && continue
-    [ -d "$p/.git" ] && continue
-    extras="${extras}${extras:+, }${name}"; n=$((n + 1))
+    if is_protected_base_name "$name"; then continue; fi
+    if [ -d "$p/.git" ]; then continue; fi
+    if [ ! -L "$p" ] && [ -d "$p" ] && is_structural_name "$name"; then
+      # A domain folder holds clones + its desk's CLAUDE.md/.claude; _worktrees/ holds only
+      # worktrees (whether each is merged, pending or stale is --check's job, not verify's).
+      for q in "$p"/*; do
+        [ -e "$q" ] || [ -L "$q" ] || continue
+        qname="$(basename "$q")"
+        if [ "$name" = "$WORKTREES_DIR" ]; then
+          if [ ! -L "$q" ] && [ -e "$q/.git" ]; then continue; fi
+        else
+          if is_protected_base_name "$qname"; then continue; fi
+          if [ -d "$q/.git" ]; then continue; fi
+        fi
+        add_extra "${name}/${qname}"
+      done
+      continue
+    fi
+    add_extra "$name"
   done
   if [ "$n" -eq 0 ]; then
     marker "@@VERIFY${TAB}clean=yes${TAB}extras=none"
-    log "clean-workspace: verify — base holds only repo clones + .claude + CLAUDE.md"
+    log "clean-workspace: verify — base holds only repo clones (flat or in domain folders), ${WORKTREES_DIR}/, .claude + CLAUDE.md"
     return 0
   fi
   marker "@@VERIFY${TAB}clean=no${TAB}extras=${extras}"
