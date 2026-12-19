@@ -101,7 +101,7 @@ The org's React SPAs share one substrate, and it is defined here, not in any con
 repo: `design/tokens.shared.css` (primitive + semantic tokens, vendored by each app at
 `src/styles/tokens.shared.css`) and `governance/design-system.md` (fixed stack, native-first
 / Radix-only-where-needed widget policy, the Playwright+axe gate, adoption status).
-CognitiveSystems is the reference implementation. Change the shared layer by PR to
+StackHull (formerly CognitiveSystems) is the reference implementation. Change the shared layer by PR to
 `master` and have consumers re-vendor it — never patch a vendored copy in place, and never
 add a second widget library or CSS framework to a consumer without amending the contract
 first.

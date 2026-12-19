@@ -221,7 +221,7 @@ assert_safe_root() {
   # Identity check: the workspace root is the directory holding a clone of the org's
   # `.github` repo (flat at <root>/.github, or <root>/platform/.github in the domain layout)
   # and a root CLAUDE.md. Deliberately NOT keyed on any app repo, which can be retired
-  # (CognitiveSystems was) without the workspace root ceasing to be the root.
+  # (LSIOCatalog was) without the workspace root ceasing to be the root.
   local not_root="${ROOT} does not look like the ${ORG} workspace root"
   local gh_dir="" cand
   for cand in "${ROOT}/platform/.github" "${ROOT}/.github"; do
@@ -615,12 +615,12 @@ scan_duplicate_clones() {
 
 suggested_repo() {
   local name="$1" c
-  for c in CognitiveSystems MediaRefinery Uploadarr Memberarr HomeAssistant MikroTik_Systems \
-           LSIOCatalog ARCRunner eeveespotifyreincarnated .github; do
+  for c in StackHull MediaRefinery Uploadarr Memberarr HomeAssistant MikroTik_Systems \
+           Proxmox_Systems ARCRunner eeveespotifyreincarnated .github; do
     case "$name" in "${c}"|"${c}"-*|"${c}"_*) printf '%s' "$c"; return 0 ;; esac
   done
   case "$name" in
-    cs-*|wp*|CS*) printf 'CognitiveSystems' ;;
+    cs-*|wp*|CS*|CognitiveSystems*|Stackhull*|stackhull-*) printf 'StackHull' ;;
     uploadarr-*) printf 'Uploadarr' ;;
     memberarr-*) printf 'Memberarr' ;;
     mediarefinery-*) printf 'MediaRefinery' ;;
@@ -1110,6 +1110,10 @@ load_decisions() {
   epoch="$(epoch_from_stamp "$stamp")"
   now="$(date -u +%s)"
   age_min=$(( (now - epoch) / 60 ))
+  [ "$age_min" -ge 0 ] || {
+    printf 'ERROR: decisions scan_id is dated in the future (%s); re-scan and re-confirm\n' "$DEC_SCAN_ID" >&2
+    exit 3
+  }
   [ "$age_min" -le "$SCAN_MAX_AGE_MIN" ] || {
     printf 'ERROR: approved scan is %s minutes old (max %s); re-scan and re-confirm\n' \
       "$age_min" "$SCAN_MAX_AGE_MIN" >&2
