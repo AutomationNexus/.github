@@ -28,7 +28,10 @@ copied into place by `scripts/sync-workspace.sh`.
   the clone's parent for the flat layout. A domain folder (`platform`, `cognitivesystems`,
   `stackhull`, `apps`) or `_worktrees/` is never accepted as the root, and neither is a
   directory whose parent holds the marker (so a stray marker inside `platform/` cannot make
-  the platform desk the root). A `domains/<d>/` subtree here renders to
+  the platform desk the root). The filesystem root, a drive root and the home directory are
+  refused too, and so is a root where a domain folder, a desk's `CLAUDE.md`/`.claude`, or a
+  parent of any managed file is a symlink or an NTFS junction (a copy or delete through it
+  would land outside the layer). A `domains/<d>/` subtree here renders to
   `<root>/<d>/` only when that folder already exists at the root; it is never copied to the
   root itself.
 

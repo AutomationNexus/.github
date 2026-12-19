@@ -18,7 +18,10 @@
 # domain folder (platform, cognitivesystems, stackhull, apps) or _worktrees/ is never the root:
 # a stray marker inside platform/ would otherwise make the platform desk the "root" and let a
 # --force run overwrite it. A directory whose parent holds the marker is refused for the same
-# reason.
+# reason. The filesystem root, a drive root and the home directory are refused as well, and so is
+# a root where a domain folder, a desk's CLAUDE.md/.claude, or any parent of a file this script
+# would copy or delete is a symlink or an NTFS junction (in every mode, --check included): a copy
+# or a delete through a link would land outside the workspace layer.
 #
 # What is managed:
 #   workspace/CLAUDE.md, workspace/.claude/**  ->  <root>/CLAUDE.md, <root>/.claude/**
@@ -80,6 +83,24 @@ if [ -f "$(dirname -- "$WORKSPACE_ROOT")/${ROOT_MARKER}" ]; then
   echo "       so it is a folder inside the real root. Refusing to touch anything." >&2
   exit 1
 fi
+
+# Never the filesystem root, a drive root or the home directory (same rule as assert_safe_root
+# in clean-workspace.sh): a bad --root-ish layout must not be able to aim a --force run at them.
+ws_real="$(cd "$WORKSPACE_ROOT" 2>/dev/null && pwd -P || true)"
+home_real="$(cd "${HOME:-/nonexistent}" 2>/dev/null && pwd -P || true)"
+if [ -z "$ws_real" ]; then
+  echo "ERROR: workspace root not found: ${WORKSPACE_ROOT}. Refusing to touch anything." >&2
+  exit 1
+fi
+if [ "$ws_real" = "/" ] || { [ -n "$home_real" ] && [ "$ws_real" = "$home_real" ]; }; then
+  echo "ERROR: refusing to operate on ${ws_real} (filesystem root or home directory). Refusing to touch anything." >&2
+  exit 1
+fi
+case "$ws_real" in
+  [A-Za-z]:|/?)
+    echo "ERROR: refusing to operate on drive root ${ws_real}. Refusing to touch anything." >&2
+    exit 1 ;;
+esac
 
 # Sanity: refuse to touch anything unless the root holds a clone of AutomationNexus/.github
 # (flat at .github/, or platform/.github/ in the domain layout). Same rule as assert_safe_root
@@ -198,6 +219,43 @@ while IFS="$TAB" read -r rel sub; do
   STALE+=("$rel")
   STALE_SUB+=("$sub")
 done < <(stale_files)
+
+# Symlinks and junctions: a copy or a stale delete that passes through one lands in whatever
+# it points at, outside the workspace layer. Refuse (in every mode, --check included) when a
+# domain folder, a desk's CLAUDE.md/.claude, or any parent directory or file of a managed or
+# stale destination is a link. [ -L ] is also true for an NTFS junction under Git Bash.
+LINKED=()
+note_link() { if [ -L "$1" ]; then LINKED+=("${1#"${WORKSPACE_ROOT}"/}"); fi; }
+walk_up() { # a path below the root -> note_link on it and on every parent below the root
+  local p="$1"
+  while [ "$p" != "$WORKSPACE_ROOT" ] && [ "$p" != "/" ] && [ -n "$p" ] && [ "$p" != "${p%/*}" ]; do
+    note_link "$p"
+    p="${p%/*}"
+  done
+}
+for n in platform cognitivesystems stackhull apps; do note_link "${WORKSPACE_ROOT}/${n}"; done
+walk_up "${WORKSPACE_ROOT}/.claude"
+walk_up "${WORKSPACE_ROOT}/CLAUDE.md"
+if [ "${#ACTIVE_DOMAINS[@]}" -gt 0 ]; then
+  for d in "${ACTIVE_DOMAINS[@]}"; do
+    walk_up "${WORKSPACE_ROOT}/${d}/.claude"
+    walk_up "${WORKSPACE_ROOT}/${d}/CLAUDE.md"
+  done
+fi
+while IFS= read -r rel; do
+  [ -n "$rel" ] || continue
+  walk_up "${WORKSPACE_ROOT}/${rel}"
+done < "$MANAGED_DEST_LIST"
+if [ "${#STALE[@]}" -gt 0 ]; then
+  for rel in "${STALE[@]}"; do walk_up "${WORKSPACE_ROOT}/${rel}"; done
+fi
+if [ "${#LINKED[@]}" -gt 0 ]; then
+  echo "ERROR: these paths under ${WORKSPACE_ROOT} are symlinks or junctions, so a copy or a stale" >&2
+  echo "       delete would go through them to somewhere else. Refusing to touch anything:" >&2
+  printf '         %s\n' "${LINKED[@]}" | sort -u >&2
+  echo "       Replace each with a plain folder (or file) and run this again." >&2
+  exit 1
+fi
 
 if [ "${#SKIPPED_DOMAINS[@]}" -gt 0 ]; then
   echo "Domain desks not rendered (no plain folder for them at the root yet): ${SKIPPED_DOMAINS[*]}"

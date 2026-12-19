@@ -123,9 +123,15 @@ path, so repos can move into their domain folder one at a time. The four domain 
 (`platform`, `cognitivesystems`, `stackhull`, `apps`) and `_worktrees/` are expected structure,
 never orphans. A domain folder (or `_worktrees/`) is never accepted as the root itself — not via a
 stray marker inside `platform/`, an explicit `--root`, or a folder whose parent holds the marker —
-in all three scripts. `clean-workspace.sh` never offers a leftover that holds git checkouts below
-its top level (a case-variant or typo'd domain folder, `apps/<group>/<clone>`,
-`_worktrees/<dir>/<worktree>`): it is reported as protected/keep, and apply re-checks. `workspace/domains/<d>/`
+in all three scripts. `clean-workspace.sh` never offers a leftover that holds git work at any depth
+(a case-variant or typo'd domain folder, `apps/<group>/<clone>`, `_worktrees/<dir>/<worktree>`,
+`backup/a/b/c/<clone>`, a bare repository such as `mirror.git`): it is reported as protected/keep, and apply
+re-checks. The same rule guards every removal, by `--apply` and `--prune` alike: a merged worktree that
+holds a nested clone, bare repository or another registered worktree (git ignores ignored content when
+it judges a worktree clean, so `git worktree remove` would take it along), and a stray dir under
+`.claude/worktrees/` with a repository anywhere inside, are protected. `sync-workspace.sh` also refuses
+`/`, a drive root and `$HOME` as the root, and refuses a root where a domain folder, a desk's
+`CLAUDE.md`/`.claude`, or a parent of any managed file is a symlink or an NTFS junction. `workspace/domains/<d>/`
 (a domain desk) renders to `<root>/<d>/` only when that folder already exists.
 
 `scripts/clean-workspace.sh` reclaims the workspace root to its target end state — **repo

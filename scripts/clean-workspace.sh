@@ -60,9 +60,14 @@
 #   .an-workspace-root            marker file: how scripts find the root from any clone
 # <domain> is one of platform, cognitivesystems, stackhull, apps. Anything else sitting in
 # the root, in a domain folder or in _worktrees/ is a leftover and is reported as an orphan --
-# unless it contains a git checkout (found up to GIT_SEARCH_DEPTH levels down: a typo'd or
-# differently-cased domain folder, apps/<group>/<clone>, _worktrees/<dir>/<worktree>): that is
-# real work, so it is reported as protected/keep and can never be approved for removal.
+# unless it contains a git repository at ANY depth (a clone or worktree: a .git file or
+# directory; or a bare repository: HEAD + objects/ + refs/): a typo'd or differently-cased domain
+# folder, apps/<group>/<clone>, _worktrees/<dir>/<worktree>, backup/a/b/c/<clone>, mirror.git.
+# That is real work, so it is reported as protected/keep and can never be approved for removal.
+# The same rule guards every removal: a worktree, a stray .claude/worktrees/ remnant or an orphan
+# is never removed (by --apply or --prune) while another checkout, a bare repository or a
+# registered worktree of any scanned repo sits inside it -- git ignores ignored content (an
+# ignored .claude/worktrees/<x>) when it decides a worktree is clean, so it would be deleted too.
 #
 # Exit codes: 0 clean/success, 1 verify found extras, 2 usage,
 #             3 decisions invalid/missing approval, 4 state changed since the scan,
@@ -87,8 +92,6 @@ ORG="AutomationNexus"
 ROOT_MARKER=".an-workspace-root"
 WORKTREES_DIR="_worktrees"
 DOMAIN_DIRS=(platform cognitivesystems stackhull apps)
-# How deep below a leftover directory to look for git checkouts before offering it for removal.
-GIT_SEARCH_DEPTH=4
 
 # Root detection: the marker file wins -- the .github clone no longer has to be a direct child
 # of the root (it lives at platform/.github in the domain layout, and a worktree of it lives
@@ -291,9 +294,42 @@ structural_case_variant() { # name -> prints the layout folder it differs from o
   done
   return 1
 }
-count_git_checkouts() { # dir -> number of .git entries (clone dir or worktree file) below it
-  if [ -L "$1" ] || [ ! -d "$1" ]; then printf '0'; return 0; fi
-  { find "$1" -maxdepth "$GIT_SEARCH_DEPTH" -name .git -prune 2>/dev/null || true; } | wc -l | tr -d ' '
+count_git_checkouts() { # dir [mindepth] -> git repositories at or below dir, at ANY depth
+  # A repository is a clone or worktree (a .git file or directory) or a bare repository (a
+  # directory holding HEAD, objects/ and refs/ -- found through its objects/, with .git trees
+  # pruned so a clone's own .git/objects is not mistaken for one). MINDEPTH is the shallowest
+  # .git that counts: 1 includes dir/.git itself, 2 skips it (a worktree about to be removed
+  # legitimately has one; only checkouts INSIDE it matter). No depth limit: a clone buried at
+  # backup/a/b/c/Clone is still real work, and du already walks the whole tree.
+  local d="$1" mind="${2:-1}" n o b bare=0
+  if [ -L "$d" ] || [ ! -d "$d" ]; then printf '0'; return 0; fi
+  n="$({ find "$d" -mindepth "$mind" -name .git -prune -print 2>/dev/null || true; } | wc -l | tr -d ' ')"
+  while IFS= read -r o; do
+    [ -n "$o" ] || continue
+    b="$(dirname -- "$o")"
+    if [ -f "${b}/HEAD" ] && [ -d "${b}/refs" ]; then bare=$((bare + 1)); fi
+  done < <(find "$d" \( -name .git -prune \) -o \( -type d -name objects -print \) 2>/dev/null || true)
+  printf '%s' $((n + bare))
+}
+count_registered_below() { # dir -> registered worktrees of any scanned repo strictly below dir
+  # ALL_WTS_FILE already holds the paths in lc_path form (collect_registered_worktrees), so this
+  # is one norm_path + one lc_path and a pure-bash prefix match per line: it runs for every
+  # worktree and branch, and every extra process is expensive under Git Bash.
+  local d lc_nd w n=0
+  d="$1"
+  { [ -d "$d" ] && [ -s "$ALL_WTS_FILE" ]; } || { printf '0'; return 0; }
+  lc_nd="$(lc_path "$(norm_path "$d")")"
+  while IFS= read -r w; do
+    [ -n "$w" ] || continue
+    case "$w" in "$lc_nd"/*) n=$((n + 1)) ;; esac   # strictly below: the worktree itself does not match
+  done < "$ALL_WTS_FILE"
+  printf '%s' "$n"
+}
+nested_work_below() { # dir mindepth -> how many checkouts/bare repos/registered worktrees it holds
+  local a b
+  a="$(count_git_checkouts "$1" "$2")"
+  b="$(count_registered_below "$1")"
+  if [ "$a" -ge "$b" ]; then printf '%s' "$a"; else printf '%s' "$b"; fi
 }
 
 # ---------- gh ----------
@@ -316,11 +352,13 @@ TMPD="$(mktemp -d 2>/dev/null || mktemp -d -t cleanws)"
 ITEMS_FILE="${TMPD}/items.tsv"
 PR_DIR="${TMPD}/prs"
 WTS_FILE="${TMPD}/worktrees.txt"
+ALL_WTS_FILE="${TMPD}/all-worktrees.txt"   # every registered worktree of every clone (lc_path form), known before any scan
 REPOS_FILE="${TMPD}/repos.tsv"       # name<TAB>path of every clone that is scanned
 DUPS_FILE="${TMPD}/repo-dups.tsv"    # name<TAB>path of a second clone of an already-scanned repo
 mkdir -p "$PR_DIR"
 : > "$ITEMS_FILE"
 : > "$WTS_FILE"
+: > "$ALL_WTS_FILE"
 : > "$REPOS_FILE"
 : > "$DUPS_FILE"
 cleanup() { rm -rf "$TMPD" 2>/dev/null || true; }
@@ -532,6 +570,25 @@ discover_repos() {
   done < "$dom"
 }
 
+collect_registered_worktrees() { # every registered worktree of every clone, before any item is judged
+  # scan_worktree must know about ALL worktrees (of any repo) lying inside the one it is judging,
+  # including those of repos scanned later, so this runs for every clone up front.
+  local rn rp wl line f
+  : > "$ALL_WTS_FILE"
+  for f in "$REPOS_FILE" "$DUPS_FILE"; do
+    while IFS="$TAB" read -r rn rp; do
+      [ -n "$rp" ] || continue
+      wl="$(git -C "$rp" worktree list --porcelain 2>/dev/null || true)"
+      while IFS= read -r line; do
+        line="${line%$'\r'}"
+        case "$line" in
+          "worktree "*) printf '%s\n' "$(lc_path "$(norm_path "$(to_posix "${line#worktree }")")")" >> "$ALL_WTS_FILE" ;;
+        esac
+      done <<< "$wl"
+    done < "$f"
+  done
+}
+
 repo_dir_for() { # repo name -> path of the clone that was scanned
   local p
   p="$(awk -F "$TAB" -v n="$1" '$1==n {print $2; exit}' "$REPOS_FILE" 2>/dev/null || true)"
@@ -604,6 +661,17 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked prunab
     emit "wt:${rn}:${name}" worktree "$rn" "$rn" "$npath" active keep "$branch" "$tip" \
       "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "$fp" \
       "locked or index.lock present (in use)"
+    return 0
+  fi
+  # Removing a worktree removes everything inside it, and git does not look at IGNORED content
+  # (an ignored .claude/worktrees/<x>) when it decides the worktree is clean. So a worktree that
+  # holds another checkout -- a registered worktree of any clone, a full clone, a bare repo --
+  # is never removable, whatever its own branch state: that nested work would go with it.
+  local nested; nested="$(nested_work_below "$wt" 2)"
+  if [ "${nested:-0}" -gt 0 ]; then
+    emit "wt:${rn}:${name}" worktree "$rn" "$rn" "$npath" protected keep "$branch" "$tip" \
+      "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "${fp}|nested=${nested}" \
+      "contains ${nested} nested git checkout(s)/worktree(s) (ignored content that git does not count as changes); removing it would delete them, so it is reported only -- remove or move the nested ones first"
     return 0
   fi
   if [ "$branch" = "DETACHED" ]; then
@@ -723,7 +791,7 @@ scan_repo() { # repo path
     case "$br" in dev|main|master) continue ;; esac
     # the branch checked out in the primary clone is handled as a co: checkout item
     [ -n "$cur_branch" ] && [ "$br" = "$cur_branch" ] && continue
-    local checked_out=0 merged=0 wt_path="" wt_dirty=0
+    local checked_out=0 merged=0 wt_path="" wt_dirty=0 wt_nested=0
     printf '%s\n' "$wt_text" | grep -Fq "branch refs/heads/${br}" && checked_out=1
     is_merged_ref "$repo" "$br" "$tip" && merged=1
     if [ "$checked_out" -eq 1 ] && [ "$merged" -eq 0 ]; then continue; fi
@@ -732,6 +800,12 @@ scan_repo() { # repo path
       if [ -n "$wt_path" ] && [ -d "$wt_path" ] &&
          [ "$(dirty_state "$wt_path")" = "dirty" ]; then
         wt_dirty=1
+      fi
+      # a worktree holding nested checkouts is never removed (see scan_worktree), so the branch
+      # it has checked out cannot be deleted either
+      if [ -n "$wt_path" ] && [ -d "$wt_path" ] &&
+         [ "$(nested_work_below "$wt_path" 2)" -gt 0 ]; then
+        wt_nested=1
       fi
     fi
     remote="$(on_remote "$repo" "$tip")"
@@ -745,6 +819,8 @@ scan_repo() { # repo path
     fp="exists|${br}|${tip}|${br_dirty}"
     if [ "$merged" -eq 1 ] && [ "$wt_dirty" -eq 1 ]; then
       state="keep-dirty"; action="keep"
+    elif [ "$merged" -eq 1 ] && [ "$wt_nested" -eq 1 ]; then
+      state="protected"; action="keep"
     elif [ "$merged" -eq 1 ]; then
       state="merged"; action="remove"
     elif [ "$pr_state" = "OPEN" ]; then
@@ -762,6 +838,8 @@ scan_repo() { # repo path
     local br_note="unmerged branches are kept; only merged branches are deleted"
     if [ "$checked_out" -eq 1 ] && [ "$merged" -eq 1 ] && [ "$wt_dirty" -eq 1 ]; then
       br_note="merged, but checked out in ${wt_path##*/} with uncommitted changes (kept)"
+    elif [ "$checked_out" -eq 1 ] && [ "$merged" -eq 1 ] && [ "$wt_nested" -eq 1 ]; then
+      br_note="merged, but checked out in ${wt_path##*/}, which holds nested git checkouts and is kept (so is this branch)"
     elif [ "$checked_out" -eq 1 ] && [ "$merged" -eq 1 ]; then
       br_note="merged; deletable once its worktree is removed (applied first)"
     fi
@@ -774,7 +852,7 @@ scan_repo() { # repo path
 }
 
 scan_stray_dirs() { # repo path: unregistered dirs under <repo>/.claude/worktrees/
-  local repo="$1" rn p npath name sz mt
+  local repo="$1" rn p npath name sz mt nested
   rn="$(basename "$repo")"
   [ -d "${repo}/.claude/worktrees" ] || return 0
   for p in "${repo}/.claude/worktrees"/*; do
@@ -782,8 +860,18 @@ scan_stray_dirs() { # repo path: unregistered dirs under <repo>/.claude/worktree
     npath="$(norm_path "$p")"
     registered_path "$npath" && continue
     name="$(basename "$p")"
-    sz="$(du -sk "$p" 2>/dev/null | cut -f1 || echo 0)"
     mt="$(stat -c %Y "$p" 2>/dev/null || echo 0)"
+    # A remnant is only a remnant when nothing inside it is a git repository, at any depth: a
+    # worktree whose registration was lost (dir/.git), or a clone left deeper down
+    # (leftover/sub/Clone2/.git), is real work. Reported, never offered for removal.
+    nested="$(nested_work_below "$p" 1)"
+    if [ "${nested:-0}" -gt 0 ]; then
+      emit "sw:${rn}:.claude/worktrees/${name}" stray "$rn" "$rn" "$npath" protected keep \
+        "" "" "?" "no" "" "" "git-nested" "0" "no" "0" "$mt" "exists|git-nested|${nested}|${mt}" \
+        "contains ${nested} git checkout(s)/repo(s) (at its top level or deeper), so it is not a plain worktree remnant; reported only, may hold unpushed work -- move or remove it by hand"
+      continue
+    fi
+    sz="$(du -sk "$p" 2>/dev/null | cut -f1 || echo 0)"
     emit "sw:${rn}:.claude/worktrees/${name}" stray "$rn" "$rn" "$npath" stray approve \
       "" "" "?" "no" "" "" "orphan-worktree" "0" "no" "$sz" "$mt" "exists|${sz}|${mt}" \
       "unregistered worktree remnant under .claude/worktrees/"
@@ -816,14 +904,15 @@ scan_orphan_entry() { # path id-name in_worktrees(0|1): classify one leftover en
     return 0
   fi
   if [ -d "$p" ]; then
-    # A folder that holds git checkouts below its top level (apps/group/<clone>, a typo'd
-    # domain folder, _worktrees/<dir>/<worktree>, ...) is not scratch: removing it would
-    # destroy clones and any unpushed work in them. Report it, never offer it.
-    gits="$(count_git_checkouts "$p")"
+    # A folder that holds git repositories at any depth (apps/group/<clone>, a typo'd domain
+    # folder, _worktrees/<dir>/<worktree>, backup/a/b/c/<clone>, a bare mirror.git, ...) is not
+    # scratch: removing it would destroy clones and any unpushed work in them. Report it,
+    # never offer it.
+    gits="$(nested_work_below "$p" 1)"
     if [ "${gits:-0}" -gt 0 ]; then
       emit "od:${idname}" orphan "$sugg" "$sugg" "$npath" protected keep \
         "" "" "?" "no" "" "" "git-nested" "0" "no" "0" "$mt" "exists|git-nested|${gits}|${mt}" \
-        "contains ${gits} git checkout(s) below its top level, so it is not a plain scratch folder; reported only, may hold unpushed work -- move or remove it by hand"
+        "contains ${gits} git checkout(s) or bare repo(s) below its top level, so it is not a plain scratch folder; reported only, may hold unpushed work -- move or remove it by hand"
       return 0
     fi
     kind="dir"
@@ -895,22 +984,30 @@ run_scan() {
   [ "$FORMAT" = "table" ] && { log "clean-workspace: mode=${MODE}  root=${ROOT}  gh=${GH_STATE}  scan_id=${SCAN_ID}"; log ""; }
 
   discover_repos
+  collect_registered_worktrees
+  # A while-read loop, not mapfile (bash 4+ only; macOS ships 3.2), and every expansion of the
+  # array is guarded: an empty array is an unbound variable under `set -u` before bash 4.4.
   local -a repo_paths=()
-  mapfile -t repo_paths < <(cut -f2 "$REPOS_FILE")
+  local _rp
+  while IFS= read -r _rp; do
+    if [ -n "$_rp" ]; then repo_paths+=("$_rp"); fi
+  done < <(cut -f2 "$REPOS_FILE")
   if [ "$FORMAT" = "table" ]; then
     log "repos: ${#repo_paths[@]} scanned ($(grep -c . "$DUPS_FILE" || true) duplicate clone(s) reported); layout: flat <root>/<repo> or <root>/<domain>/<repo>"
     log ""
   fi
 
   local repo
-  for repo in "${repo_paths[@]}"; do
-    scan_repo "$repo"
-  done
+  if [ "${#repo_paths[@]}" -gt 0 ]; then
+    for repo in "${repo_paths[@]}"; do
+      scan_repo "$repo"
+    done
 
-  # stray/unregistered worktree remnants inside clones
-  for repo in "${repo_paths[@]}"; do
-    scan_stray_dirs "$repo"
-  done
+    # stray/unregistered worktree remnants inside clones
+    for repo in "${repo_paths[@]}"; do
+      scan_stray_dirs "$repo"
+    done
+  fi
 
   scan_duplicate_clones
   scan_orphans
@@ -1042,6 +1139,13 @@ apply_record() { # record line
       if [ "$state" = "active" ] || [ "$state" = "keep-dirty" ] || [ "$state" = "keep-gh" ]; then
         action_marker "$id" refused "classified ${state}"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
       fi
+      # Re-checked now (the scan already marks such a worktree protected): git ignores ignored
+      # content when it judges a worktree clean, so removing this one would also delete any
+      # checkout, bare repo or registered worktree of any clone that sits inside it.
+      local nested_here; nested_here="$(nested_work_below "$path" 2)"
+      if [ "${nested_here:-0}" -gt 0 ]; then
+        action_marker "$id" refused "contains ${nested_here} nested git checkout(s)/worktree(s); removing it would delete them"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+      fi
       if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would remove worktree ${path##*/}"; ACT_OK=$((ACT_OK+1)); return 0; fi
       if [ "$branch" = "DETACHED" ] && [ "$state" = "pending-detached" ]; then
         local rescue="cleanws/rescue/${repo}/$(basename "$path" | tr -c 'A-Za-z0-9._-' '-')-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -1074,6 +1178,11 @@ apply_record() { # record line
     stray)
       is_within "$ROOT" "$path" || { action_marker "$id" refused "outside workspace root"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; }
       if [ -e "$path/.git" ]; then action_marker "$id" refused "live git metadata appeared"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
+      # Same nested check as for orphans, at any depth: leftover/sub/Clone2/.git is a clone.
+      local stray_nested; stray_nested="$(nested_work_below "$path" 1)"
+      if [ "${stray_nested:-0}" -gt 0 ]; then
+        action_marker "$id" refused "contains ${stray_nested} git checkout(s)/repo(s)"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+      fi
       if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would remove ${path}"; ACT_OK=$((ACT_OK+1)); return 0; fi
       if safe_remove_path "$path"; then
         git -C "$(repo_dir_for "$repo")" worktree prune >/dev/null 2>&1 || true
@@ -1118,9 +1227,9 @@ apply_record() { # record line
       if [ -e "$path/.git" ]; then action_marker "$id" refused "is a git checkout"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
       # Re-checked at apply time (not only at scan time): a clone moved in since the scan, or a
       # nested one the scan never offered, must stop the removal.
-      local nested_gits; nested_gits="$(count_git_checkouts "$path")"
+      local nested_gits; nested_gits="$(nested_work_below "$path" 1)"
       if [ "${nested_gits:-0}" -gt 0 ]; then
-        action_marker "$id" refused "contains ${nested_gits} git checkout(s)"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+        action_marker "$id" refused "contains ${nested_gits} git checkout(s) or bare repo(s)"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
       fi
       if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would remove ${path}"; ACT_OK=$((ACT_OK+1)); return 0; fi
       if safe_remove_path "$path"; then
@@ -1159,7 +1268,7 @@ run_apply() {
 # ---------- legacy prune (merged-only, same semantics as before) ----------
 run_prune() {
   run_scan
-  local rec id kind repo path branch tip ok repo_dir repo_path
+  local rec id kind repo path branch tip ok repo_dir repo_path nested_here
   while IFS= read -r rec; do
     [ -n "$rec" ] || continue
     id="$(printf '%s' "$rec" | cut -f1)"
@@ -1170,6 +1279,15 @@ run_prune() {
     case "$(printf '%s' "$rec" | cut -f7)" in remove|repoint) ;; *) continue ;; esac
     case "$kind" in
       worktree)
+        # `worktree remove --force` deletes everything inside, ignored content included, so a
+        # worktree holding another checkout/bare repo/registered worktree is left alone (the scan
+        # already marks it protected; this is the same guard as --apply, at the moment of removal).
+        nested_here="$(nested_work_below "$path" 2)"
+        if [ "${nested_here:-0}" -gt 0 ]; then
+          note "KEPT worktree ${path##*/} [${branch}]: contains ${nested_here} nested git checkout(s)/worktree(s)"
+          ACT_REFUSED=$((ACT_REFUSED+1))
+          continue
+        fi
         ok=1; git -C "$(repo_dir_for "$repo")" worktree remove --force "$path" >/dev/null 2>&1 || ok=0
         if [ "$ok" -eq 1 ]; then note "removed worktree ${path##*/} [${branch}]"; ACT_OK=$((ACT_OK+1))
         else note "FAILED to remove worktree ${path##*/}"; ACT_FAILED=$((ACT_FAILED+1)); fi
@@ -1192,10 +1310,10 @@ run_prune() {
     [ -n "$repo_path" ] || continue
     git -C "$repo_path" worktree prune >/dev/null 2>&1 || true
   done < <(cut -f2 "$REPOS_FILE")
-  marker "@@SUMMARY${TAB}mode=prune${TAB}removed=${ACT_OK}${TAB}failed=${ACT_FAILED}${TAB}refused=0${TAB}scan_id=${SCAN_ID}"
+  marker "@@SUMMARY${TAB}mode=prune${TAB}removed=${ACT_OK}${TAB}failed=${ACT_FAILED}${TAB}refused=${ACT_REFUSED}${TAB}scan_id=${SCAN_ID}"
   log ""
   log "clean-workspace: pruned ${ACT_OK} leftover(s); ${KEEP_N} kept for review."
-  [ "$ACT_FAILED" -gt 0 ] && return 5
+  if [ "$ACT_FAILED" -gt 0 ] || [ "$ACT_REFUSED" -gt 0 ]; then return 5; fi
   return 0
 }
 

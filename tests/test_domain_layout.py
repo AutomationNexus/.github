@@ -80,6 +80,38 @@ def write(path: Path, text: str = "x\n") -> Path:
     return path
 
 
+def make_dir_link(link: Path, target: Path) -> bool:
+    """A directory link at LINK pointing to TARGET: an NTFS junction on Windows (needs no
+    privilege, and bash's [ -L ] is true for it), a symlink elsewhere. False when the platform
+    refuses, so the caller can skip."""
+    if os.name == "nt":
+        res = subprocess.run(("cmd", "/c", "mklink", "/J", str(link), str(target)),
+                             capture_output=True, text=True, check=False)
+        return res.returncode == 0 and link.exists()
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except OSError:
+        return False
+    return True
+
+
+def remove_dir_link(link: Path) -> None:
+    """Remove the link itself, never what it points at (a junction goes with rmdir, a symlink
+    with unlink)."""
+    try:
+        os.rmdir(link)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(link)
+
+
+def add_exclude(repo: Path, *patterns: str) -> None:
+    """git-ignore PATTERNS in every worktree of REPO (the shared info/exclude)."""
+    with (repo / ".git" / "info" / "exclude").open("a", newline="\n") as fh:
+        for pattern in patterns:
+            fh.write(pattern + "\n")
+
+
 def init_github_clone(dest: Path, url: str = ORG_URL) -> Path:
     """A minimal stand-in for the org's .github clone: enough for the root identity check."""
     dest.mkdir(parents=True, exist_ok=True)
@@ -678,6 +710,231 @@ class CleanNestedCloneApplyTests(ApplyMixin, unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# clean-workspace.sh: nothing is removed while it still holds git work, at any depth
+# ---------------------------------------------------------------------------
+
+@unittest.skipUnless(BASH and GIT, "requires bash and git")
+class DomainRootCase(ApplyMixin, unittest.TestCase):
+    """A fresh domain root: the org .github clone at platform/ and a real Uploadarr clone at
+    apps/ whose .claude/ and vendor/ folders are git-ignored (like a real repo's)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.home = self.base / "home"
+        self.home.mkdir()
+        self.ws = self.base / "ws"
+        build_domain_root(self.ws)
+        self.factory = RepoFactory(self.base)
+        org_github_clone(self.factory, self.ws / "platform" / ".github")
+        self.repo = self.factory.clone(self.ws / "apps" / "Uploadarr", "Uploadarr")
+        add_exclude(self.repo, ".claude/", "vendor/")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def prune(self) -> subprocess.CompletedProcess[str]:
+        return self.bash(CLEAN_SCRIPT, "--root", str(self.ws), "--prune", "--no-fetch", "--no-gh")
+
+
+@unittest.skipUnless(BASH and GIT, "requires bash and git")
+class CleanNestedWorkInsideWorktreeTests(DomainRootCase):
+    """`git worktree remove` ignores ignored content when it judges a worktree clean, so a merged
+    worktree holding another worktree or a clone under an ignored folder would take that work
+    down with it. Such a worktree (and its branch) is protected, for --apply and --prune alike."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        # 1) a merged worktree holding a registered, dirty worktree under its ignored .claude/
+        self.reg_wt = self.ws / "_worktrees" / "Uploadarr-reg"
+        self.factory.branch_worktree(self.repo, "reg", self.reg_wt, merge_into_dev=True)
+        self.nested_wt = self.reg_wt / ".claude" / "worktrees" / "nested"
+        git(self.repo, "worktree", "add", "--quiet", "-b", "nested-work", str(self.nested_wt), "dev")
+        self.nested_file = write(self.nested_wt / "wip.txt", "unsaved\n")
+        # 2) a merged worktree holding a full clone under an ignored folder
+        self.clone_wt = self.ws / "_worktrees" / "Uploadarr-clone"
+        self.factory.branch_worktree(self.repo, "withclone", self.clone_wt, merge_into_dev=True)
+        self.inner = self.clone_wt / "vendor" / "Clone"
+        git(self.base, "clone", "--quiet", str(self.base / "origins" / "Uploadarr.git"), str(self.inner))
+        self.inner_file = write(self.inner / "unpushed.txt", "unpushed work\n")
+        # 3) the control: a plain merged worktree, which is still removable
+        self.plain_wt = self.ws / "_worktrees" / "Uploadarr-plain"
+        self.factory.branch_worktree(self.repo, "plain", self.plain_wt, merge_into_dev=True)
+
+    def branches(self) -> set[str]:
+        out = git(self.repo, "branch", "--format=%(refname:short)").stdout
+        return {ln.strip() for ln in out.splitlines() if ln.strip()}
+
+    def assert_nested_work_intact(self) -> None:
+        for path in (self.reg_wt, self.clone_wt, self.nested_file, self.inner_file, self.inner / ".git"):
+            self.assertTrue(path.exists(), path)
+        listing = git(self.repo, "worktree", "list", "--porcelain").stdout.replace("\\", "/")
+        self.assertIn("/.claude/worktrees/nested", listing)
+        self.assertTrue({"reg", "withclone", "nested-work"} <= self.branches(), self.branches())
+
+    def test_scan_protects_a_worktree_holding_nested_work_and_its_branch(self) -> None:
+        scan = self.scan()
+        self.assertEqual(0, scan.returncode, scan.stdout + scan.stderr)
+        items = parse_items(scan.stdout)
+        for wt_id, br_id in (("wt:Uploadarr:Uploadarr-reg", "br:Uploadarr:reg"),
+                             ("wt:Uploadarr:Uploadarr-clone", "br:Uploadarr:withclone")):
+            with self.subTest(item=wt_id):
+                rec = items[wt_id]
+                self.assertEqual(("protected", "keep"), (rec["state"], rec["action"]), rec)
+                self.assertIn("nested", rec["note"])
+            with self.subTest(item=br_id):
+                rec = items[br_id]
+                self.assertEqual(("protected", "keep"), (rec["state"], rec["action"]), rec)
+        nested = [r for r in items.values() if r["path"].replace("\\", "/").endswith("/.claude/worktrees/nested")]
+        self.assertEqual(1, len(nested), nested)
+        self.assertEqual("keep", nested[0]["action"], nested[0])
+        plain = items["wt:Uploadarr:Uploadarr-plain"]
+        self.assertEqual(("merged", "remove"), (plain["state"], plain["action"]), plain)
+
+    def test_apply_refuses_the_worktrees_and_branches_and_deletes_nothing(self) -> None:
+        scan = self.scan()
+        for item_id in ("wt:Uploadarr:Uploadarr-reg", "wt:Uploadarr:Uploadarr-clone",
+                        "br:Uploadarr:reg", "br:Uploadarr:withclone"):
+            with self.subTest(item=item_id):
+                res = self.apply(item_id, scan=scan)
+                self.assertEqual(3, res.returncode, res.stdout + res.stderr)
+                self.assertIn("protected", res.stderr)
+        self.assert_nested_work_intact()
+
+    def test_plain_merged_worktree_is_still_removed_and_the_nested_work_stays(self) -> None:
+        res = self.apply("wt:Uploadarr:Uploadarr-plain", "br:Uploadarr:plain")
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        self.assertFalse(self.plain_wt.exists())
+        self.assertNotIn("plain", self.branches())
+        self.assert_nested_work_intact()
+
+    def test_prune_removes_the_plain_worktree_only(self) -> None:
+        res = self.prune()
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        self.assertFalse(self.plain_wt.exists())
+        self.assert_nested_work_intact()
+
+
+@unittest.skipUnless(BASH and GIT, "requires bash and git")
+class CleanStrayNestedCheckoutTests(DomainRootCase):
+    """A directory under <repo>/.claude/worktrees/ that git does not know is a remnant only when
+    nothing inside it, at any depth, is a git repository."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.stray_base = self.repo / ".claude" / "worktrees"
+        self.deep = self.stray_base / "leftover"
+        clone2 = self.deep / "sub" / "Clone2"
+        clone2.mkdir(parents=True)
+        git(clone2, "init", "--quiet")
+        write(clone2 / "unpushed.txt", "unpushed work\n")
+        self.topgit = self.stray_base / "topgit"
+        write(self.topgit / ".git", "gitdir: nowhere\n")
+        self.plain = write(self.stray_base / "plain" / "notes.txt").parent
+
+    def test_scan_protects_a_remnant_with_a_clone_below_its_top_level(self) -> None:
+        scan = self.scan()
+        self.assertEqual(0, scan.returncode, scan.stdout + scan.stderr)
+        items = parse_items(scan.stdout)
+        for name in ("leftover", "topgit"):
+            with self.subTest(stray=name):
+                rec = items[f"sw:Uploadarr:.claude/worktrees/{name}"]
+                self.assertEqual(("protected", "keep"), (rec["state"], rec["action"]), rec)
+                self.assertIn("git checkout", rec["note"])
+        plain = items["sw:Uploadarr:.claude/worktrees/plain"]
+        self.assertEqual(("stray", "approve"), (plain["state"], plain["action"]), plain)
+
+    def test_apply_refuses_them_and_still_removes_the_plain_remnant(self) -> None:
+        scan = self.scan()
+        for name in ("leftover", "topgit"):
+            with self.subTest(stray=name):
+                res = self.apply(f"sw:Uploadarr:.claude/worktrees/{name}", scan=scan)
+                self.assertEqual(3, res.returncode, res.stdout + res.stderr)
+        self.assertTrue((self.deep / "sub" / "Clone2" / ".git").exists())
+        self.assertTrue((self.deep / "sub" / "Clone2" / "unpushed.txt").exists())
+        self.assertTrue((self.topgit / ".git").exists())
+        res = self.apply("sw:Uploadarr:.claude/worktrees/plain")
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        self.assertFalse(self.plain.exists())
+        self.assertTrue((self.deep / "sub" / "Clone2" / ".git").exists())
+        self.assertTrue((self.topgit / ".git").exists())
+
+
+@unittest.skipUnless(BASH and GIT, "requires bash and git")
+class CleanDeepCloneAndBareRepoTests(DomainRootCase):
+    """No depth limit on the search for git work, and a bare repository counts as git work."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for rel in ("backup/a/b/c/Clone", "apps/archive/a/b/c/d/e/Clone"):
+            clone = self.ws / rel
+            clone.mkdir(parents=True)
+            git(clone, "init", "--quiet")
+            write(clone / "unpushed.txt", "unpushed work\n")
+        git(self.base, "init", "--bare", "--quiet", str(self.ws / "mirror.git"))
+        git(self.base, "init", "--bare", "--quiet", str(self.ws / "scratch-with-mirror" / "archives" / "m.git"))
+        write(self.ws / "scratch-with-mirror" / "notes.txt")
+        self.plain = write(self.ws / "scratch" / "notes.txt").parent
+        self.protected = {
+            "od:backup": self.ws / "backup" / "a" / "b" / "c" / "Clone" / ".git",
+            "od:apps/archive": self.ws / "apps" / "archive" / "a" / "b" / "c" / "d" / "e" / "Clone" / ".git",
+            "od:mirror.git": self.ws / "mirror.git" / "HEAD",
+            "od:scratch-with-mirror": self.ws / "scratch-with-mirror" / "archives" / "m.git" / "HEAD",
+        }
+
+    def test_scan_protects_deep_clones_and_bare_repositories(self) -> None:
+        scan = self.scan()
+        self.assertEqual(0, scan.returncode, scan.stdout + scan.stderr)
+        items = parse_items(scan.stdout)
+        for item_id in self.protected:
+            with self.subTest(item=item_id):
+                rec = items[item_id]
+                self.assertEqual(("protected", "keep"), (rec["state"], rec["action"]), rec)
+                self.assertIn("1 git checkout", rec["note"])
+        offered = {i for i, rec in items.items() if rec["kind"] == "orphan" and rec["action"] == "approve"}
+        self.assertEqual({"od:scratch"}, offered)
+
+    def test_apply_refuses_each_of_them_and_still_removes_the_plain_folder(self) -> None:
+        scan = self.scan()
+        for item_id in self.protected:
+            with self.subTest(item=item_id):
+                res = self.apply(item_id, scan=scan)
+                self.assertEqual(3, res.returncode, res.stdout + res.stderr)
+        for item_id, marker in self.protected.items():
+            with self.subTest(survives=item_id):
+                self.assertTrue(marker.exists(), marker)
+        res = self.apply("od:scratch")
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        self.assertFalse(self.plain.exists())
+        for item_id, marker in self.protected.items():
+            with self.subTest(survives_after_cleanup=item_id):
+                self.assertTrue(marker.exists(), marker)
+
+
+class CleanScriptShellPortabilityTests(unittest.TestCase):
+    """bash 3.2 (macOS) has no mapfile, and under `set -u` bash < 4.4 aborts on an empty
+    "${array[@]}" -- newer bash cannot show the difference, so check the script text."""
+
+    def code_lines(self) -> list[tuple[int, str]]:
+        return [(i + 1, ln) for i, ln in enumerate(CLEAN_SCRIPT.read_text(encoding="utf-8").splitlines())
+                if not ln.lstrip().startswith("#")]
+
+    def test_no_mapfile_or_readarray(self) -> None:
+        for number, line in self.code_lines():
+            with self.subTest(line=number):
+                self.assertNotRegex(line, r"\b(mapfile|readarray)\b")
+
+    def test_every_expansion_of_the_repo_list_is_behind_a_length_guard(self) -> None:
+        lines = CLEAN_SCRIPT.read_text(encoding="utf-8").splitlines()
+        hits = [i for i, ln in enumerate(lines)
+                if '"${repo_paths[@]}"' in ln and not ln.lstrip().startswith("#")]
+        self.assertTrue(hits)
+        for i in hits:
+            window = "\n".join(lines[max(0, i - 8): i + 1])
+            self.assertIn('"${#repo_paths[@]}" -gt 0', window, f"unguarded expansion at line {i + 1}")
+
+
+# ---------------------------------------------------------------------------
 # sync-workspace.sh
 # ---------------------------------------------------------------------------
 
@@ -722,9 +979,12 @@ class SyncWorkspaceDomainTests(SyncFixture, unittest.TestCase):
         self.base = Path(self._tmp.name)
         self.home = self.base / "home"
         self.home.mkdir()
+        self._links: list[Path] = []
         self.build_sync()
 
     def tearDown(self) -> None:
+        for link in self._links:   # the link itself, before the temp tree is walked
+            remove_dir_link(link)
         self._tmp.cleanup()
 
     def test_in_sync_root_found_by_marker_above_the_clone(self) -> None:
@@ -926,6 +1186,51 @@ class SyncWorkspaceDomainTests(SyncFixture, unittest.TestCase):
             "old desk agent\n",
             (backups[-1] / "cognitivesystems" / ".claude" / "agents" / "old.md").read_text(),
         )
+
+    def test_the_home_directory_is_refused_as_the_root(self) -> None:
+        drifted = write(self.ws / "CLAUDE.md", "hand edit\n")
+        stale = write(self.ws / ".claude" / "agents" / "gamma.md")
+        env = tool_env(self.base, self.ws)   # HOME is the workspace root itself
+        for mode in ("--check", "--force"):
+            with self.subTest(mode=mode):
+                res = run_bash(env, self.script, mode, cwd=self.gh)
+                self.assertEqual(1, res.returncode, res.stdout + res.stderr)
+                self.assertIn("refusing to operate on", res.stderr)
+        self.assertEqual("hand edit\n", drifted.read_text())
+        self.assertTrue(stale.exists())
+        self.assertEqual([], self.backups())
+
+    def assert_link_refused(self, link: Path) -> None:
+        """Turn LINK (a folder of the fixture root) into a link to a copy of itself elsewhere,
+        then prove --check and --force both refuse and neither the root nor the target changes."""
+        write(self.ws / "CLAUDE.md", "hand edit\n")                       # --force would overwrite this
+        write(self.ws / ".claude" / "agents" / "gamma.md", "stale\n")     # ... and delete this
+        outside = self.base / "outside" / "target"
+        shutil.copytree(link, outside)
+        shutil.rmtree(link)   # the fixture's own folder, in this test's temp tree
+        if not make_dir_link(link, outside):
+            self.skipTest("cannot create a directory link on this platform")
+        self._links.append(link)
+        snapshot = {p: p.read_bytes() for p in outside.rglob("*") if p.is_file()}
+        for mode in ("--check", "--force"):
+            with self.subTest(mode=mode):
+                res = self.sync(mode)
+                self.assertEqual(1, res.returncode, res.stdout + res.stderr)
+                self.assertIn("symlinks or junctions", res.stderr)
+                self.assertIn(link.relative_to(self.ws).as_posix(), res.stderr)
+        self.assertEqual("hand edit\n", (self.ws / "CLAUDE.md").read_text())
+        self.assertEqual([], self.backups())
+        self.assertEqual(snapshot, {p: p.read_bytes() for p in outside.rglob("*") if p.is_file()})
+
+    def test_a_linked_root_dot_claude_is_refused(self) -> None:
+        self.assert_link_refused(self.ws / ".claude")
+
+    def test_a_linked_managed_subtree_is_refused(self) -> None:
+        self.assert_link_refused(self.ws / ".claude" / "agents")
+
+    def test_a_linked_domain_folder_is_refused_even_with_no_desk_to_render(self) -> None:
+        self.assertFalse((self.canon / "domains").exists())
+        self.assert_link_refused(self.ws / "apps")
 
 
 # ---------------------------------------------------------------------------
