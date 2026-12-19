@@ -11,13 +11,54 @@ These are the only entities holding real GitHub permissions.
 | Team | Default repo permission | Purpose | State |
 |---|---|---|---|
 | `automationnexus-admins` | admin | Org ownership, billing, ruleset/security-setting changes, final escalation | active |
-| `automationnexus-platform` | maintain | Owns `.github` — reusable workflows, templates, scripts, rulesets, this registry | active |
+| `automationnexus-platform` | maintain | Owns the platform domain — `.github` (reusable workflows, scripts, rulesets, this registry) and the 5 `template-*` repos | active |
 | `automationnexus-security` | triage | Security-sensitive paths org-wide — workflows, permissions, secrets hygiene, denylists | active |
 | `automationnexus-release` | write | Promote/release paths — dispatch triggers, release workflows, tag/version policy | active |
-| `automationnexus-app-maintainers` | write | Application/config source for the versioned app repos and HomeAssistant config | active |
+| `automationnexus-cognitivesystems` | write | Owns the cognitivesystems domain — the live-infrastructure digital twins (`Proxmox_Systems`, `MikroTik_Systems`, `HomeAssistant`) | active |
+| `automationnexus-stackhull` | write | Owns the stackhull domain — the `StackHull` product repo | active |
+| `automationnexus-apps` | write | Owns the apps domain — `Uploadarr`, `Memberarr` and `MediaRefinery` | active |
 
-All five were created and verified live 2026-07-14 (`gh api
-orgs/AutomationNexus/teams`) — see "Resolved" item #10 below.
+The four functional teams (admins, platform, security, release) were created and
+verified live 2026-07-14 (`gh api orgs/AutomationNexus/teams`) — see "Resolved"
+item #10 below. The three domain teams replaced `automationnexus-app-maintainers`
+in the 2026-12 domain re-organisation ("Resolved" item #13) and were verified live
+2026-12-19. The retired `app-maintainers` team is gone from the registry but still
+exists on GitHub until an admin removes it (a human-confirmed admin change).
+
+## Domains
+
+Every repository belongs to exactly one of four domains, and each domain has one
+owning team (`domains:` in `registry.yml`; the validator enforces the
+exactly-one rule and that each repo's `owning_team` equals its domain's).
+
+| Domain | Owning team | Repos | Desk (canonical source) |
+|---|---|---|---|
+| `platform` | `automationnexus-platform` | `.github`, `template-python-docker`, `template-python-pypi`, `template-docker-ha-addon`, `template-infra-main-only`, `template-ha-config` | `workspace/domains/platform/` |
+| `cognitivesystems` | `automationnexus-cognitivesystems` | `Proxmox_Systems`, `MikroTik_Systems`, `HomeAssistant` | `workspace/domains/cognitivesystems/` |
+| `stackhull` | `automationnexus-stackhull` | `StackHull` | `workspace/domains/stackhull/` |
+| `apps` | `automationnexus-apps` | `Uploadarr`, `Memberarr`, `MediaRefinery` | `workspace/domains/apps/` |
+
+"CognitiveSystems" is the infrastructure brand and the id of the
+`cognitivesystems` domain; it is no longer a repo name (the product repo is
+`StackHull`). Domain desk content is not part of this registry change — it ships
+as a separate PR under `workspace/domains/`, and until then the validator warns
+that the desk directories do not exist yet.
+
+Work runs at one of three tiers, and **a session opens at the lowest folder
+containing all the repos it will touch**: the **org desk** (workspace root: the
+org agents and cross-domain work), a **domain desk** (`<root>/<domain>/`:
+coordination across repos inside one domain), or a **repo** session (that repo's
+own team). `CLAUDE.md` cascades up through every folder; `.claude/` does not, so
+each tier loads only its own agents.
+
+### External dependencies
+
+Third-party repositories the org builds on, outside its own control
+(`external_dependencies:` in `registry.yml`):
+
+| Id | Repo | Visibility | Consumed by | What it is |
+|---|---|---|---|---|
+| `arcrunner-image` | `ghostkernel-core/ARCRunner` | public | `platform`, `cognitivesystems` | Builds the runner image that both ARC runner pools use. Maintained in a personal account, not the org. |
 
 ## AI rank chain
 
@@ -64,21 +105,27 @@ and `.claude/` doesn't cascade). The link is a **handoff brief**, produced by
 
 ## Repository × team-policy × sync-role matrix
 
-| Repo | Class | Default branch | Team policy | Sync role | Owning team | State |
-|---|---|---|---|---|---|---|
-| `.github` | meta | `master` | meta-core | canonical-source | automationnexus-platform | active |
-| `CognitiveSystems` | full | `dev` | full-core | consumer | automationnexus-app-maintainers | active |
-| `MediaRefinery` | full | `dev` | full-core | consumer | automationnexus-app-maintainers | active |
-| `Uploadarr` | full | `dev` | full-core | consumer | automationnexus-app-maintainers | active |
-| `Memberarr` | full | `dev` | full-core | consumer | automationnexus-app-maintainers | active |
-| `HomeAssistant` | config-only | `dev` | full-core | consumer | automationnexus-app-maintainers | active |
-| `template-python-docker` | template (A) | `main` | full-core | template-target | automationnexus-platform | active |
-| `template-python-pypi` | template (B) | `main` | full-core | template-target | automationnexus-platform | active |
-| `template-docker-ha-addon` | template (C) | `main` | full-core | template-target | automationnexus-platform | active |
-| `template-infra-main-only` | template (D) | `main` | stub | template-target | automationnexus-platform | active |
-| `template-ha-config` | template (E) | `main` | full-core | template-target | automationnexus-platform | active |
+| Repo | Domain | Class | Default branch | Team policy | Sync role | Owning team | State |
+|---|---|---|---|---|---|---|---|
+| `.github` | platform | meta | `master` | meta-core | canonical-source | automationnexus-platform | active |
+| `template-python-docker` | platform | template (A) | `main` | full-core | template-target | automationnexus-platform | active |
+| `template-python-pypi` | platform | template (B) | `main` | full-core | template-target | automationnexus-platform | active |
+| `template-docker-ha-addon` | platform | template (C) | `main` | full-core | template-target | automationnexus-platform | active |
+| `template-infra-main-only` | platform | template (D) | `main` | stub | template-target | automationnexus-platform | active |
+| `template-ha-config` | platform | template (E) | `main` | full-core | template-target | automationnexus-platform | active |
+| `Proxmox_Systems` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | needs-verification |
+| `MikroTik_Systems` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | active |
+| `HomeAssistant` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | active |
+| `StackHull` | stackhull | full | `main` | full-core | consumer | automationnexus-stackhull | active |
+| `Uploadarr` | apps | full | `dev` | full-core | consumer | automationnexus-apps | active |
+| `Memberarr` | apps | full | `dev` | full-core | consumer | automationnexus-apps | active |
+| `MediaRefinery` | apps | full | `dev` | full-core | consumer | automationnexus-apps | active |
 
-Every row above is active and confirmed live.
+Every row above is active and confirmed live except `Proxmox_Systems`
+(`needs-verification`: created 2026-12-19; still to verify are its first promote,
+which seeds `VERSION` and cuts the first tag, and its deny list against the shared
+baseline). `StackHull` is the one `main`-only app repo: no `dev` branch, so the
+dev→main promote flow does not apply (registered exception `stackhull-main-only`).
 
 ## Repo-core team (every `full-core`/`meta-core` repo)
 
@@ -106,6 +153,7 @@ repo's sibling clone (see "Resolved" #7 below).
 | Current org state / "is something broken?" | `org-inspector` | `/org-status` |
 | Delivery-board snapshot (Status/Repository/at-risk/in-flight counts) | `org-inspector` | `/board-status` |
 | Cross-repo design / multi-repo planning | `chief-architect` | `/dispatch` |
+| Work spanning several repos inside one domain | domain desk (open Claude at `<domain>/`) | direct session; domain desks ship in a follow-up PR, until then `/dispatch` from the root |
 | `.github` platform work (workflows, templates, rulesets, scripts) | `platform-engineer` | direct session in `.github`, or `/dispatch` |
 | Release / promote | `release-manager` | `/promote` (human-confirmed) |
 | Org-wide security review | `security-officer` | `/org-audit` |
@@ -121,10 +169,10 @@ repo's sibling clone (see "Resolved" #7 below).
 1. **`.github` meta-repo team** — `architect` and `security-auditor` are
    present in `.claude/agents/` alongside `workflow-engineer`, `reviewer`,
    `qa-gatekeeper`. Full roster confirmed live 2026-07-14.
-2. **CognitiveSystems** — `CLAUDE.md` routed to a nonexistent `/pr` command.
+2. **StackHull (then named CognitiveSystems)** — `CLAUDE.md` routed to a nonexistent `/pr` command.
    Fixed: pipeline text repointed at the real `/prepush` command, and the
    ambiguous "first four agents" wording replaced with "four core roles".
-   Landed as CognitiveSystems PR #56.
+   Landed as PR #56 in that repo.
 3. **ModelDeck routing table** — the `architect` agent existed locally but
    was missing from the visible subagent/routing table in
    `ModelDeck/CLAUDE.md`. Fixed: added to the routing table and the
@@ -158,7 +206,7 @@ repo's sibling clone (see "Resolved" #7 below).
    routing-table completeness, read-only-role tool grants, and
    `settings.json` branch-protection denies. Full record:
    [`conformance.md`](conformance.md). Result: 7 of 12 repos conformant or
-   a confirmed exception (`.github`, CognitiveSystems, MediaRefinery,
+   a confirmed exception (`.github`, StackHull (then CognitiveSystems), MediaRefinery,
    ModelDeck, Uploadarr, HomeAssistant); the 5 template repos
    were found out of sync with a canonical change (commit `39558a0`,
    2026-07-11) that added the full shared core to groups A/B/C/E and a new
@@ -187,10 +235,11 @@ repo's sibling clone (see "Resolved" #7 below).
     ruleset/security-setting changes (plan Sections 5/6/7), human-confirmed
     2026-07-14.** All 5 org teams created (`automationnexus-admins`,
     `automationnexus-platform`, `automationnexus-security`,
-    `automationnexus-release`, `automationnexus-app-maintainers`) with
+    `automationnexus-release`, `automationnexus-app-maintainers` — the last since
+    replaced by the domain teams, see #13) with
     per-repo permissions assigned per this file's matrix; org-team-based
     `CODEOWNERS` rolled out to every repo (superseding the individual
-    `@t-abraham` fallback CognitiveSystems/HomeAssistant carried, and
+    `@t-abraham` fallback StackHull (then CognitiveSystems)/HomeAssistant carried, and
     MediaRefinery's inert commented-out file). Live ruleset/security changes
     applied across the org — surfaced and closed one genuine gap in the
     process: `.github` itself had zero live branch-protection ruleset and no
@@ -199,8 +248,8 @@ repo's sibling clone (see "Resolved" #7 below).
     (confirmed live: `.github` PR #24 originally reported an empty
     `statusCheckRollup`). Fixed by adding thin `self-ci.yml`/`self-semgrep.yml`
     caller wrappers (following the reusable main-only workflow pattern and
-    `CognitiveSystems`'s semgrep caller) plus a `.yamllint` config (`extends:
-    relaxed`, `line-length.max: 240` — precedent: `CognitiveSystems/.yamllint`)
+    the semgrep caller of the repo then named `CognitiveSystems`) plus a `.yamllint`
+    config (`extends: relaxed`, `line-length.max: 240` — same precedent)
     to accommodate this repo's own pre-existing long lines, then applying
     `protect-master.json` (`.github` PR #25). Applying the new ruleset
     retroactively blocked `.github` PR #24 (its head branch predated
@@ -212,7 +261,7 @@ repo's sibling clone (see "Resolved" #7 below).
     human-confirmed 2026-07-14.** `.github` PR #24 had edited 3 canonical
     shared-core files (`agents/security-auditor.md`, `commands/execute.md`,
     `commands/release.md`) without propagating them downstream.
-    `sync-shared-claude.sh` run against all 5 app repos (CognitiveSystems,
+    `sync-shared-claude.sh` run against all 5 app repos (StackHull (then CognitiveSystems),
     MediaRefinery, ModelDeck, Uploadarr, HomeAssistant) opened one PR per repo,
     each
     touching exactly those 3 files and preserving every repo's own
@@ -224,7 +273,7 @@ repo's sibling clone (see "Resolved" #7 below).
 12. **CODEOWNERS `main`-branch consistency (all 5 app repos),
     human-confirmed 2026-07-14.** Item #10 above landed org-team CODEOWNERS
     on every repo's `dev` branch; `main` had independently drifted per repo
-    (CognitiveSystems/HomeAssistant: stale `* @t-abraham`; MediaRefinery:
+    (StackHull (then CognitiveSystems)/HomeAssistant: stale `* @t-abraham`; MediaRefinery:
     commented-out placeholder; Uploadarr/ModelDeck: missing entirely). The
     originally planned fix — a CODEOWNERS-only PR branched straight from
     `origin/main` — turned out structurally impossible: `ci.yml`'s
@@ -238,12 +287,54 @@ repo's sibling clone (see "Resolved" #7 below).
     (HomeAssistant's caller declares no `bump-type` input at all, unlike the
     other 4 — dispatched with no flags, which the reusable workflow's own
     default silently no-ops there for a repo with no `pyproject.toml`).
-    Version bumps landed as an accepted side effect (CognitiveSystems 0.0.9,
+    Version bumps landed as an accepted side effect (StackHull 0.0.9,
     MediaRefinery 0.0.5, Uploadarr 0.0.8, ModelDeck 0.0.11) with releases
     published. `git show origin/main:.github/CODEOWNERS` confirmed identical
     to each repo's `origin/dev` copy afterward. CODEOWNERS rollout is now
     fully closed on both `dev` and `main` for every repo.
 
+13. **Four-domain re-organisation, 2026-12-19.** `registry.yml` gained
+    `domains:` (platform, cognitivesystems, stackhull, apps), a `domain` field on
+    every repository and a top-level `external_dependencies:`; `schema.json` and
+    `scripts/validate-governance.py` were extended to match (every repo in exactly
+    one domain, domain teams declared, a domain's team equal to its repos' teams).
+    `automationnexus-app-maintainers` was replaced by three domain teams (live team
+    and per-repo grants verified 2026-12-19; CODEOWNERS in HomeAssistant,
+    MikroTik_Systems, MediaRefinery and Uploadarr already name the domain teams).
+    The product repo is now `StackHull` (public, main-only — exception
+    `stackhull-main-only`, and the public-repo hosted-runner exception was extended
+    to it); `Proxmox_Systems` was registered; `LSIOCatalog` and `ProfilarrDatabase`
+    were deleted upstream and the Profilarr mirror-sync exception removed; the ARC
+    runner image's source repo is recorded as an external dependency; and
+    stale "CognitiveSystems as a repo name" text was replaced across the workspace
+    layer and governance docs. Template files and the repo-root `CLAUDE.md` were
+    not touched by that sweep (see "Still open").
+
 ### Still open
 
-Nothing remains open for this rollout.
+Nothing remains open for the 2026-07 rollout above. From the 2026-12 domain
+re-organisation:
+
+- **Domain desks.** `workspace/domains/<id>/` (desk `CLAUDE.md` + `.claude/`) is not
+  written yet; the validator warns until it exists. Separate PR.
+- **Workspace refresh.** `workspace/` changed, so `scripts/sync-workspace.sh`
+  must refresh the workspace-root copy (human-confirmed); the validator reports the
+  drift until then.
+- **Retire `automationnexus-app-maintainers` on GitHub** (admin, human-confirmed).
+- **Memberarr CODEOWNERS** still names `automationnexus-platform`; it should name
+  `automationnexus-apps` like the other apps (Memberarr PR).
+- **StackHull**: no ruleset applied yet and no CODEOWNERS file; its `.claude/` team is
+  local-only until committed by PR after a sensitivity review; its workflows still use
+  the bare `ubuntu-latest` label (convention is `ubuntu-24.04`); its vendored
+  `tokens.shared.css` differs from the canonical file in the header comment only; it
+  pins `auto-merge.yml` by commit SHA rather than `@v1`, so shared-workflow changes
+  reach it only when the pin is bumped.
+- **Proxmox_Systems** needs its first promote and a deny-list check before `active`.
+  `scripts/sync-shared-claude.sh` does not target it yet (both its default `TARGETS`
+  list and its `repo_prefix` map omit it), so shared-core updates are not propagated
+  there until both are extended.
+- **Template bundle text** — `templates/B-python-pypi/CLAUDE.md` and `README.md` still
+  mention `CognitiveSystems` as a repo name. Templates were out of scope here; this
+  needs a `template-steward` pass plus a human-confirmed `scripts/sync-templates.sh`.
+- **`ci-health.yml`** hard-codes a short repo list (`MediaRefinery`, `Uploadarr`,
+  `HomeAssistant`); Memberarr, StackHull and the twins are not swept.

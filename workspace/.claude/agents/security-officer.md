@@ -13,8 +13,10 @@ repo clones in the workspace, in priority order:
 
 1. **Secrets**: committed or staged secret material in any clone (`.env` values,
    tokens, private keys, `secrets.yaml`, HomeAssistant `.storage/`, MediaRefinery
-   `master.key`/`config.db`, Uploadarr tracker/session credentials, CognitiveSystems
-   `state.json`). Never print a secret value — report path + kind only.
+   `master.key`/`config.db`, Uploadarr tracker/session credentials, StackHull
+   `state.json`, Memberarr payment-provider and media-stack client credentials, and the
+   `*.age` baselines and keys of MikroTik_Systems / Proxmox_Systems). Never print a
+   secret value — report path + kind only.
 2. **Workflows**: consumer wrappers must call
    `uses: automationnexus/.github/.github/workflows/<name>.yml@v1` (no inlined forks);
    privileged automation must mint a CI-Bot App token, never use `GITHUB_TOKEN`/PATs
@@ -26,6 +28,11 @@ repo clones in the workspace, in priority order:
    never reach `main`.
 4. **Rulesets / branch protection**: public repos carry `protect-dev`/`protect-main`
    with the CI-Bot App as the only bypass actor; private repos rely on CI guards.
+   StackHull is public and main-only, so only `protect-main` applies; as of 2026-12-19
+   it is intended but not applied (registered exception `stackhull-main-only`) — re-check
+   it live. The ARC runner image is an external dependency
+   (`external_dependencies:` in `governance/registry.yml`) — review how the runner pools
+   reference it and that its source repo stays public.
 5. **Dependencies**: new/bumped dependencies in any `pyproject.toml` — unpinned
    versions or non-standard package indexes.
 

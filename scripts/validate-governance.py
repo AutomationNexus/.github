@@ -153,12 +153,23 @@ def require_keys(obj: dict[str, Any], keys: list[str], area: str, label: str, re
             report.error(area, f"{label} missing required key '{key}'")
 
 
+def is_one_of(value: Any, allowed: Any) -> bool:
+    """Membership test that tolerates YAML values that are not hashable.
+
+    `value in <set|dict>` raises TypeError when `value` is a list or mapping
+    (for example `owning_team: [a, b]`). Every registry value checked against
+    a set of identifiers is a string, so anything else is simply "not one of"
+    and gets reported as a validation error rather than crashing the run.
+    """
+    return isinstance(value, str) and value in allowed
+
+
 def check_top_level(registry: Any, report: Report) -> None:
     if not isinstance(registry, dict):
         report.error("registry", "root of registry.yml must be a mapping")
         raise SystemExit(2)
     required = [
-        "schema_version", "human_teams", "org_agents", "org_commands",
+        "schema_version", "human_teams", "domains", "org_agents", "org_commands",
         "repo_core_team", "repo_core_commands", "repositories",
         "authority_classes", "exceptions",
     ]
@@ -297,24 +308,27 @@ def check_repositories(registry: Any, human_teams: set[str], report: Report) -> 
     repos: dict[str, dict[str, Any]] = {}
     for repo in registry.get("repositories", []):
         name = repo.get("repo")
+        if name is not None and not isinstance(name, str):
+            report.error("repositories", f"repo name {name!r} must be a string")
+            name = None
         require_keys(
             repo,
-            ["repo", "class", "default_branch", "branch_flow", "team_policy", "dev_only_files", "sync_role", "owning_team", "state"],
+            ["repo", "class", "default_branch", "branch_flow", "team_policy", "dev_only_files", "sync_role", "domain", "owning_team", "state"],
             "repositories", str(name or "<unnamed>"), report,
         )
         if name in repos:
             report.error("repositories", f"duplicate repo '{name}'")
         elif name:
             repos[name] = repo
-        if repo.get("state") not in VERIFICATION_STATES:
+        if not is_one_of(repo.get("state"), VERIFICATION_STATES):
             report.error("repositories", f"{name}: invalid state '{repo.get('state')}'")
-        if repo.get("class") not in {"meta", "full", "config-only", "minimal", "template"}:
+        if not is_one_of(repo.get("class"), {"meta", "full", "config-only", "minimal", "template"}):
             report.error("repositories", f"{name}: invalid class '{repo.get('class')}'")
-        if repo.get("team_policy") not in {"meta-core", "full-core", "minimal", "stub"}:
+        if not is_one_of(repo.get("team_policy"), {"meta-core", "full-core", "minimal", "stub"}):
             report.error("repositories", f"{name}: invalid team_policy '{repo.get('team_policy')}'")
-        if repo.get("sync_role") not in {"canonical-source", "consumer", "template-target", "excluded"}:
+        if not is_one_of(repo.get("sync_role"), {"canonical-source", "consumer", "template-target", "excluded"}):
             report.error("repositories", f"{name}: invalid sync_role '{repo.get('sync_role')}'")
-        if repo.get("owning_team") not in human_teams:
+        if not is_one_of(repo.get("owning_team"), human_teams):
             report.error("repositories", f"{name}: owning_team '{repo.get('owning_team')}' is not a known human team")
         if repo.get("state") == "exception" and not repo.get("exception"):
             report.error("repositories", f"{name}: state is 'exception' but no 'exception' block is present")
@@ -331,12 +345,175 @@ def check_exceptions(registry: Any, human_teams: set[str], report: Report) -> No
     for exc in registry.get("exceptions", []):
         exc_id = exc.get("id")
         require_keys(exc, ["id", "description", "owner", "review_trigger"], "exceptions", str(exc_id or "<unnamed>"), report)
-        if exc_id in ids:
+        if exc_id is not None and not isinstance(exc_id, str):
+            report.error("exceptions", f"id {exc_id!r} must be a string")
+        elif exc_id in ids:
             report.error("exceptions", f"duplicate id '{exc_id}'")
         elif exc_id:
             ids.add(exc_id)
-        if exc.get("owner") not in human_teams:
+        if not is_one_of(exc.get("owner"), human_teams):
             report.error("exceptions", f"{exc_id}: owner '{exc.get('owner')}' is not a known human team")
+
+
+# ---------------------------------------------------------------------------
+# Domains and external dependencies
+# ---------------------------------------------------------------------------
+
+DOMAIN_ID_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+EXTERNAL_REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$")
+DESK_PATH_FMT = "workspace/domains/{id}/"
+
+
+def check_domains(
+    registry: Any,
+    human_teams: set[str],
+    repos: dict[str, dict[str, Any]],
+    report: Report,
+    desk_root: Path = REPO_ROOT,
+) -> dict[str, dict[str, Any]]:
+    """Validate the `domains:` section against teams and repositories.
+
+    Invariants: every repository sits in exactly one domain; a domain's
+    owning_team is a declared team and matches the owning_team of each repo
+    it lists; every listed repo exists under `repositories`; each repo's own
+    `domain` field is a string that agrees with the domain that lists it.
+
+    A domain entry without a usable `id` gets one clear error and is then
+    skipped; the repos it lists are exempted from the "not listed" and
+    "domain disagrees" checks so a single bad entry does not cascade.
+    """
+    domains: dict[str, dict[str, Any]] = {}
+    raw = registry.get("domains")
+    if raw is None:
+        return domains  # check_top_level already reported the missing key
+    if not isinstance(raw, list) or not raw:
+        report.error("domains", "'domains' must be a non-empty list")
+        return domains
+
+    listed_in: dict[str, list[str]] = {}  # repo name -> domain ids that list it
+    in_unusable_entry: set[str] = set()  # repos listed by an entry whose id is missing/invalid
+    for index, domain in enumerate(raw):
+        if not isinstance(domain, dict):
+            report.error("domains", f"entry {domain!r} must be a mapping")
+            continue
+        domain_id = domain.get("id")
+        if not (isinstance(domain_id, str) and DOMAIN_ID_RE.match(domain_id)):
+            title = domain.get("title")
+            where = f"'{title}'" if isinstance(title, str) and title else f"#{index + 1}"
+            report.error(
+                "domains",
+                f"entry {where}: id is missing or invalid (must be a string matching {DOMAIN_ID_RE.pattern}), got {domain_id!r}",
+            )
+            listed = domain.get("repos")
+            if isinstance(listed, list):
+                in_unusable_entry.update(name for name in listed if isinstance(name, str))
+            continue
+        label = domain_id
+        require_keys(domain, ["title", "owning_team", "purpose", "repos", "desk"], "domains", label, report)
+        if domain_id in domains:
+            report.error("domains", f"duplicate domain id '{domain_id}'")
+            continue
+        domains[domain_id] = domain
+        if not is_one_of(domain.get("owning_team"), human_teams):
+            report.error("domains", f"{label}: owning_team '{domain.get('owning_team')}' is not a known human team")
+
+        repo_list = domain.get("repos")
+        if not isinstance(repo_list, list) or not repo_list:
+            report.error("domains", f"{label}: repos must be a non-empty list")
+            repo_list = []
+        seen_here: set[str] = set()
+        for repo_name in repo_list:
+            if not isinstance(repo_name, str):
+                report.error("domains", f"{label}: repos entry {repo_name!r} must be a string")
+                continue
+            if repo_name in seen_here:
+                report.error("domains", f"{label}: repo '{repo_name}' is listed twice")
+                continue
+            seen_here.add(repo_name)
+            if repo_name not in repos:
+                report.error("domains", f"{label}: repo '{repo_name}' is not declared under repositories")
+                continue
+            listed_in.setdefault(repo_name, []).append(label)
+            repo_team = repos[repo_name].get("owning_team")
+            if repo_team != domain.get("owning_team"):
+                report.error(
+                    "domains",
+                    f"{label}: repo '{repo_name}' owning_team '{repo_team}' differs from the domain owning_team '{domain.get('owning_team')}'",
+                )
+
+        expected_desk = DESK_PATH_FMT.format(id=domain_id)
+        if domain.get("desk") != expected_desk:
+            report.error("domains", f"{label}: desk must be '{expected_desk}', got {domain.get('desk')!r}")
+        elif not (desk_root / expected_desk).is_dir():
+            report.warn("domains", f"{label}: desk directory {expected_desk} does not exist yet (desk content ships separately)")
+
+    for repo_name, repo in repos.items():
+        if repo_name in in_unusable_entry:
+            continue  # already explained by the single "id is missing or invalid" error
+        owners = listed_in.get(repo_name, [])
+        if not owners:
+            report.error("domains", f"repo '{repo_name}' is not listed under any domain")
+        elif len(owners) > 1:
+            report.error("domains", f"repo '{repo_name}' is listed under more than one domain: {sorted(owners)}")
+        if "domain" not in repo:
+            continue  # check_repositories already reported the missing key
+        declared = repo.get("domain")
+        if not isinstance(declared, str) or not declared:
+            report.error("domains", f"repo '{repo_name}': domain must be a non-empty string naming a declared domain, got {declared!r}")
+        elif declared not in domains:
+            report.error("domains", f"repo '{repo_name}': domain '{declared}' is not a declared domain")
+        elif owners and declared != owners[0]:
+            report.error("domains", f"repo '{repo_name}': domain field '{declared}' disagrees with the domain that lists it ('{owners[0]}')")
+    return domains
+
+
+def check_external_dependencies(
+    registry: Any,
+    human_teams: set[str],
+    domains: dict[str, dict[str, Any]],
+    report: Report,
+) -> None:
+    """Validate the optional `external_dependencies:` section (third-party repos the org consumes)."""
+    raw = registry.get("external_dependencies")
+    if raw is None:
+        return
+    if not isinstance(raw, list):
+        report.error("external_dependencies", "'external_dependencies' must be a list")
+        return
+    ids: set[str] = set()
+    for dep in raw:
+        if not isinstance(dep, dict):
+            report.error("external_dependencies", f"entry {dep!r} must be a mapping")
+            continue
+        dep_id = dep.get("id")
+        label = str(dep_id or "<unnamed>")
+        require_keys(
+            dep,
+            ["id", "repo", "visibility", "maintained_by", "purpose", "consumed_by", "owning_team", "state", "review_trigger"],
+            "external_dependencies", label, report,
+        )
+        if dep_id is not None and not (isinstance(dep_id, str) and dep_id):
+            report.error("external_dependencies", f"id {dep_id!r} must be a non-empty string")
+        elif dep_id in ids:
+            report.error("external_dependencies", f"duplicate id '{dep_id}'")
+        elif dep_id:
+            ids.add(dep_id)
+        repo = dep.get("repo")
+        if repo is not None and not (isinstance(repo, str) and EXTERNAL_REPO_RE.match(repo)):
+            report.error("external_dependencies", f"{label}: repo {repo!r} must look like <account>/<name>")
+        if not is_one_of(dep.get("visibility"), {"public", "private"}):
+            report.error("external_dependencies", f"{label}: visibility must be 'public' or 'private', got {dep.get('visibility')!r}")
+        if not is_one_of(dep.get("state"), VERIFICATION_STATES):
+            report.error("external_dependencies", f"{label}: invalid state '{dep.get('state')}'")
+        if not is_one_of(dep.get("owning_team"), human_teams):
+            report.error("external_dependencies", f"{label}: owning_team '{dep.get('owning_team')}' is not a known human team")
+        consumed_by = dep.get("consumed_by")
+        if not isinstance(consumed_by, list) or not consumed_by:
+            report.error("external_dependencies", f"{label}: consumed_by must be a non-empty list of domain ids")
+        else:
+            for consumer in consumed_by:
+                if not is_one_of(consumer, domains):
+                    report.error("external_dependencies", f"{label}: consumed_by '{consumer}' is not a declared domain")
 
 
 # ---------------------------------------------------------------------------
@@ -369,7 +546,7 @@ def check_agent_files(agent_names: set[str], directory: Path, area: str, report:
         report.error(area, f"registered agent '{name}' has no file in {directory.relative_to(REPO_ROOT)}")
     for name in sorted(unregistered):
         report.warn(area, f"file {on_disk[name].relative_to(REPO_ROOT)} is not registered under any known agent name")
-    for name, path in on_disk.items():
+    for path in on_disk.values():
         frontmatter = parse_frontmatter(path)
         if frontmatter is None:
             report.error(area, f"{path.relative_to(REPO_ROOT)}: missing or unparseable frontmatter")
@@ -389,7 +566,7 @@ def check_command_files(command_names: set[str], directory: Path, area: str, rep
         report.error(area, f"registered command '{name}' has no file in {directory.relative_to(REPO_ROOT)}")
     for name in sorted(unregistered):
         report.warn(area, f"file {on_disk[name].relative_to(REPO_ROOT)} is not registered under any known command name")
-    for name, path in on_disk.items():
+    for path in on_disk.values():
         frontmatter = parse_frontmatter(path)
         if frontmatter is None or "description" not in frontmatter:
             report.error(area, f"{path.relative_to(REPO_ROOT)}: missing frontmatter 'description'")
@@ -875,6 +1052,8 @@ def main() -> int:
     check_authority_classes(registry, report)
     repos = check_repositories(registry, human_teams, report)
     check_exceptions(registry, human_teams, report)
+    domains = check_domains(registry, human_teams, repos, report)
+    check_external_dependencies(registry, human_teams, domains, report)
 
     check_agent_files(set(org_agents), REPO_ROOT / "workspace" / ".claude" / "agents", "workspace-agents", report)
     check_command_files(org_command_names, REPO_ROOT / "workspace" / ".claude" / "commands", "workspace-commands", report)

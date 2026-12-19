@@ -72,12 +72,12 @@ not a nested subagent spawn.
 | Repo | Status | Notes |
 |------|--------|-------|
 | `.github` (this repo) | ✅ merged | [PR #12](https://github.com/AutomationNexus/.github/pull/12). Org `CLAUDE.md`, this doc, per-group `CLAUDE.md`/`.claude/` for all 5 templates, gitignore/dev-only-paths cleanup |
-| `CognitiveSystems` | ✅ merged | [PR #27](https://github.com/AutomationNexus/CognitiveSystems/pull/27). Pilot. 5 agents + 1 new (`security-auditor`), 5 commands, `.claude/settings.json`, full retire |
+| `StackHull` (formerly `CognitiveSystems`) | ✅ merged | [PR #27](https://github.com/AutomationNexus/StackHull/pull/27). Pilot. 5 agents + 1 new (`security-auditor`), 5 commands, `.claude/settings.json`, full retire |
 | `ModelDeck` | ✅ merged | [PR #81](https://github.com/AutomationNexus/ModelDeck/pull/81). Dual-domain (Python service + HA add-on): 6 agents, 8 commands |
 | `MediaRefinery` | ✅ merged | [PR #23](https://github.com/AutomationNexus/MediaRefinery/pull/23). 6 agents, 5 commands. **Found and fixed a real bug**: an unanchored `agents/` rule in `.gitignore` was silently swallowing `.claude/agents/` — anchored to `/agents/` |
 | `Uploadarr` | ✅ merged | [PR #36](https://github.com/AutomationNexus/Uploadarr/pull/36). 6 agents, 5 commands |
 | `HomeAssistant` | ✅ merged | [PR #43](https://github.com/AutomationNexus/HomeAssistant/pull/43). Most complex: 8 agents, 8 commands, full permission denylist. **Found and fixed a real CI-breaking bug**: `tools/check_repo_hygiene.py` hard-failed if `CLAUDE.md`/`.claude/` were tracked at all — fixed and verified |
-| `ARCRunner` | ✅ merged | [PR #10](https://github.com/AutomationNexus/ARCRunner/pull/10). **Main-only exception applied**: `CLAUDE.md`/`.claude/` committed directly on `main`. Minimal surface — only `qa-gatekeeper` (haiku) |
+| `ARCRunner` | ✅ merged (since moved out of the org) | [PR #10](https://github.com/AutomationNexus/ARCRunner/pull/10); the repo now lives in a personal account and is tracked as an external dependency in `governance/registry.yml`. **Main-only exception applied**: `CLAUDE.md`/`.claude/` committed directly on `main`. Minimal surface — only `qa-gatekeeper` (haiku) |
 | `template-python-docker` / `-pypi` / `-docker-ha-addon` / `-infra-main-only` / `-ha-config` | ✅ done | Regenerated via `scripts/sync-templates.sh` (run with Git Bash — WSL's `bash` on PATH doesn't have `gh`) and pushed directly to `main` on all 5 `AutomationNexus/template-*` repos. Stale retired AI-tool files (not deleted by the sync script, a documented limitation) manually removed from all 5 via a separate clone+push. Verified: each repo's `main` has no retired AI-tool paths and has `CLAUDE.md`. |
 
 ## Lessons learned during rollout (check these in every remaining repo)

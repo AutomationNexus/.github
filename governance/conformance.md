@@ -30,7 +30,7 @@ repository was subsequently retired and removed from the live registry.
 | Repo | Class | Team policy | Status | Notes |
 |---|---|---|---|---|
 | `.github` | meta | meta-core | conformant | Full roster (architect, workflow-engineer, reviewer, security-auditor, qa-gatekeeper) present; this audit's own subject. |
-| `CognitiveSystems` | full | full-core | conformant | `/pr` routing defect (PR #56) confirmed fixed live. |
+| `StackHull` (formerly `CognitiveSystems`) | full | full-core | conformant | `/pr` routing defect (PR #56) confirmed fixed live. |
 | `MediaRefinery` | full | full-core | conformant | `domain_agents` registry correction confirmed live. Org-team CODEOWNERS active on `dev` (PR #35) and `main` (2026-07-14 promote). |
 | `ModelDeck` *(historical)* | full | full-core | exception (confirmed) | Retired 2026-11-30 (repository deleted, HAOS add-on discontinued); audit record kept fixed live. |
 | `Uploadarr` | full | full-core | conformant | `domain_agents` registry correction confirmed live. |
@@ -41,6 +41,11 @@ repository was subsequently retired and removed from the live registry.
 | `template-docker-ha-addon` | template (C) | full-core | conformant | Synced live 2026-07-14 (commit `513853a`). Same promotion. `pyproject.toml` presence is correct/expected, unrelated to the sync. |
 | `template-infra-main-only` | template (D) | stub | conformant | Was already correctly synced since 2026-07-11 (commit `d225ea2`); this file's and `registry.yml`'s prior "missing `execute.md`" claims were false, produced by auditing a stale unfetched local clone. Re-verified against `origin/main` directly. `team_policy` correctly stays `stub` -- group D deliberately excludes the `_shared` core. |
 | `template-ha-config` | template (E) | full-core | conformant | Synced live 2026-07-14 (commit `441b80c`). Same promotion. `secrets.yaml`-aware settings.json overlay was already correct, unrelated to the sync. |
+
+This table is the 2026-07 audit snapshot. Repos registered since then (`Memberarr`,
+`MikroTik_Systems`, `Proxmox_Systems`) are in `registry.yml` but have not been re-audited
+here, and `CognitiveSystems` has since been renamed `StackHull`. The repo list and
+domain grouping are canonical in `registry.yml`.
 
 No repo's AI-governance Markdown is classified `permission-limited` in this
 pass -- every check here was a local file read, not a live GitHub API call
@@ -54,12 +59,12 @@ settings -- is tracked separately; see "Still open" in `organogram.md`.)
 - Governance package itself (`governance/registry.yml`, `schema.json`, `README.md`, `organogram.md`, `scripts/validate-governance.py`, `tests/test_governance_scenarios.py`) is the audit's own subject and is internally self-consistent (`python scripts/validate-governance.py` and `python -m unittest tests/test_governance_scenarios.py` both pass as of the last commit on this branch).
 - Status: **conformant**.
 
-## CognitiveSystems
+## StackHull (formerly CognitiveSystems)
 
 - Core roster + domain agents (`service-engineer`, `frontend-engineer`) present, 1:1 match against `CLAUDE.md`'s Subagents table.
 - Commands: `execute`, `prepush`, `qa`, `release`, `service` -- all 5 referenced in `CLAUDE.md`, all resolve. Zero `/pr` references remain (PR #56 fix confirmed live).
 - No read-only-role tool violations. `.claude/settings.json` carries both `dev`/`main` push denies.
-- Non-blocking cleanup item (not a governance defect): a stale git worktree at `CognitiveSystems/.claude/worktrees/agent-a1438d33e65b573e7/CLAUDE.md` still contains the pre-fix `/pr` text -- leftover from a 2026-07-12 session, predates the fix, doesn't affect the live root `CLAUDE.md`. Left untouched per the collision protocol (not this session's work to clean up).
+- Non-blocking cleanup item (not a governance defect): a stale git worktree at `.claude/worktrees/agent-a1438d33e65b573e7/CLAUDE.md` inside the StackHull clone still contains the pre-fix `/pr` text -- leftover from a 2026-07-12 session, predates the fix, doesn't affect the live root `CLAUDE.md`. Left untouched per the collision protocol (not this session's work to clean up).
 - Status: **conformant**.
 
 ## MediaRefinery
@@ -181,9 +186,9 @@ prose edit.
 
 At the time of the original audit above, org-team CODEOWNERS was live on
 every app repo's `dev` branch but had drifted independently on `main`
-(CognitiveSystems/HomeAssistant: stale `* @t-abraham`; MediaRefinery:
+(StackHull/HomeAssistant: stale `* @t-abraham`; MediaRefinery:
 commented-out placeholder -- the "inert" note corrected above; Uploadarr/
-ModelDeck: missing entirely). All 5 app repos (CognitiveSystems,
+ModelDeck: missing entirely). All 5 app repos (StackHull,
 MediaRefinery, Uploadarr, HomeAssistant, ModelDeck) now carry identical
 org-team CODEOWNERS content on `main`, landed via real `bump-type: patch`
 `promote-dev-to-main.yml` dispatches after a direct CODEOWNERS-only PR into

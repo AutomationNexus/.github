@@ -9,8 +9,9 @@ See `.github/workflows/` for reusable templates and `.github/rulesets/` for bran
 | Repo | Type | Branch flow |
 |------|------|-------------|
 | [`.github`](https://github.com/AutomationNexus/.github) | Meta — reusable workflows, templates, scripts, governance | feature → PR → `master` |
-| `CognitiveSystems`, `MediaRefinery`, `Uploadarr` | Application repos (versioned, auto-tagged releases) | feature → PR → `dev` → CI → `main` → release |
-| `HomeAssistant` | Home Assistant configuration (no release versioning) | feature → PR → `dev` → CI → `main` |
+| `StackHull` | The platform product (main-only; formerly named `CognitiveSystems`) | feature → PR → `main`; release PR + tag → publish |
+| `MediaRefinery`, `Uploadarr`, `Memberarr` | Application repos (versioned, auto-tagged releases) | feature → PR → `dev` → CI → `main` → release |
+| `HomeAssistant`, `MikroTik_Systems`, `Proxmox_Systems` | Home Assistant configuration and infrastructure digital twins (tagged from a `VERSION` file) | feature → PR → `dev` → CI → `main` → tag |
 | `template-python-docker`, `template-python-pypi`, `template-docker-ha-addon`, `template-infra-main-only`, `template-ha-config` | Starter templates for new repos in each group | feature → PR → `main` (no `dev`) |
 
 ## Ownership, support, and security
@@ -23,7 +24,9 @@ human GitHub team, not by any individual:
   secrets hygiene, permission denylists.
 - **Release** — promote/release paths: promote-to-main triggers, release workflows,
   version/tag policy.
-- **App maintainers** — application and Home Assistant config source.
+- **Domain teams** — each repo belongs to one of four domains (`platform`,
+  `cognitivesystems`, `stackhull`, `apps`), owned by the matching team. See
+  `governance/organogram.md`.
 - **Admins** — org ownership, billing, and ruleset/security-setting changes.
 
 To report a security issue, open a private security advisory on the relevant repo

@@ -3,9 +3,9 @@
 Canonical source of truth for who — and what — does work across the
 AutomationNexus org, and under what authority.
 
-- **`registry.yml`** — the data. Repositories, AI agents, AI commands, human
-  GitHub teams, ownership, branch models, sync mechanisms, and documented
-  exceptions.
+- **`registry.yml`** — the data. Domains, repositories, AI agents, AI commands,
+  human GitHub teams, ownership, branch models, sync mechanisms, documented
+  exceptions, and the external dependencies the org builds on.
 - **`schema.json`** — the structural contract for `registry.yml`. Documentation
   and (when `jsonschema` happens to be installed) a validation aid;
   `scripts/validate-governance.py`'s hand-rolled checks are authoritative
@@ -47,6 +47,29 @@ enforceable rather than aspirational:
 - **`escalation_target`** — who or what the agent hands unresolved work to.
   Following the chain from any agent always terminates at `human` — there is
   no purely-AI approval loop anywhere in this org.
+
+## Domains
+
+A **domain** is a group of repos that share an owning team and a working context:
+`platform` (`.github` and the 5 templates), `cognitivesystems` (the live-infrastructure
+digital twins), `stackhull` (the product repo) and `apps` (the application repos).
+Every repo sits in exactly one domain. `registry.yml` records this twice, and the
+validator checks that the two agree: the top-level `domains:` list (id, title,
+`owning_team`, `purpose`, `repos`, and the `desk` path `workspace/domains/<id>/`), and
+each repository's own `domain` field. A repo's `owning_team` equals its domain's
+`owning_team`. "CognitiveSystems" names the infrastructure brand and its domain id —
+never a repo.
+
+Domains add a middle tier to the Claude session model. A session opens at the org
+desk (workspace root), a **domain desk** (`<domain>/`), or a repo, and should open at
+the lowest folder containing all the repos it will touch. This is a working-context
+convention; like agents, domains and desks carry no GitHub permissions — the domain's
+owning team in `human_teams` is what holds them.
+
+`external_dependencies:` lists repos the org consumes but does not control (today, the
+public source of the ARC runner image). Each names who maintains it, which domains
+consume it, and a `review_trigger`; none of them is an org repo or a `repositories:`
+entry.
 
 ## Verification states
 
@@ -97,7 +120,7 @@ not a defect to silently fix; it's a signal to check whether the
 - `design-system.md` — the org frontend contract (fixed stack, Radix-only widget policy,
   shared token rules, adoption status). Its data half is `../design/tokens.shared.css`,
   the file every React SPA vendors at `src/styles/tokens.shared.css`.
-- `organogram.md` — rendered hierarchy and repo/team/task matrix.
+- `organogram.md` — rendered hierarchy, domains, and repo/team/task matrix.
 - `../workspace/CLAUDE.md` — org-root operating protocol for a session opened
   at the workspace root.
 - `../templates/_shared/CLAUDE.md.template` — repo-tier risk-track model

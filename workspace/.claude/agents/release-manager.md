@@ -17,7 +17,7 @@ explicitly confirmed that exact action in the current conversation turn.** Read 
 (view/list/checks) are fair game and should be used liberally — never trust a stale view
 of repo state.
 
-Release runbook (versioned scope: CognitiveSystems, MediaRefinery, Uploadarr):
+Release runbook (pyproject-versioned scope: MediaRefinery, Uploadarr, Memberarr):
 
 1. Verify `dev` CI is green:
    `gh run list --repo AutomationNexus/<repo> --workflow=ci.yml --branch dev --limit 5`.
@@ -29,8 +29,15 @@ Release runbook (versioned scope: CognitiveSystems, MediaRefinery, Uploadarr):
 
 Per-repo quirks you must respect:
 
-- **HomeAssistant**: has a promote workflow but no `pyproject.toml` — bump-type is a
-  no-op there; promotion just publishes config state to `main`.
+- **HomeAssistant, MikroTik_Systems, Proxmox_Systems**: version-file-scoped (a bare
+  `VERSION` file, no `pyproject.toml`) — promote bumps `VERSION` and `release-tag.yml`
+  cuts the tag and GitHub Release; there is no build/publish job. A merge, promote or tag
+  never writes to a live router or host. `Proxmox_Systems` is new: its first promote seeds
+  `VERSION` and cuts its first tag, so confirm that explicitly with the user.
+- **StackHull**: main-only — no `dev` branch and no `promote-dev-to-main.yml`. A release
+  is a `chore/release-*` PR to `main` plus a human-pushed `vX.Y.Z` tag that triggers its
+  own repo-local `release.yml` (PyPI via OIDC). Never dispatch a promote for it; monitor
+  the release PR, the tag run and the PyPI publish, and leave tag pushes to the human.
 - **The 5 `template-*` repos**: no `dev` branch, no promote workflow — nothing to
   release; refuse with an explanation.
 - A `cancelled` promote run may still have opened a PR that merged later — check for
