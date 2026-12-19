@@ -101,7 +101,7 @@ The org's React SPAs share one substrate, and it is defined here, not in any con
 repo: `design/tokens.shared.css` (primitive + semantic tokens, vendored by each app at
 `src/styles/tokens.shared.css`) and `governance/design-system.md` (fixed stack, native-first
 / Radix-only-where-needed widget policy, the Playwright+axe gate, adoption status).
-CognitiveSystems is the reference implementation. Change the shared layer by PR to
+StackHull (formerly CognitiveSystems) is the reference implementation. Change the shared layer by PR to
 `master` and have consumers re-vendor it — never patch a vendored copy in place, and never
 add a second widget library or CSS framework to a consumer without amending the contract
 first.
@@ -111,8 +111,34 @@ first.
 `workspace/` is the canonical, versioned source for the AutomationNexus workspace root's
 `CLAUDE.md` + `.claude/` (the "CTO desk": 6 org agents + 9 org commands). The workspace
 root is not a git repo, so `scripts/sync-workspace.sh` copies this layer into place locally;
-`--check` reports drift and `--force` backs up before overwrite. Edit `workspace/` here via
-PR to `master`, never the root copies.
+`--check` reports drift and `--force` backs up before overwrite (or before deleting a **stale**
+file: one under the managed `.claude/` subtrees that `workspace/` no longer ships). Edit
+`workspace/` here via PR to `master`, never the root copies.
+
+The workspace root may be flat (`<root>/<repo>`) or grouped by domain (`<root>/<domain>/<repo>`,
+worktrees in `<root>/_worktrees/`, a `.an-workspace-root` marker file at the root); the three
+scripts that look at it (`sync-workspace.sh`, `clean-workspace.sh`, `validate-governance.py`)
+find the root by that marker (falling back to the clone's parent) and resolve a repo at either
+path, so repos can move into their domain folder one at a time. The four domain folders
+(`platform`, `cognitivesystems`, `stackhull`, `apps`) and `_worktrees/` are expected structure,
+never orphans. A domain folder (or `_worktrees/`) is never accepted as the root itself — not via a
+stray marker inside `platform/`, an explicit `--root`, or a folder whose parent holds the marker —
+in all three scripts. `clean-workspace.sh` never offers a leftover that holds git work at any depth
+(a case-variant or typo'd domain folder, `apps/<group>/<clone>`, `_worktrees/<dir>/<worktree>`,
+`backup/a/b/c/<clone>`, a bare repository such as `mirror.git`): it is reported as protected/keep, and apply
+re-checks. The same rule guards every removal, by `--apply` and `--prune` alike: a merged worktree that
+holds a nested clone, bare repository or another registered worktree (git ignores ignored content when
+it judges a worktree clean, so `git worktree remove` would take it along), and a stray dir under
+`.claude/worktrees/` with a repository anywhere inside, are protected. A symlink or NTFS junction is never
+a leftover: an entry under `<repo>/.claude/worktrees/` that is a link (or a `.claude` / `.claude/worktrees` that is
+one) is reported as `orphan-link`/keep with nothing behind it scanned, and `--apply` refuses a stray whose path
+is a link or not a direct child of that folder, so a link can never get its target deleted. `--prune` looks at a
+worktree again right before removing it (dirty now: kept; only pure line-ending noise is forced), and leaves one
+holding ignored secrets (`.env`, keys) to `--apply`; a decisions file whose `scan_id` cannot be aged is refused.
+`sync-workspace.sh` also refuses
+`/`, a drive root and `$HOME` as the root, and refuses a root where a domain folder, a desk's
+`CLAUDE.md`/`.claude`, or a parent of any managed file is a symlink or an NTFS junction. `workspace/domains/<d>/`
+(a domain desk) renders to `<root>/<d>/` only when that folder already exists.
 
 `scripts/clean-workspace.sh` reclaims the workspace root to its target end state — **repo
 clones + `.claude/` + `CLAUDE.md`**, with pending work surviving as pushed branches inside
@@ -122,7 +148,8 @@ dirs, and orphan scratch/artifact directories and classifies each (merged / acti
 pending / stale / orphan / keep-dirty); `--apply --decisions <file>` removes only the
 exact IDs in a `scan_id`-stamped, human-approved decisions file, after re-scanning and
 comparing per-item fingerprints (state moved → exit 4; refused/failed → exit 5, never
-force-retried); `--verify` asserts the base holds only clones + `.claude` + `CLAUDE.md`.
+force-retried); `--verify` asserts the base holds only clones (flat or under a domain folder)
++ `_worktrees/` + `.claude` + `CLAUDE.md`.
 Uncommitted work is never removed — it is reported and kept. `--prune` is the legacy
 merged-only path (tip is an ancestor of `origin/dev`/`main`/`master`, or `gh` reports a
 MERGED PR for the branch). `/clean-workspace` (org tier) is the only sanctioned path and

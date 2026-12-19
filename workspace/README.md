@@ -18,8 +18,22 @@ copied into place by `scripts/sync-workspace.sh`.
 - The sync script refuses to overwrite drifted root copies without `--force`, and always
   snapshots the previous root copies to `workspace/.backups/<UTC-stamp>/` (gitignored)
   before overwriting — nothing is ever lost.
-- The script is copy-only: it does not delete a root file that was removed from this
-  directory. Handle deletions manually (rare).
+- A file removed from this directory is **stale** at the root: the script reports it
+  (`--check` exits 1) and deletes it on a `--force` run, after the backup above. Only files
+  under the managed `.claude/` subtrees (`agents/`, `commands/`, and any other directory
+  this layer ships) are ever deleted; `settings.local.json`, `worktrees/` and anything
+  outside the managed set are never touched.
+- The root is found by its `.an-workspace-root` marker file (searched upward from the
+  clone, so the clone may live at `platform/.github` or in `_worktrees/`), falling back to
+  the clone's parent for the flat layout. A domain folder (`platform`, `cognitivesystems`,
+  `stackhull`, `apps`) or `_worktrees/` is never accepted as the root, and neither is a
+  directory whose parent holds the marker (so a stray marker inside `platform/` cannot make
+  the platform desk the root). The filesystem root, a drive root and the home directory are
+  refused too, and so is a root where a domain folder, a desk's `CLAUDE.md`/`.claude`, or a
+  parent of any managed file is a symlink or an NTFS junction (a copy or delete through it
+  would land outside the layer). A `domains/<d>/` subtree here renders to
+  `<root>/<d>/` only when that folder already exists at the root; it is never copied to the
+  root itself.
 
 ## What lives here
 
