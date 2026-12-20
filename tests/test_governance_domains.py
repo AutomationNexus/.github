@@ -1,6 +1,6 @@
 """Domain-model checks for governance/registry.yml and scripts/validate-governance.py.
 
-Two groups: assertions about the real, committed registry (the four domains, every
+Two groups: assertions about the real, committed registry (the three domains, every
 repo in exactly one, retired teams/repos gone, no addresses in a public file) and
 synthetic registries that prove each validator failure mode actually fires. Read-only:
 no GitHub call, no branch touched.
@@ -21,7 +21,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 VALIDATOR_PATH = REPO_ROOT / "scripts" / "validate-governance.py"
 REGISTRY_TEXT_PATH = REPO_ROOT / "governance" / "registry.yml"
 
-EXPECTED_DOMAINS = {"platform", "cognitivesystems", "stackhull", "apps"}
+EXPECTED_DOMAINS = {"platform", "cognitivesystems", "apps"}
 
 
 def _load_validator_module() -> Any:
@@ -53,7 +53,7 @@ class RealRegistryDomainTests(unittest.TestCase):
         cls.domains = {d["id"]: d for d in cls.registry["domains"]}
         cls.team_slugs = {t["slug"] for t in cls.registry["human_teams"]}
 
-    def test_four_domains(self) -> None:
+    def test_three_domains(self) -> None:
         self.assertEqual(set(self.domains), EXPECTED_DOMAINS)
 
     def test_every_repo_in_exactly_one_domain(self) -> None:
@@ -80,8 +80,7 @@ class RealRegistryDomainTests(unittest.TestCase):
             {".github", "template-python-docker", "template-python-pypi", "template-docker-ha-addon", "template-ha-config", "template-infra-main-only"},
         )
         self.assertEqual(set(self.domains["cognitivesystems"]["repos"]), {"Proxmox_Systems", "MikroTik_Systems", "HomeAssistant"})
-        self.assertEqual(self.domains["stackhull"]["repos"], ["StackHull"])
-        self.assertEqual(set(self.domains["apps"]["repos"]), {"Uploadarr", "Memberarr", "MediaRefinery"})
+        self.assertEqual(set(self.domains["apps"]["repos"]), {"StackHull", "Uploadarr", "Memberarr", "MediaRefinery"})
 
     def test_validator_domain_checks_report_no_errors(self) -> None:
         report = VALIDATOR.Report()
@@ -102,7 +101,8 @@ class RealRegistryDomainTests(unittest.TestCase):
         self.assertNotIn("CognitiveSystems", self.repos)
         stackhull = self.repos["StackHull"]
         self.assertEqual(stackhull["default_branch"], "main")
-        self.assertEqual(stackhull["domain"], "stackhull")
+        self.assertEqual(stackhull["domain"], "apps")
+        self.assertEqual(stackhull["owning_team"], "automationnexus-apps")
 
     def test_retired_teams_and_repos_are_gone(self) -> None:
         self.assertNotIn("automationnexus-app-maintainers", self.team_slugs)
@@ -112,8 +112,9 @@ class RealRegistryDomainTests(unittest.TestCase):
         self.assertNotIn("profilarr-mirror-sync-push", exception_ids)
 
     def test_domain_teams_exist(self) -> None:
-        for slug in ("automationnexus-cognitivesystems", "automationnexus-stackhull", "automationnexus-apps"):
+        for slug in ("automationnexus-cognitivesystems", "automationnexus-apps"):
             self.assertIn(slug, self.team_slugs)
+        self.assertNotIn("automationnexus-stackhull", self.team_slugs)   # merged into apps 2026-12-20
 
     def test_stackhull_exceptions_recorded(self) -> None:
         by_id = {e["id"]: e for e in self.registry["exceptions"]}

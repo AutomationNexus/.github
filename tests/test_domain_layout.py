@@ -49,7 +49,7 @@ GIT = shutil.which("git")
 
 ORG_URL = "https://github.com/AutomationNexus/.github.git"
 NOW_DATE = "2026-12-06T12:00:00+00:00"
-DOMAINS = ("platform", "cognitivesystems", "stackhull", "apps")
+DOMAINS = ("platform", "cognitivesystems", "apps")
 ITEM_FIELDS = (
     "id", "kind", "repo", "sugg", "path", "state", "action", "branch", "tip", "age",
     "on_remote", "pr_state", "pr_number", "dirty", "ignored", "sensitive", "size", "mtime",
@@ -230,7 +230,7 @@ def org_github_clone(factory: RepoFactory, dest: Path) -> Path:
 
 
 def build_domain_root(ws: Path) -> None:
-    """Marker, root desk, and the four domain desks (CLAUDE.md + .claude/ each)."""
+    """Marker, root desk, and the three domain desks (CLAUDE.md + .claude/ each)."""
     ws.mkdir(parents=True, exist_ok=True)
     write(ws / ".an-workspace-root", "")
     make_desk(ws)
@@ -562,17 +562,21 @@ class CleanApplyDomainLayoutTests(ApplyMixin, unittest.TestCase):
 # clean-workspace.sh: a leftover that holds git checkouts is never offered for removal
 # ---------------------------------------------------------------------------
 
-def build_nested_clone_root(ws: Path) -> None:
+def build_nested_clone_root(ws: Path, *, apps_clone: bool = True) -> None:
     """A root whose leftovers all hide clones one or more levels down, plus two plain scratch
-    folders (the control: those must still be offered). No lower-case apps/ or stackhull/ here,
-    so Apps/ and Stackhull/ can exist on a case-insensitive filesystem too."""
+    folders (the control: those must still be offered). platform/, cognitivesystems/ and
+    _worktrees/ exist here, so apps/ is the one layout folder with no lower-case twin: Apps/ can
+    exist on a case-insensitive filesystem too. With apps_clone=False it holds only a plain file
+    (a case variant with no checkout inside)."""
     ws.mkdir(parents=True, exist_ok=True)
     write(ws / ".an-workspace-root", "")
     make_desk(ws)
     make_desk(ws / "platform")
     make_desk(ws / "cognitivesystems")
-    (ws / "Apps" / "Uploadarr" / ".git").mkdir(parents=True)            # case-variant domain
-    write(ws / "Stackhull" / "notes.txt")                                # case-variant, no clone
+    if apps_clone:
+        (ws / "Apps" / "Uploadarr" / ".git").mkdir(parents=True)        # case-variant domain
+    else:
+        write(ws / "Apps" / "notes.txt")                                 # case-variant, no clone
     (ws / "infra" / "ARCRunner" / ".git").mkdir(parents=True)           # not a domain at all
     (ws / "infra" / "LSIOCatalog" / ".git").mkdir(parents=True)
     (ws / "app" / "Uploadarr" / ".git").mkdir(parents=True)             # typo'd domain
@@ -585,7 +589,6 @@ def build_nested_clone_root(ws: Path) -> None:
 
 PROTECTED_LEFTOVERS = {
     "od:Apps": "1 git checkout",
-    "od:Stackhull": "0 git checkout",
     "od:infra": "2 git checkout",
     "od:app": "1 git checkout",
     "od:cognitivesystems/group": "1 git checkout",
@@ -647,7 +650,7 @@ class CleanNestedCloneScanTests(unittest.TestCase, ToolEnv):
         res = self.bash(CLEAN_SCRIPT, "--root", str(self.ws), "--verify")
         self.assertEqual(1, res.returncode, res.stdout + res.stderr)
         extras = [ln for ln in res.stdout.splitlines() if ln.startswith("@@VERIFY")][0].split("extras=")[1]
-        expected = {"Apps", "Stackhull", "infra", "app", "deep", "scratch",
+        expected = {"Apps", "infra", "app", "deep", "scratch",
                     "cognitivesystems/group", "cognitivesystems/scratch-loose", "_worktrees/mydir"}
         self.assertEqual(expected, set(extras.split(", ")))
 
@@ -705,9 +708,14 @@ class CleanNestedCloneApplyTests(ApplyMixin, unittest.TestCase):
         self.assertTrue((mixed / "notes.txt").exists())
 
     def test_a_case_variant_folder_cannot_be_removed_even_if_it_holds_no_clone(self) -> None:
-        res = self.apply("od:Stackhull")
+        # apps/ is the one layout folder without a lower-case twin in the shared fixture, so the
+        # no-clone case variant needs a root of its own: Apps/ holding only a plain file
+        self.ws = self.base / "ws-noclone"
+        build_nested_clone_root(self.ws, apps_clone=False)
+        org_github_clone(RepoFactory(self.base / "noclone"), self.ws / "platform" / ".github")
+        res = self.apply("od:Apps")
         self.assertEqual(3, res.returncode, res.stdout + res.stderr)
-        self.assertTrue((self.ws / "Stackhull" / "notes.txt").exists())
+        self.assertTrue((self.ws / "Apps" / "notes.txt").exists())
 
 
 # ---------------------------------------------------------------------------
@@ -1426,7 +1434,7 @@ class SyncWorkspaceDomainTests(SyncFixture, unittest.TestCase):
     def test_domain_desk_renders_only_into_an_existing_folder(self) -> None:
         write(self.canon / "domains" / "cognitivesystems" / "CLAUDE.md", "# cs desk\n")
         write(self.canon / "domains" / "cognitivesystems" / ".claude" / "agents" / "desk.md", "desk\n")
-        write(self.canon / "domains" / "stackhull" / "CLAUDE.md", "# sh desk\n")
+        write(self.canon / "domains" / "catalog" / "CLAUDE.md", "# catalog desk\n")
         write(self.canon / "domains" / "apps" / "CLAUDE.md", "# apps desk\n")
         (self.ws / "cognitivesystems").mkdir()
         (self.ws / "apps" / ".git").mkdir()   # a clone that merely shares a domain name
@@ -1438,7 +1446,7 @@ class SyncWorkspaceDomainTests(SyncFixture, unittest.TestCase):
         self.assertEqual(0, res.returncode, res.stdout + res.stderr)
         self.assertEqual("# cs desk\n", (self.ws / "cognitivesystems" / "CLAUDE.md").read_text())
         self.assertTrue((self.ws / "cognitivesystems" / ".claude" / "agents" / "desk.md").is_file())
-        self.assertFalse((self.ws / "stackhull").exists())
+        self.assertFalse((self.ws / "catalog").exists())
         self.assertFalse((self.ws / "apps" / "CLAUDE.md").exists())
         self.assertEqual("# org\n", (self.ws / "CLAUDE.md").read_text())
         self.assertEqual(0, self.sync("--check").returncode)
@@ -1631,7 +1639,7 @@ class ValidatorSyncDriftParityTests(SyncFixture, unittest.TestCase):
 
     def test_stale_and_domain_desk_findings_match_the_sync_script(self) -> None:
         write(self.canon / "domains" / "cognitivesystems" / "CLAUDE.md", "# cs desk\n")
-        write(self.canon / "domains" / "stackhull" / "CLAUDE.md", "# sh desk\n")
+        write(self.canon / "domains" / "catalog" / "CLAUDE.md", "# catalog desk\n")
         (self.ws / "cognitivesystems").mkdir()
         write(self.ws / ".claude" / "agents" / "gamma.md")
         script = self.sync("--check")
@@ -1640,7 +1648,7 @@ class ValidatorSyncDriftParityTests(SyncFixture, unittest.TestCase):
         self.assertIn("stale", findings)
         self.assertIn(".claude/agents/gamma.md", findings)
         self.assertIn("cognitivesystems/CLAUDE.md", findings)
-        self.assertNotIn("stackhull", findings)   # no folder at the root: skipped, not drift
+        self.assertNotIn("catalog", findings)   # no folder at the root: skipped, not drift
         self.assertNotIn("domains/", findings)
         # after the script refreshes the root, the validator agrees it is in sync
         self.assertEqual(0, self.sync("--force").returncode)

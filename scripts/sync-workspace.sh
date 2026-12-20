@@ -15,7 +15,7 @@
 # parent" is no longer the root); without a marker, the parent of this clone (the parent of
 # its domain folder, if it sits in one). Either way the
 # root must hold a clone of AutomationNexus/.github (at .github/ or platform/.github/), and a
-# domain folder (platform, cognitivesystems, stackhull, apps) or _worktrees/ is never the root:
+# domain folder (platform, cognitivesystems, apps) or _worktrees/ is never the root:
 # a stray marker inside platform/ would otherwise make the platform desk the "root" and let a
 # --force run overwrite it. A directory whose parent holds the marker is refused for the same
 # reason. The filesystem root, a drive root and the home directory are refused as well, and so is
@@ -65,13 +65,13 @@ WORKSPACE_ROOT="$(find_marker_root "$(dirname -- "$REPO_DIR")" || true)"
 if [ -z "$WORKSPACE_ROOT" ]; then
   WORKSPACE_ROOT="$(cd "${REPO_DIR}/.." && pwd)"
   case "$(basename "$WORKSPACE_ROOT")" in
-    platform|cognitivesystems|stackhull|apps) WORKSPACE_ROOT="$(cd "${WORKSPACE_ROOT}/.." && pwd)" ;;
+    platform|cognitivesystems|apps) WORKSPACE_ROOT="$(cd "${WORKSPACE_ROOT}/.." && pwd)" ;;
   esac
 fi
 
 # A domain folder is never the root (see the header), whichever way it was picked.
 root_lc="$(basename -- "$WORKSPACE_ROOT" | tr 'A-Z' 'a-z')"
-for n in platform cognitivesystems stackhull apps _worktrees; do
+for n in platform cognitivesystems apps _worktrees; do
   if [ "$root_lc" = "$n" ]; then
     echo "ERROR: refusing ${WORKSPACE_ROOT} as the workspace root: it is a domain folder" >&2
     echo "       (a stray ${ROOT_MARKER} inside it? the marker belongs in the parent). Refusing to touch anything." >&2
@@ -233,7 +233,7 @@ walk_up() { # a path below the root -> note_link on it and on every parent below
     p="${p%/*}"
   done
 }
-for n in platform cognitivesystems stackhull apps; do note_link "${WORKSPACE_ROOT}/${n}"; done
+for n in platform cognitivesystems apps; do note_link "${WORKSPACE_ROOT}/${n}"; done
 walk_up "${WORKSPACE_ROOT}/.claude"
 walk_up "${WORKSPACE_ROOT}/CLAUDE.md"
 if [ "${#ACTIVE_DOMAINS[@]}" -gt 0 ]; then

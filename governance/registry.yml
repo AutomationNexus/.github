@@ -49,24 +49,20 @@ human_teams:
   # Domain teams: each holds write on exactly the repos of its own domain (see
   # `domains:` below). They replace the single app-maintainers team, which is retired in
   # this registry; deleting the live GitHub team is a human-confirmed admin step that
-  # follows this change.
+  # follows this change. (The former automationnexus-stackhull team was retired into
+  # automationnexus-apps on 2026-12-20 when the stackhull domain merged into apps.)
   - slug: automationnexus-cognitivesystems
     purpose: Owns the cognitivesystems domain -- the live-infrastructure digital twins (Proxmox_Systems, MikroTik_Systems, HomeAssistant).
     default_repo_permission: write
     state: active
 
-  - slug: automationnexus-stackhull
-    purpose: Owns the stackhull domain -- the StackHull product repo.
-    default_repo_permission: write
-    state: active
-
   - slug: automationnexus-apps
-    purpose: Owns the apps domain -- the application repos Uploadarr, Memberarr and MediaRefinery.
+    purpose: Owns the apps domain -- StackHull (the product repo) and the application repos Uploadarr, Memberarr and MediaRefinery.
     default_repo_permission: write
     state: active
 
 # -----------------------------------------------------------------------------
-# Domains. The org is one GitHub org split into four domains; every repository
+# Domains. The org is one GitHub org split into three domains; every repository
 # belongs to exactly one (its `domain:` field, mirrored by `repos:` here) and is
 # owned by that domain's team. A domain is also a local folder and a Claude desk:
 #   <workspace-root>/<id>/<Repo>/   the clones
@@ -155,29 +151,17 @@ domains:
         decision_rights: Reports only. Never applies, never opens raw ssh.
         mutation_class: read-only
 
-  - id: stackhull
-    title: StackHull
-    owning_team: automationnexus-stackhull
-    purpose: >
-      The StackHull product (renamed from CognitiveSystems): a public, main-only repo that
-      installs and manages self-hosted apps, and defines the pack contract the app repos ship against.
-    repos:
-      - StackHull
-    desk: workspace/domains/stackhull/
-    desk_agents:
-      - name: pack-integrator
-        model: sonnet
-        role: Checks an app pack against StackHull's pack contract before a pack or schema release, and produces handoffs to the apps domain.
-        decision_rights: Reviews and briefs only; never edits.
-        mutation_class: read-only
-
   - id: apps
     title: Apps
     owning_team: automationnexus-apps
     purpose: >
       The application repos on the org's shared CI, QA-gate, coverage-baseline and
-      design-system stack. Uploadarr and Memberarr also ship as StackHull packs.
+      design-system stack -- Uploadarr, Memberarr and MediaRefinery (Uploadarr and
+      Memberarr ship as StackHull packs) -- and the StackHull product repo itself
+      (public, main-only; defines the pack contract the app repos ship against). The
+      former stackhull domain was merged into apps on 2026-12-20.
     repos:
+      - StackHull
       - Uploadarr
       - Memberarr
       - MediaRefinery
@@ -187,6 +171,11 @@ domains:
         model: sonnet
         role: Routes and coordinates work across the apps domain -- shared CI adoption, coverage baselines, design-token re-vendoring, pack manifests.
         decision_rights: Plans, runs the collision protocol and writes one handoff brief per app repo; read-only.
+        mutation_class: read-only
+      - name: pack-integrator
+        model: sonnet
+        role: Checks an app pack against StackHull's pack contract in docs/app-packs.md before a pack or schema release, and produces one handoff brief per affected app repo in this domain.
+        decision_rights: Reviews and briefs only; never edits.
         mutation_class: read-only
 
 # -----------------------------------------------------------------------------
@@ -443,8 +432,8 @@ repositories:
     domain_agents: [app-engineer, frontend-engineer]
     dev_only_files: false
     sync_role: consumer
-    domain: stackhull
-    owning_team: automationnexus-stackhull
+    domain: apps
+    owning_team: automationnexus-apps
     state: active
     notes: >
       The StackHull product, renamed from the repo previously called CognitiveSystems
@@ -761,7 +750,7 @@ exceptions:
       required" convention plus CI until it lands (applying it needs the repo's pending
       release work to finish first, and each required check must match a current
       workflow name or auto-merge would block).
-    owner: automationnexus-stackhull
+    owner: automationnexus-apps
     review_trigger: >
       StackHull gains a dev branch, starts calling a shared promote/release workflow, or
       stops requiring a human-pushed tag for a release; the protect-main ruleset is
