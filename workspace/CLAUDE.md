@@ -57,7 +57,7 @@ convenience summary; the registry is authoritative if they ever disagree.
 
 ## Domains
 
-The org is organised into four **domains**. Every repo belongs to exactly one;
+The org is organised into three **domains**. Every repo belongs to exactly one;
 the canonical list (with owning team and repos) is `domains:` in
 `governance/registry.yml`, rendered in `governance/organogram.md`.
 
@@ -65,8 +65,7 @@ the canonical list (with owning team and repos) is `domains:` in
 |--------|-------------|-------|
 | `platform` | `automationnexus-platform` | `.github`, the 5 `template-*` repos |
 | `cognitivesystems` | `automationnexus-cognitivesystems` | `Proxmox_Systems`, `MikroTik_Systems`, `HomeAssistant` |
-| `stackhull` | `automationnexus-stackhull` | `StackHull` |
-| `apps` | `automationnexus-apps` | `Uploadarr`, `Memberarr`, `MediaRefinery` |
+| `apps` | `automationnexus-apps` | `StackHull`, `Uploadarr`, `Memberarr`, `MediaRefinery` |
 
 "CognitiveSystems" is the infrastructure **brand** and the id of the
 `cognitivesystems` domain. It is not a repo name — the product repo is

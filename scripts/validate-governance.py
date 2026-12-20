@@ -10,7 +10,7 @@ Usage:
 
 The workspace root (--workspace-root) is found from the `.an-workspace-root` marker file in an
 ancestor of this clone, falling back to the parent of this clone. A domain folder (platform,
-cognitivesystems, stackhull, apps) is never accepted as the root, and neither is a directory
+cognitivesystems, apps) is never accepted as the root, and neither is a directory
 whose parent holds the marker (exit 2). A sibling repo is looked up at <root>/<domain>/<name>
 (target layout, tried first) or <root>/<name> (flat layout) -- whichever holds the clone.
 
@@ -64,7 +64,7 @@ ORGANOGRAM_PATH = GOVERNANCE_DIR / "organogram.md"
 # (<root>/<domain>/<repo>); the move happens one repo at a time, so both must resolve. Keep
 # DOMAIN_DIRS identical to DOMAIN_DIRS in scripts/clean-workspace.sh.
 ROOT_MARKER = ".an-workspace-root"
-DOMAIN_DIRS = ("platform", "cognitivesystems", "stackhull", "apps")
+DOMAIN_DIRS = ("platform", "cognitivesystems", "apps")
 DOMAIN_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 VERIFICATION_STATES = {"active", "desired", "exception", "needs-verification", "permission-limited"}

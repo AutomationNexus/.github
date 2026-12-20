@@ -49,7 +49,7 @@ GIT = shutil.which("git")
 
 ORG_URL = "https://github.com/AutomationNexus/.github.git"
 NOW_DATE = "2026-12-06T12:00:00+00:00"
-DOMAINS = ("platform", "cognitivesystems", "stackhull", "apps")
+DOMAINS = ("platform", "cognitivesystems", "apps")
 ITEM_FIELDS = (
     "id", "kind", "repo", "sugg", "path", "state", "action", "branch", "tip", "age",
     "on_remote", "pr_state", "pr_number", "dirty", "ignored", "sensitive", "size", "mtime",
@@ -230,7 +230,7 @@ def org_github_clone(factory: RepoFactory, dest: Path) -> Path:
 
 
 def build_domain_root(ws: Path) -> None:
-    """Marker, root desk, and the four domain desks (CLAUDE.md + .claude/ each)."""
+    """Marker, root desk, and the three domain desks (CLAUDE.md + .claude/ each)."""
     ws.mkdir(parents=True, exist_ok=True)
     write(ws / ".an-workspace-root", "")
     make_desk(ws)
@@ -1426,7 +1426,7 @@ class SyncWorkspaceDomainTests(SyncFixture, unittest.TestCase):
     def test_domain_desk_renders_only_into_an_existing_folder(self) -> None:
         write(self.canon / "domains" / "cognitivesystems" / "CLAUDE.md", "# cs desk\n")
         write(self.canon / "domains" / "cognitivesystems" / ".claude" / "agents" / "desk.md", "desk\n")
-        write(self.canon / "domains" / "stackhull" / "CLAUDE.md", "# sh desk\n")
+        write(self.canon / "domains" / "catalog" / "CLAUDE.md", "# catalog desk\n")
         write(self.canon / "domains" / "apps" / "CLAUDE.md", "# apps desk\n")
         (self.ws / "cognitivesystems").mkdir()
         (self.ws / "apps" / ".git").mkdir()   # a clone that merely shares a domain name
@@ -1438,7 +1438,7 @@ class SyncWorkspaceDomainTests(SyncFixture, unittest.TestCase):
         self.assertEqual(0, res.returncode, res.stdout + res.stderr)
         self.assertEqual("# cs desk\n", (self.ws / "cognitivesystems" / "CLAUDE.md").read_text())
         self.assertTrue((self.ws / "cognitivesystems" / ".claude" / "agents" / "desk.md").is_file())
-        self.assertFalse((self.ws / "stackhull").exists())
+        self.assertFalse((self.ws / "catalog").exists())
         self.assertFalse((self.ws / "apps" / "CLAUDE.md").exists())
         self.assertEqual("# org\n", (self.ws / "CLAUDE.md").read_text())
         self.assertEqual(0, self.sync("--check").returncode)
@@ -1631,7 +1631,7 @@ class ValidatorSyncDriftParityTests(SyncFixture, unittest.TestCase):
 
     def test_stale_and_domain_desk_findings_match_the_sync_script(self) -> None:
         write(self.canon / "domains" / "cognitivesystems" / "CLAUDE.md", "# cs desk\n")
-        write(self.canon / "domains" / "stackhull" / "CLAUDE.md", "# sh desk\n")
+        write(self.canon / "domains" / "catalog" / "CLAUDE.md", "# catalog desk\n")
         (self.ws / "cognitivesystems").mkdir()
         write(self.ws / ".claude" / "agents" / "gamma.md")
         script = self.sync("--check")
@@ -1640,7 +1640,7 @@ class ValidatorSyncDriftParityTests(SyncFixture, unittest.TestCase):
         self.assertIn("stale", findings)
         self.assertIn(".claude/agents/gamma.md", findings)
         self.assertIn("cognitivesystems/CLAUDE.md", findings)
-        self.assertNotIn("stackhull", findings)   # no folder at the root: skipped, not drift
+        self.assertNotIn("catalog", findings)   # no folder at the root: skipped, not drift
         self.assertNotIn("domains/", findings)
         # after the script refreshes the root, the validator agrees it is in sync
         self.assertEqual(0, self.sync("--force").returncode)

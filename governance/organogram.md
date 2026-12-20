@@ -15,19 +15,21 @@ These are the only entities holding real GitHub permissions.
 | `automationnexus-security` | triage | Security-sensitive paths org-wide — workflows, permissions, secrets hygiene, denylists | active |
 | `automationnexus-release` | write | Promote/release paths — dispatch triggers, release workflows, tag/version policy | active |
 | `automationnexus-cognitivesystems` | write | Owns the cognitivesystems domain — the live-infrastructure digital twins (`Proxmox_Systems`, `MikroTik_Systems`, `HomeAssistant`) | active |
-| `automationnexus-stackhull` | write | Owns the stackhull domain — the `StackHull` product repo | active |
-| `automationnexus-apps` | write | Owns the apps domain — `Uploadarr`, `Memberarr` and `MediaRefinery` | active |
+| `automationnexus-apps` | write | Owns the apps domain — `StackHull`, `Uploadarr`, `Memberarr` and `MediaRefinery` | active |
 
 The four functional teams (admins, platform, security, release) were created and
 verified live 2026-07-14 (`gh api orgs/AutomationNexus/teams`) — see "Resolved"
-item #10 below. The three domain teams replaced `automationnexus-app-maintainers`
+item #10 below. The domain teams replaced `automationnexus-app-maintainers`
 in the 2026-12 domain re-organisation ("Resolved" item #13) and were verified live
-2026-12-19. The retired `app-maintainers` team is gone from the registry but still
-exists on GitHub until an admin removes it (a human-confirmed admin change).
+2026-12-19. The `stackhull` domain merged into `apps` on 2026-12-20 ("Resolved"
+item #15): `automationnexus-apps` owns `StackHull` too, and the
+`automationnexus-stackhull` team is retired from the registry (removed on GitHub
+the same day). The retired `app-maintainers` team is gone from the registry but
+still exists on GitHub until an admin removes it (a human-confirmed admin change).
 
 ## Domains
 
-Every repository belongs to exactly one of four domains, and each domain has one
+Every repository belongs to exactly one of three domains, and each domain has one
 owning team (`domains:` in `registry.yml`; the validator enforces the
 exactly-one rule and that each repo's `owning_team` equals its domain's).
 
@@ -35,8 +37,7 @@ exactly-one rule and that each repo's `owning_team` equals its domain's).
 |---|---|---|---|
 | `platform` | `automationnexus-platform` | `.github`, `template-python-docker`, `template-python-pypi`, `template-docker-ha-addon`, `template-infra-main-only`, `template-ha-config` | `workspace/domains/platform/` |
 | `cognitivesystems` | `automationnexus-cognitivesystems` | `Proxmox_Systems`, `MikroTik_Systems`, `HomeAssistant` | `workspace/domains/cognitivesystems/` |
-| `stackhull` | `automationnexus-stackhull` | `StackHull` | `workspace/domains/stackhull/` |
-| `apps` | `automationnexus-apps` | `Uploadarr`, `Memberarr`, `MediaRefinery` | `workspace/domains/apps/` |
+| `apps` | `automationnexus-apps` | `StackHull`, `Uploadarr`, `Memberarr`, `MediaRefinery` | `workspace/domains/apps/` |
 
 "CognitiveSystems" is the infrastructure brand and the id of the
 `cognitivesystems` domain; it is no longer a repo name (the product repo is
@@ -87,8 +88,7 @@ at `<root>/<domain>/`, never at the org desk — the platform desk carries the
 `.github`-internals roles):
   platform/          platform-engineer (repo-write), template-steward (repo-write)
   cognitivesystems/  infra-lead (read-only), infra-inspector (read-only)
-  stackhull/         pack-integrator (read-only)
-  apps/              apps-lead (read-only)
+  apps/              apps-lead (read-only), pack-integrator (read-only)
 
 Every full/config-only repo (independently, not a child of any org agent):
  .github meta-repo team: architect, workflow-engineer, reviewer,
@@ -127,7 +127,7 @@ and `.claude/` doesn't cascade). The link is a **handoff brief**, produced by
 | `Proxmox_Systems` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | needs-verification |
 | `MikroTik_Systems` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | active |
 | `HomeAssistant` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | active |
-| `StackHull` | stackhull | full | `main` | full-core | consumer | automationnexus-stackhull | active |
+| `StackHull` | apps | full | `main` | full-core | consumer | automationnexus-apps | active |
 | `Uploadarr` | apps | full | `dev` | full-core | consumer | automationnexus-apps | active |
 | `Memberarr` | apps | full | `dev` | full-core | consumer | automationnexus-apps | active |
 | `MediaRefinery` | apps | full | `dev` | full-core | consumer | automationnexus-apps | active |
@@ -330,6 +330,13 @@ repo's sibling clone (see "Resolved" #7 below).
     `schema.json` and `scripts/validate-governance.py` validate desk agents and
     commands (a desk command's owner must be a desk agent on the same desk; desk
     agents and commands may not shadow org ones or repeat across desks).
+15. **`stackhull` domain merged into `apps`, 2026-12-20.** After the repo deletions the
+    `stackhull` domain held one repo (`StackHull`). It is dissolved: `StackHull` is in
+    the `apps` domain under `automationnexus-apps`, its desk agent `pack-integrator`
+    moved to the apps desk (`workspace/domains/apps/.claude/agents/`), and the
+    `automationnexus-stackhull` team is retired in the registry (deleted on GitHub the
+    same day). `StackHull` keeps the `stackhull-main-only` exception and its topic is
+    now `domain-apps`. Three domains remain: `platform`, `cognitivesystems`, `apps`.
 
 ### Still open
 

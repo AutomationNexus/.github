@@ -109,7 +109,7 @@ first.
 ## Org-tier workspace layer (`workspace/`)
 
 `workspace/` is the canonical, versioned source for the AutomationNexus workspace root's
-`CLAUDE.md` + `.claude/` (the "CTO desk": 4 org agents + 6 org commands) and for the four
+`CLAUDE.md` + `.claude/` (the "CTO desk": 4 org agents + 6 org commands) and for the three
 domain desks under `workspace/domains/<id>/` (each a `CLAUDE.md` + `.claude/` with desk
 agents and commands; the platform desk carries `platform-engineer`, `template-steward` and
 `/sync-templates`, `/sync-workspace`, `/clean-workspace`, which load only in a session
@@ -123,8 +123,8 @@ The workspace root may be flat (`<root>/<repo>`) or grouped by domain (`<root>/<
 worktrees in `<root>/_worktrees/`, a `.an-workspace-root` marker file at the root); the three
 scripts that look at it (`sync-workspace.sh`, `clean-workspace.sh`, `validate-governance.py`)
 find the root by that marker (falling back to the clone's parent) and resolve a repo at either
-path, so repos can move into their domain folder one at a time. The four domain folders
-(`platform`, `cognitivesystems`, `stackhull`, `apps`) and `_worktrees/` are expected structure,
+path, so repos can move into their domain folder one at a time. The three domain folders
+(`platform`, `cognitivesystems`, `apps`) and `_worktrees/` are expected structure,
 never orphans. A domain folder (or `_worktrees/`) is never accepted as the root itself — not via a
 stray marker inside `platform/`, an explicit `--root`, or a folder whose parent holds the marker —
 in all three scripts. `clean-workspace.sh` never offers a leftover that holds git work at any depth

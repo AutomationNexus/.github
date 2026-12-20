@@ -24,8 +24,8 @@ human GitHub team, not by any individual:
   secrets hygiene, permission denylists.
 - **Release** — promote/release paths: promote-to-main triggers, release workflows,
   version/tag policy.
-- **Domain teams** — each repo belongs to one of four domains (`platform`,
-  `cognitivesystems`, `stackhull`, `apps`), owned by the matching team. See
+- **Domain teams** — each repo belongs to one of three domains (`platform`,
+  `cognitivesystems`, `apps`), owned by the matching team. See
   `governance/organogram.md`.
 - **Admins** — org ownership, billing, and ruleset/security-setting changes.
 

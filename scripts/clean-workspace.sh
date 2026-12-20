@@ -58,7 +58,7 @@
 #   <domain>/CLAUDE.md, .claude/  the domain desk's layer          (expected, never removable)
 #   _worktrees/<repo>-<purpose>/  the one place a worktree belongs (classified like any worktree)
 #   .an-workspace-root            marker file: how scripts find the root from any clone
-# <domain> is one of platform, cognitivesystems, stackhull, apps. Anything else sitting in
+# <domain> is one of platform, cognitivesystems, apps. Anything else sitting in
 # the root, in a domain folder or in _worktrees/ is a leftover and is reported as an orphan --
 # unless it contains a git repository at ANY depth (a clone or worktree: a .git file or
 # directory; or a bare repository: HEAD + objects/ + refs/): a typo'd or differently-cased domain
@@ -95,10 +95,10 @@ REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ORG="AutomationNexus"
 
 # Expected workspace structure. Keep DOMAIN_DIRS in step with the domains of the org layout
-# (platform, cognitivesystems, stackhull, apps); a registry-driven list can replace it later.
+# (platform, cognitivesystems, apps); a registry-driven list can replace it later.
 ROOT_MARKER=".an-workspace-root"
 WORKTREES_DIR="_worktrees"
-DOMAIN_DIRS=(platform cognitivesystems stackhull apps)
+DOMAIN_DIRS=(platform cognitivesystems apps)
 
 # Root detection: the marker file wins -- the .github clone no longer has to be a direct child
 # of the root (it lives at platform/.github in the domain layout, and a worktree of it lives

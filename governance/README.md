@@ -52,7 +52,7 @@ enforceable rather than aspirational:
 
 A **domain** is a group of repos that share an owning team and a working context:
 `platform` (`.github` and the 5 templates), `cognitivesystems` (the live-infrastructure
-digital twins), `stackhull` (the product repo) and `apps` (the application repos).
+digital twins) and `apps` (the application repos plus `StackHull`, the product repo).
 Every repo sits in exactly one domain. `registry.yml` records this twice, and the
 validator checks that the two agree: the top-level `domains:` list (id, title,
 `owning_team`, `purpose`, `repos`, and the `desk` path `workspace/domains/<id>/`), and

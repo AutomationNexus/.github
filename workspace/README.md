@@ -42,7 +42,7 @@ copied into place by `scripts/sync-workspace.sh`.
   root — `.claude/` does not cascade from parent directories the way `CLAUDE.md` does.
 - `.claude/commands/` — the 6 org commands (`/org-status`, `/board-status`, `/dispatch`,
   `/promote`, `/org-audit`, `/new-repo`).
-- `domains/<id>/` — the four domain desks (a `CLAUDE.md` plus a `.claude/` with desk
+- `domains/<id>/` — the three domain desks (a `CLAUDE.md` plus a `.claude/` with desk
   agents and commands), rendered to `<root>/<id>/` when that folder exists. The
   `.github`-internals roles live on the **platform desk**:
   `domains/platform/.claude/agents/` (platform-engineer, template-steward) and
