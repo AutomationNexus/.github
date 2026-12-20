@@ -48,6 +48,12 @@ Desk agents (this folder's `.claude/agents/`):
 | `platform-engineer` | Implementing changes in `.github`: workflows, `templates/`, `scripts/`, `rulesets/`, `workspace/`. Edits files; PR flow only. |
 | `template-steward` | Keeping `templates/` bundles, the five `template-*` repos and the app repos' shared Claude layer (`templates/_shared/.claude/`) consistent. |
 
+Desk commands (this folder's `.claude/commands/`): `/sync-templates` (template repo sync,
+human-confirmed, owner `template-steward`), `/sync-workspace` (workspace root / desk copy
+refresh, human-confirmed) and `/clean-workspace` (workspace leftover cleanup: scan →
+per-repo consult → exact-list confirmation → apply → verify, human-confirmed) — the last
+two are owned by `platform-engineer`.
+
 `.github` also has its own repo team (`architect`, `reviewer`, `qa-gatekeeper`,
 `security-auditor`, `workflow-engineer`) that loads only in a session opened inside `.github`.
 For a contract-shape change, plan with `architect`, implement with `platform-engineer` or
@@ -117,7 +123,9 @@ secret value: `scripts/bootstrap-repo.sh` reads secrets from the operator's loca
   `scripts/sync-shared-claude.sh` (feature-branch PRs to each repo's protected branch).
 - After editing anything under `workspace/`, **flag that `scripts/sync-workspace.sh` refreshes the
   workspace-root copies** (root desk, and each domain desk folder that exists). It refuses to
-  overwrite drift or delete stale files without `--force`, and backs up first.
+  overwrite drift or delete stale files without `--force`, and backs up first. A file moved
+  down into a desk (for example an agent or command now under `workspace/domains/<id>/.claude/`)
+  is deleted from the root and its former parent by the next `--force` run, after the backup.
 - `scripts/validate-governance.py` must report 0 errors before a governance or workspace PR.
 
 ### Rulesets and security settings

@@ -14,7 +14,7 @@ copied into place by `scripts/sync-workspace.sh`.
 
 - **Never hand-edit the root copies.** Edit here, land the change via feature branch →
   PR → `master`, then run `scripts/sync-workspace.sh` (or `/sync-workspace` from a
-  workspace-root Claude Code session).
+  platform-desk Claude Code session).
 - The sync script refuses to overwrite drifted root copies without `--force`, and always
   snapshots the previous root copies to `workspace/.backups/<UTC-stamp>/` (gitignored)
   before overwriting — nothing is ever lost.
@@ -37,13 +37,19 @@ copied into place by `scripts/sync-workspace.sh`.
 
 ## What lives here
 
-- `.claude/agents/` — the 6 org-tier agents (chief-architect, platform-engineer,
-  release-manager, security-officer, org-inspector, template-steward). These load ONLY
-  in sessions opened at the workspace root — `.claude/` does not cascade from parent
-  directories the way `CLAUDE.md` does.
-- `.claude/commands/` — the org commands (`/org-status`, `/board-status`, `/dispatch`,
-  `/promote`, `/org-audit`, `/sync-templates`, `/sync-workspace`, `/clean-workspace`,
-  `/new-repo`).
+- `.claude/agents/` — the 4 org-tier agents (chief-architect, release-manager,
+  security-officer, org-inspector). These load ONLY in sessions opened at the workspace
+  root — `.claude/` does not cascade from parent directories the way `CLAUDE.md` does.
+- `.claude/commands/` — the 6 org commands (`/org-status`, `/board-status`, `/dispatch`,
+  `/promote`, `/org-audit`, `/new-repo`).
+- `domains/<id>/` — the four domain desks (a `CLAUDE.md` plus a `.claude/` with desk
+  agents and commands), rendered to `<root>/<id>/` when that folder exists. The
+  `.github`-internals roles live on the **platform desk**:
+  `domains/platform/.claude/agents/` (platform-engineer, template-steward) and
+  `domains/platform/.claude/commands/` (`/sync-templates`, `/sync-workspace`,
+  `/clean-workspace`). They load only in a session opened at `platform/`, never at the
+  org desk. Desk agents and commands are registered under `domains:` → `desk_agents:` /
+  `desk_commands:` in `governance/registry.yml`.
 - `.claude/settings.json` — deny-only permission list for root sessions (superset of the
   `templates/_shared` baseline, since a root session can see every clone's secrets).
 

@@ -362,6 +362,91 @@ def check_exceptions(registry: Any, human_teams: set[str], report: Report) -> No
 DOMAIN_ID_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 EXTERNAL_REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$")
 DESK_PATH_FMT = "workspace/domains/{id}/"
+DESK_MODELS = {"haiku", "sonnet", "opus"}
+
+
+def check_desk_agents(
+    domain_id: str,
+    domain: dict[str, Any],
+    org_agents: dict[str, Any],
+    seen: dict[str, str],
+    report: Report,
+) -> dict[str, dict[str, Any]]:
+    """Validate a domain's optional `desk_agents:` list (agents that load only at that desk).
+
+    Returns name -> entry. Names must be unique across every domain and must not shadow an
+    org-tier agent. The file each one names is checked against disk in `main`.
+    """
+    agents: dict[str, dict[str, Any]] = {}
+    raw = domain.get("desk_agents")
+    if raw is None:
+        return agents
+    if not isinstance(raw, list):
+        report.error("domains", f"{domain_id}: desk_agents must be a list")
+        return agents
+    for agent in raw:
+        if not isinstance(agent, dict):
+            report.error("domains", f"{domain_id}: desk_agents entry {agent!r} must be a mapping")
+            continue
+        name = agent.get("name")
+        label = f"{domain_id}/desk_agents/{name or '<unnamed>'}"
+        require_keys(agent, ["name", "model", "role", "mutation_class"], "domains", label, report)
+        if not isinstance(name, str) or not name:
+            report.error("domains", f"{domain_id}: desk_agents entry has no usable name")
+            continue
+        if name in org_agents:
+            report.error("domains", f"{label}: '{name}' is also an org_agents entry; a desk agent name must not shadow an org agent")
+        if name in seen:
+            report.error("domains", f"{label}: agent '{name}' is already registered on the {seen[name]} desk")
+        else:
+            seen[name] = domain_id
+            agents[name] = agent
+        if agent.get("model") not in DESK_MODELS:
+            report.error("domains", f"{label}: invalid model '{agent.get('model')}'")
+        if agent.get("mutation_class") not in AUTHORITY_CLASSES:
+            report.error("domains", f"{label}: invalid mutation_class '{agent.get('mutation_class')}'")
+    return agents
+
+
+def check_desk_commands(
+    domain_id: str,
+    domain: dict[str, Any],
+    desk_agents: dict[str, dict[str, Any]],
+    org_commands: set[str],
+    seen: set[str],
+    report: Report,
+) -> set[str]:
+    """Validate a domain's optional `desk_commands:` list. The owner must be one of that
+    desk's own agents; a command name may not collide with an org command or another desk's."""
+    names: set[str] = set()
+    raw = domain.get("desk_commands")
+    if raw is None:
+        return names
+    if not isinstance(raw, list):
+        report.error("domains", f"{domain_id}: desk_commands must be a list")
+        return names
+    for command in raw:
+        if not isinstance(command, dict):
+            report.error("domains", f"{domain_id}: desk_commands entry {command!r} must be a mapping")
+            continue
+        name = command.get("name")
+        label = f"{domain_id}/desk_commands/{name or '<unnamed>'}"
+        require_keys(command, ["name", "owner", "confirmation_class", "entry_conditions", "outputs"], "domains", label, report)
+        if not isinstance(name, str) or not re.match(r"^/[a-z-]+$", name):
+            report.error("domains", f"{domain_id}: desk_commands entry has an invalid name {name!r}")
+            continue
+        if name in org_commands:
+            report.error("domains", f"{label}: '{name}' is also an org command")
+        elif name in seen:
+            report.error("domains", f"{label}: command '{name}' is already registered on another desk")
+        else:
+            seen.add(name)
+            names.add(name)
+        if command.get("owner") not in desk_agents:
+            report.error("domains", f"{label}: owner '{command.get('owner')}' is not a desk agent of the {domain_id} desk")
+        if command.get("confirmation_class") not in AUTHORITY_CLASSES:
+            report.error("domains", f"{label}: invalid confirmation_class '{command.get('confirmation_class')}'")
+    return names
 
 
 def check_domains(
@@ -370,6 +455,8 @@ def check_domains(
     repos: dict[str, dict[str, Any]],
     report: Report,
     desk_root: Path = REPO_ROOT,
+    org_agents: dict[str, Any] | None = None,
+    org_commands: set[str] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Validate the `domains:` section against teams and repositories.
 
@@ -378,10 +465,19 @@ def check_domains(
     it lists; every listed repo exists under `repositories`; each repo's own
     `domain` field is a string that agrees with the domain that lists it.
 
+    Optional `desk_agents:` / `desk_commands:` register the agents and commands that load
+    only in a session opened at that domain's desk. Their names are unique across desks and
+    never shadow an org agent or org command; a desk command's owner is one of that desk's
+    agents.
+
     A domain entry without a usable `id` gets one clear error and is then
     skipped; the repos it lists are exempted from the "not listed" and
     "domain disagrees" checks so a single bad entry does not cascade.
     """
+    org_agents = org_agents or {}
+    org_commands = org_commands or set()
+    seen_desk_agents: dict[str, str] = {}
+    seen_desk_commands: set[str] = set()
     domains: dict[str, dict[str, Any]] = {}
     raw = registry.get("domains")
     if raw is None:
@@ -446,6 +542,9 @@ def check_domains(
             report.error("domains", f"{label}: desk must be '{expected_desk}', got {domain.get('desk')!r}")
         elif not (desk_root / expected_desk).is_dir():
             report.warn("domains", f"{label}: desk directory {expected_desk} does not exist yet (desk content ships separately)")
+
+        desk_agents = check_desk_agents(domain_id, domain, org_agents, seen_desk_agents, report)
+        check_desk_commands(domain_id, domain, desk_agents, org_commands, seen_desk_commands, report)
 
     for repo_name, repo in repos.items():
         if repo_name in in_unusable_entry:
@@ -1052,7 +1151,7 @@ def main() -> int:
     check_authority_classes(registry, report)
     repos = check_repositories(registry, human_teams, report)
     check_exceptions(registry, human_teams, report)
-    domains = check_domains(registry, human_teams, repos, report)
+    domains = check_domains(registry, human_teams, repos, report, org_agents=org_agents, org_commands=org_command_names)
     check_external_dependencies(registry, human_teams, domains, report)
 
     check_agent_files(set(org_agents), REPO_ROOT / "workspace" / ".claude" / "agents", "workspace-agents", report)
@@ -1060,6 +1159,27 @@ def main() -> int:
     check_agent_files(set(repo_core_team), REPO_ROOT / "templates" / "_shared" / ".claude" / "agents", "shared-core-agents", report, expect_repo_specific_marker=True)
     check_command_files(repo_core_command_names, REPO_ROOT / "templates" / "_shared" / ".claude" / "commands", "shared-core-commands", report)
     check_agent_files(set(repo_core_team) | {"workflow-engineer"}, REPO_ROOT / ".claude" / "agents", "meta-repo-agents", report)
+
+    # Domain desks: agents/commands registered under `domains[].desk_agents` / `desk_commands`
+    # must exist on disk in that desk's .claude/ subtree, and nothing on disk may go unregistered.
+    for domain_id, domain in domains.items():
+        desk_claude = REPO_ROOT / "workspace" / "domains" / domain_id / ".claude"
+        desk_agents = {
+            agent["name"]: agent
+            for agent in (domain.get("desk_agents") or [])
+            if isinstance(agent, dict) and isinstance(agent.get("name"), str)
+        } if isinstance(domain.get("desk_agents"), list) else {}
+        desk_commands = {
+            command["name"]: command
+            for command in (domain.get("desk_commands") or [])
+            if isinstance(command, dict) and isinstance(command.get("name"), str)
+        } if isinstance(domain.get("desk_commands"), list) else {}
+        if desk_agents or (desk_claude / "agents").is_dir():
+            check_agent_files(set(desk_agents), desk_claude / "agents", f"desk-{domain_id}-agents", report)
+            for agent_name, agent in desk_agents.items():
+                check_mutation_class_vs_tools(agent_name, str(agent.get("mutation_class", "")), desk_claude / "agents", f"desk-{domain_id}-agents", report)
+        if desk_commands or (desk_claude / "commands").is_dir():
+            check_command_files(set(desk_commands), desk_claude / "commands", f"desk-{domain_id}-commands", report)
 
     for agent_name, agent in org_agents.items():
         check_mutation_class_vs_tools(agent_name, agent.get("mutation_class", ""), REPO_ROOT / "workspace" / ".claude" / "agents", "workspace-agents", report)

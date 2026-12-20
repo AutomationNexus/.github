@@ -285,8 +285,8 @@ another session should be expected to have read.
 
 The workspace base's target end state is **repo clones (grouped in domain folders) +
 `_worktrees/` + `.claude/` + `CLAUDE.md`** — nothing else. Pending work survives as a pushed branch inside its clone, not as a loose worktree,
-artifact directory, or scratch folder. `/clean-workspace` (human-confirmed,
-`platform-engineer`) is the only path that removes leftovers:
+artifact directory, or scratch folder. `/clean-workspace` (human-confirmed;
+platform-desk command, `platform-engineer`) is the only path that removes leftovers:
 
 - `scripts/clean-workspace.sh --check` (read-only) inventories clones, registered
   worktrees, parked checkouts, stray worktree dirs, and orphan directories, classifying
@@ -303,8 +303,8 @@ artifact directory, or scratch folder. `/clean-workspace` (human-confirmed,
 - The legacy `--prune` (merged-only) path still works; it is also human-confirmed.
 
 Repository agents must not run ad-hoc cleanup of another session's state
-(`git worktree remove`, `git clean`, `rm -rf`, force checkout) — escalate to a workspace-root
-session running `/clean-workspace`.
+(`git worktree remove`, `git clean`, `rm -rf`, force checkout) — escalate to a session opened
+at the platform desk (`platform/`), which runs `/clean-workspace`.
 
 ## CI-Bot GitHub App
 
@@ -357,14 +357,17 @@ This workspace runs a three-tier Claude Code agent organization (see
 "Domains" above for the domain tier):
 
 - **Org tier ("CTO desk")** — a session opened at THIS directory (the
-  workspace root) loads `.claude/agents/` (6 org agents) and
-  `.claude/commands/` (org commands). Use it for cross-domain planning, status
-  sweeps, promote/release orchestration, template/workspace syncs,
-  shared-workflow design in `.github`, and org-wide security audits.
+  workspace root) loads `.claude/agents/` (4 org agents) and
+  `.claude/commands/` (6 org commands). Use it for cross-domain planning, status
+  sweeps, promote/release orchestration, governance, and org-wide security audits.
 - **Domain tier (desks)** — a session opened at `<domain>/` loads that domain
-  desk's `CLAUDE.md` and `.claude/` plus this file. Use it to plan and
-  coordinate work that spans several repos inside one domain; each repo
-  session then implements its own part.
+  desk's `CLAUDE.md` and `.claude/` (desk agents and commands) plus this file.
+  Use it to plan and coordinate work that spans several repos inside one domain;
+  each repo session then implements its own part. The **platform desk**
+  (`platform/`) is where the `.github`-internals roles live: the `platform-engineer`
+  and `template-steward` agents and the `/sync-templates`, `/sync-workspace` and
+  `/clean-workspace` commands load only there (canonical source
+  `workspace/domains/platform/.claude/`).
 - **Repo tier (departments)** — a session opened inside a repo loads only
   that repo's `.claude/` team (domain engineers, QA gate, repo commands).
   Use it for all implementation work on that repo.
@@ -379,18 +382,21 @@ org agents are not.
 | Agent | Model | Role |
 |-------|-------|------|
 | `chief-architect` | sonnet (high effort) | Cross-repo planning + routing; emits per-repo handoff briefs |
-| `platform-engineer` | sonnet | `.github` meta-repo internals: reusable workflows, templates, scripts, rulesets |
 | `release-manager` | sonnet (high effort) | Promote/release orchestration across repos (human-confirmed dispatches only) |
 | `security-officer` | sonnet (high effort) | Org-wide security audits, read-only |
 | `org-inspector` | haiku | Read-only live status sweeps — the "emergency checklist" as an agent |
-| `template-steward` | sonnet | `templates/` bundles ↔ `template-*` repos ↔ app-repo shared layer consistency |
 
 Commands: `/org-status` (status sweep), `/board-status` (delivery-board snapshot),
 `/dispatch` (route a task), `/promote` (dev→main release runbook), `/org-audit`
-(security sweep), `/sync-templates` (template repo sync, human-confirmed), `/sync-workspace`
-(root copy refresh), `/clean-workspace` (reclaim the base to clones + `.claude/` +
-`CLAUDE.md`: scan → per-repo consult → exact-list confirmation → apply → verify,
-human-confirmed), `/new-repo` (guided repo bootstrap).
+(security sweep), `/new-repo` (guided repo bootstrap).
+
+The `.github`-internals roles — agents `platform-engineer` and `template-steward`,
+and commands `/sync-templates` (template repo sync, human-confirmed),
+`/sync-workspace` (root copy refresh) and `/clean-workspace` (reclaim the base to
+clones + `.claude/` + `CLAUDE.md`: scan → per-repo consult → exact-list confirmation →
+apply → verify, human-confirmed) — are **platform-desk** agents and commands (ceiling:
+`repo-write` / `human-confirmation-required`). They load only in a session opened at
+`platform/`; from the root, route to a platform-desk session.
 
 ### Org-root operating protocol
 
@@ -399,11 +405,13 @@ super-repo engineer. Every non-trivial request follows this lifecycle:
 
 1. **Classify and route.** Identify the request type and route it:
    status → `org-inspector` (`/org-status`); delivery-board snapshot → `org-inspector`
-   (`/board-status`); cross-repo design → `chief-architect` (`/dispatch`); `.github`
-   platform work → `platform-engineer`; release/promote → `release-manager`
-   (`/promote`); security → `security-officer` (`/org-audit`); template drift →
-   `template-steward` (`/sync-templates`); workspace leftover cleanup →
-   `platform-engineer` (`/clean-workspace`); new repo → `chief-architect` (`/new-repo`).
+   (`/board-status`); cross-repo design → `chief-architect` (`/dispatch`); release/promote
+   → `release-manager` (`/promote`); security → `security-officer` (`/org-audit`); new repo
+   → `chief-architect` (`/new-repo`). **Platform-desk work** — `.github` internals
+   (`platform-engineer`), template drift (`template-steward`, `/sync-templates`),
+   workspace refresh (`/sync-workspace`) and leftover cleanup (`/clean-workspace`) — is not
+   an org-tier job: emit a handoff to a session opened at `platform/`, where those agents
+   and commands load.
 2. **Refresh state.** Before planning or acting, capture local branch/dirty
    state and live PR/workflow/ruleset state for every affected repo — see
    "Concurrent-agent protocol" above and the "Emergency / doubt checklist"
@@ -545,5 +553,5 @@ separately by `scripts/sync-templates.sh`.
 The root copies of `CLAUDE.md` and `.claude/` are **generated** — canonical
 source: `automationnexus/.github`, `workspace/` directory. Edit there, PR to
 `master`, then run `scripts/sync-workspace.sh` (or `/sync-workspace` from a
-root session). Hand-edits at the root are flagged as drift and only
+platform-desk session). Hand-edits at the root are flagged as drift and only
 overwritten after an automatic timestamped backup.

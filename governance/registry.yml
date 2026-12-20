@@ -94,6 +94,42 @@ domains:
       - template-infra-main-only
       - template-ha-config
     desk: workspace/domains/platform/
+    desk_agents:
+      - name: platform-engineer
+        model: sonnet
+        role: automationnexus/.github internals -- reusable workflows, templates, scripts, rulesets, workspace/.
+        decision_rights: Implements within .github. No cross-repo authority.
+        mutation_class: repo-write
+      - name: template-steward
+        model: sonnet
+        role: templates/ bundles <-> template-* repos <-> app-repo shared Claude layer consistency.
+        decision_rights: >
+          Implements template/shared-core edits. Sync scripts require human confirmation per
+          their own rules regardless of this agent's recommendation.
+        mutation_class: repo-write
+    desk_commands:
+      - name: /sync-templates
+        owner: template-steward
+        confirmation_class: human-confirmation-required
+        entry_conditions: templates/ bundles changed and need to reach the 5 template-* repos.
+        outputs: [sync-report]
+
+      - name: /sync-workspace
+        owner: platform-engineer
+        confirmation_class: human-confirmation-required
+        entry_conditions: workspace/ canonical changed and the workspace root needs refreshing.
+        outputs: [drift-report]
+
+      - name: /clean-workspace
+        owner: platform-engineer
+        confirmation_class: human-confirmation-required
+        entry_conditions: >
+          The workspace base holds anything beyond repo clones + .claude/ + CLAUDE.md (stale
+          worktrees, merged or pending local branches, parked checkouts, orphan scratch/artifact
+          dirs); run after multi-agent sweeps. Flow is scan (--check, read-only) -> one read-only
+          consult per repo -> exact-item-list human approval -> --apply with the signed decisions
+          file -> --verify. --prune is the legacy merged-only path and also requires confirmation.
+        outputs: [scan-inventory, per-repo-classification, approval-record, prune-report, verification-report]
 
   - id: cognitivesystems
     title: CognitiveSystems (infrastructure)
@@ -107,6 +143,17 @@ domains:
       - MikroTik_Systems
       - HomeAssistant
     desk: workspace/domains/cognitivesystems/
+    desk_agents:
+      - name: infra-lead
+        model: sonnet
+        role: Plans cross-twin infrastructure work across Proxmox_Systems, MikroTik_Systems and HomeAssistant -- ordering, blast radius, rollback, one handoff brief per twin.
+        decision_rights: Proposes sequencing and briefs; never applies anything.
+        mutation_class: read-only
+      - name: infra-inspector
+        model: haiku
+        role: Read-only sweep of the three infrastructure twins -- drift, backup and health monitors, open PRs, branch state.
+        decision_rights: Reports only. Never applies, never opens raw ssh.
+        mutation_class: read-only
 
   - id: stackhull
     title: StackHull
@@ -117,6 +164,12 @@ domains:
     repos:
       - StackHull
     desk: workspace/domains/stackhull/
+    desk_agents:
+      - name: pack-integrator
+        model: sonnet
+        role: Checks an app pack against StackHull's pack contract before a pack or schema release, and produces handoffs to the apps domain.
+        decision_rights: Reviews and briefs only; never edits.
+        mutation_class: read-only
 
   - id: apps
     title: Apps
@@ -129,11 +182,19 @@ domains:
       - Memberarr
       - MediaRefinery
     desk: workspace/domains/apps/
+    desk_agents:
+      - name: apps-lead
+        model: sonnet
+        role: Routes and coordinates work across the apps domain -- shared CI adoption, coverage baselines, design-token re-vendoring, pack manifests.
+        decision_rights: Plans, runs the collision protocol and writes one handoff brief per app repo; read-only.
+        mutation_class: read-only
 
 # -----------------------------------------------------------------------------
 # Org-tier AI agents ("CTO desk"). Load ONLY in a Claude Code session opened at the
 # workspace root -- .claude/ does not cascade the way CLAUDE.md does. Canonical
 # source: workspace/.claude/agents/.
+# Platform-only roles (platform-engineer, template-steward) live on the platform desk:
+# see `desk_agents` under domains -> platform, and workspace/domains/platform/.
 # -----------------------------------------------------------------------------
 org_agents:
   - name: chief-architect
@@ -145,15 +206,6 @@ org_agents:
     mutation_class: read-only
     escalation_target: human
     parent: null
-
-  - name: platform-engineer
-    model: sonnet
-    rank: org-lead
-    role: automationnexus/.github internals -- reusable workflows, templates, scripts, rulesets.
-    decision_rights: Implements within .github. No cross-repo authority.
-    mutation_class: repo-write
-    escalation_target: chief-architect
-    parent: chief-architect
 
   - name: release-manager
     model: sonnet
@@ -187,17 +239,9 @@ org_agents:
     escalation_target: chief-architect
     parent: chief-architect
 
-  - name: template-steward
-    model: sonnet
-    rank: org-lead
-    role: templates/ bundles <-> template-* repos <-> app-repo shared Claude layer consistency.
-    decision_rights: >
-      Implements template/shared-core edits. Sync scripts require human confirmation per
-      their own rules regardless of this agent's recommendation.
-    mutation_class: repo-write
-    escalation_target: platform-engineer
-    parent: platform-engineer
-
+# Org-tier commands (load at the workspace root). Commands owned by the platform desk
+# (/sync-templates, /sync-workspace, /clean-workspace) are registered per domain under
+# `desk_commands` and load only in a session opened at that desk's folder.
 org_commands:
   - name: /dispatch
     owner: chief-architect
@@ -229,24 +273,6 @@ org_commands:
     confirmation_class: human-confirmation-required
     entry_conditions: User wants to release/promote a repo, or a promote/release is stuck.
     outputs: [gate-by-gate-status]
-
-  - name: /sync-templates
-    owner: template-steward
-    confirmation_class: human-confirmation-required
-    entry_conditions: templates/ bundles changed and need to reach the 5 template-* repos.
-    outputs: [sync-report]
-
-  - name: /sync-workspace
-    owner: platform-engineer
-    confirmation_class: human-confirmation-required
-    entry_conditions: workspace/ canonical changed and the workspace root needs refreshing.
-    outputs: [drift-report]
-
-  - name: /clean-workspace
-    owner: platform-engineer
-    confirmation_class: human-confirmation-required
-    entry_conditions: The workspace base holds anything beyond repo clones + .claude/ + CLAUDE.md (stale worktrees, merged or pending local branches, parked checkouts, orphan scratch/artifact dirs); run after multi-agent sweeps. Flow is scan (--check, read-only) -> one read-only consult per repo -> exact-item-list human approval -> --apply with the signed decisions file -> --verify. --prune is the legacy merged-only path and also requires confirmation.
-    outputs: [scan-inventory, per-repo-classification, approval-record, prune-report, verification-report]
 
   - name: /new-repo
     owner: chief-architect

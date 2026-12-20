@@ -2,6 +2,9 @@
 description: Refresh the workspace-root CLAUDE.md/.claude from the canonical .github/workspace/.
 ---
 
+Run this in a session opened at the **platform desk** (`platform/`, where this command
+loads); the `.github` clone is `platform/.github`.
+
 1. Run `scripts/sync-workspace.sh --check` (from the `.github` clone, Git Bash) and
    show the drift report.
 2. If drift is reported: the root copies were hand-edited or the canonical source
