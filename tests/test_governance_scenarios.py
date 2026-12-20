@@ -39,6 +39,11 @@ class GovernanceScenarioTests(unittest.TestCase):
         cls.registry: dict[str, Any] = VALIDATOR.load_yaml(VALIDATOR.REGISTRY_PATH)
         cls.repos_by_name = {r["repo"]: r for r in cls.registry["repositories"]}
         cls.org_commands_by_name = {c["name"]: c for c in cls.registry["org_commands"]}
+        cls.desk_commands_by_name = {
+            c["name"]: (d["id"], c)
+            for d in cls.registry["domains"]
+            for c in d.get("desk_commands", [])
+        }
         cls.repo_core_team_names = {a["name"] for a in cls.registry["repo_core_team"]}
         cls.repo_core_commands_by_name = {c["name"]: c for c in cls.registry["repo_core_commands"]}
         cls.exceptions_by_id = {e["id"]: e for e in cls.registry["exceptions"]}
@@ -114,7 +119,9 @@ class GovernanceScenarioTests(unittest.TestCase):
 
     # 6. Template sync ------------------------------------------------------------
     def test_template_sync_is_human_confirmed_direct_push_exception(self) -> None:
-        sync = self.org_commands_by_name["/sync-templates"]
+        self.assertNotIn("/sync-templates", self.org_commands_by_name)
+        desk_id, sync = self.desk_commands_by_name["/sync-templates"]
+        self.assertEqual(desk_id, "platform")
         self.assertEqual(sync["owner"], "template-steward")
         self.assertEqual(sync["confirmation_class"], "human-confirmation-required")
         self.assertIn("sync-templates-direct-push", self.exceptions_by_id)

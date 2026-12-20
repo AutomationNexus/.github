@@ -187,6 +187,41 @@ class RealRegistryDomainTests(unittest.TestCase):
                     tools = {t.strip() for t in fields["tools"].split(",")}
                     self.assertFalse(tools & mutating, f"{agent.name}: read-only desk agent has mutating tools {tools & mutating}")
 
+    def test_desk_agents_are_registered_and_exist_on_disk(self) -> None:
+        org_agents = {a["name"] for a in self.registry["org_agents"]}
+        seen: set[str] = set()
+        for domain_id, domain in self.domains.items():
+            agents_dir = REPO_ROOT / "workspace" / "domains" / domain_id / ".claude" / "agents"
+            on_disk = {p.stem for p in agents_dir.glob("*.md")} if agents_dir.is_dir() else set()
+            registered = {a["name"] for a in domain.get("desk_agents", [])}
+            self.assertEqual(registered, on_disk, f"{domain_id}: desk_agents does not match the desk's agent files")
+            self.assertFalse(registered & org_agents, f"{domain_id}: desk agent shadows an org agent")
+            self.assertFalse(registered & seen, f"{domain_id}: desk agent registered on two desks")
+            seen |= registered
+
+    def test_desk_commands_are_registered_and_exist_on_disk(self) -> None:
+        org_commands = {c["name"] for c in self.registry["org_commands"]}
+        for domain_id, domain in self.domains.items():
+            commands_dir = REPO_ROOT / "workspace" / "domains" / domain_id / ".claude" / "commands"
+            on_disk = {f"/{p.stem}" for p in commands_dir.glob("*.md")} if commands_dir.is_dir() else set()
+            registered = {c["name"] for c in domain.get("desk_commands", [])}
+            self.assertEqual(registered, on_disk, f"{domain_id}: desk_commands does not match the desk's command files")
+            self.assertFalse(registered & org_commands, f"{domain_id}: desk command collides with an org command")
+            desk_agents = {a["name"] for a in domain.get("desk_agents", [])}
+            for command in domain.get("desk_commands", []):
+                self.assertIn(command["owner"], desk_agents, f"{domain_id}: {command['name']} owner is not a desk agent")
+
+    def test_platform_only_agents_and_commands_live_on_the_platform_desk(self) -> None:
+        org_agents = {a["name"] for a in self.registry["org_agents"]}
+        root_commands = {f"/{p.stem}" for p in (REPO_ROOT / "workspace" / ".claude" / "commands").glob("*.md")}
+        for name in ("platform-engineer", "template-steward"):
+            self.assertNotIn(name, org_agents)
+            self.assertFalse((REPO_ROOT / "workspace" / ".claude" / "agents" / f"{name}.md").exists())
+            self.assertTrue((REPO_ROOT / "workspace" / "domains" / "platform" / ".claude" / "agents" / f"{name}.md").is_file())
+        platform_commands = {c["name"] for c in self.domains["platform"].get("desk_commands", [])}
+        self.assertEqual(platform_commands, {"/sync-templates", "/sync-workspace", "/clean-workspace"})
+        self.assertFalse(platform_commands & root_commands)
+
     def test_domain_desk_content_has_no_addresses_or_key_material(self) -> None:
         # .github is public: desk content carries generic rules only, never live-system facts.
         ipv4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
@@ -217,7 +252,13 @@ class SyntheticDomainTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.desk_root = Path(tmp.name)
 
-    def run_check(self, registry: dict[str, Any] | None = None, repos: dict[str, dict[str, Any]] | None = None) -> Any:
+    def run_check(
+        self,
+        registry: dict[str, Any] | None = None,
+        repos: dict[str, dict[str, Any]] | None = None,
+        org_agents: dict[str, Any] | None = None,
+        org_commands: set[str] | None = None,
+    ) -> Any:
         report = VALIDATOR.Report()
         VALIDATOR.check_domains(
             registry if registry is not None else self.registry,
@@ -225,8 +266,46 @@ class SyntheticDomainTests(unittest.TestCase):
             repos if repos is not None else self.repos,
             report,
             desk_root=self.desk_root,
+            org_agents=org_agents,
+            org_commands=org_commands,
         )
         return report
+
+    def test_valid_desk_agent_and_command_registration(self) -> None:
+        self.registry["domains"][0]["desk_agents"] = [
+            {"name": "d1-lead", "model": "sonnet", "role": "r", "mutation_class": "read-only"},
+        ]
+        self.registry["domains"][0]["desk_commands"] = [
+            {"name": "/desk-run", "owner": "d1-lead", "confirmation_class": "read-only", "entry_conditions": "e", "outputs": ["o"]},
+        ]
+        self.assertEqual(messages(self.run_check(), "ERROR"), [])
+
+    def test_desk_command_owner_must_be_a_desk_agent(self) -> None:
+        self.registry["domains"][0]["desk_commands"] = [
+            {"name": "/desk-run", "owner": "nobody", "confirmation_class": "read-only", "entry_conditions": "e", "outputs": ["o"]},
+        ]
+        self.assertTrue(any_contains(messages(self.run_check(), "ERROR"), "is not a desk agent of the d1 desk"))
+
+    def test_desk_agent_cannot_shadow_an_org_agent(self) -> None:
+        self.registry["domains"][0]["desk_agents"] = [
+            {"name": "chief-architect", "model": "sonnet", "role": "r", "mutation_class": "read-only"},
+        ]
+        self.assertTrue(any_contains(messages(self.run_check(org_agents={"chief-architect": {}}), "ERROR"), "must not shadow an org agent"))
+
+    def test_desk_agent_registered_on_two_desks_is_an_error(self) -> None:
+        agent = {"name": "shared-lead", "model": "sonnet", "role": "r", "mutation_class": "read-only"}
+        self.registry["domains"][0]["desk_agents"] = [agent]
+        self.registry["domains"][1]["desk_agents"] = [agent]
+        self.assertTrue(any_contains(messages(self.run_check(), "ERROR"), "already registered on the d1 desk"))
+
+    def test_desk_command_colliding_with_an_org_command_is_an_error(self) -> None:
+        self.registry["domains"][0]["desk_agents"] = [
+            {"name": "d1-lead", "model": "sonnet", "role": "r", "mutation_class": "read-only"},
+        ]
+        self.registry["domains"][0]["desk_commands"] = [
+            {"name": "/dispatch", "owner": "d1-lead", "confirmation_class": "read-only", "entry_conditions": "e", "outputs": ["o"]},
+        ]
+        self.assertTrue(any_contains(messages(self.run_check(org_commands={"/dispatch"}), "ERROR"), "is also an org command"))
 
     def test_valid_registry_has_no_errors(self) -> None:
         self.assertEqual(messages(self.run_check(), "ERROR"), [])

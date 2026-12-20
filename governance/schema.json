@@ -32,6 +32,32 @@
         "review_trigger": {"type": "string", "minLength": 1}
       },
       "additionalProperties": false
+    },
+    "desk_agent": {
+      "type": "object",
+      "required": ["name", "model", "role", "mutation_class"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "model": {"type": "string", "enum": ["haiku", "sonnet", "opus"]},
+        "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"]},
+        "role": {"type": "string", "minLength": 1},
+        "decision_rights": {"type": "string", "minLength": 1},
+        "mutation_class": {"$ref": "#/$defs/mutation_class"}
+      },
+      "additionalProperties": false
+    },
+    "desk_command": {
+      "type": "object",
+      "required": ["name", "owner", "confirmation_class", "entry_conditions", "outputs"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^/[a-z-]+$"},
+        "owner": {"type": "string", "minLength": 1},
+        "confirmation_class": {"$ref": "#/$defs/confirmation_class"},
+        "entry_conditions": {"type": "string", "minLength": 1},
+        "outputs": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "handoff_handback": {"type": "string", "enum": ["required"]}
+      },
+      "additionalProperties": false
     }
   },
   "properties": {
@@ -65,7 +91,9 @@
           "owning_team": {"type": "string", "pattern": "^automationnexus-[a-z-]+$"},
           "purpose": {"type": "string", "minLength": 1},
           "repos": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "uniqueItems": true},
-          "desk": {"type": "string", "pattern": "^workspace/domains/[a-z][a-z0-9-]*/$"}
+          "desk": {"type": "string", "pattern": "^workspace/domains/[a-z][a-z0-9-]*/$"},
+          "desk_agents": {"type": "array", "items": {"$ref": "#/$defs/desk_agent"}},
+          "desk_commands": {"type": "array", "items": {"$ref": "#/$defs/desk_command"}}
         },
         "additionalProperties": false
       }

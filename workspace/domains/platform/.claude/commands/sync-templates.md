@@ -3,6 +3,9 @@ description: Sync templates/ bundles to the 5 template-* repos (direct push — 
 argument-hint: [group letters, e.g. A C]
 ---
 
+Run this in a session opened at the **platform desk** (`platform/`, where this command
+and `template-steward` load); the `.github` clone is `platform/.github`.
+
 Dispatch `template-steward` to sync template groups: $ARGUMENTS (default: all 5).
 
 Procedure it must follow, in order:

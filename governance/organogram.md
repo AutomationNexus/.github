@@ -74,29 +74,40 @@ at a human operator.
              chief-architect                    security-officer
            (org-lead, read-only)             (org-lead, read-only)
                     |
-      -----------------------------------------
-      |               |                |               |
-platform-engineer  release-manager  template-steward  org-inspector
- (org-lead,         (org-lead,        (org-lead,        (org-operational,
-  repo-write)        cross-repo-write, repo-write)       read-only)
-                      confirmation-
-                      required)
-      |
-      v
- .github meta-repo team (architect, workflow-engineer, reviewer,
- security-auditor, qa-gatekeeper — full roster present)
+              ------------------
+              |                |
+        release-manager   org-inspector
+       (org-lead,         (org-operational,
+        cross-repo-write,  read-only)
+        confirmation-
+        required)
+
+Domain desk agents (`desk_agents:` in the registry; load only in a session opened
+at `<root>/<domain>/`, never at the org desk — the platform desk carries the
+`.github`-internals roles):
+  platform/          platform-engineer (repo-write), template-steward (repo-write)
+  cognitivesystems/  infra-lead (read-only), infra-inspector (read-only)
+  stackhull/         pack-integrator (read-only)
+  apps/              apps-lead (read-only)
 
 Every full/config-only repo (independently, not a child of any org agent):
+ .github meta-repo team: architect, workflow-engineer, reviewer,
+   security-auditor, qa-gatekeeper (full roster present)
  architect -> {domain engineers} -> reviewer -> security-auditor -> qa-gatekeeper
  (repo-core team, read-only except domain engineers which are repo-write)
 ```
 
-`platform-engineer`, `release-manager`, and `template-steward` all escalate to
-`chief-architect`, except `template-steward` which escalates to
-`platform-engineer` first (template propagation is a `.github` platform
-concern before it's a cross-repo one). `org-inspector` escalates to
-`chief-architect`. `chief-architect` and `security-officer` escalate directly
-to the human operator — no AI node is their parent.
+`release-manager` escalates to `chief-architect`, and `org-inspector` also
+escalates to `chief-architect`. `chief-architect` and `security-officer`
+escalate directly to the human operator — no AI node is their parent.
+
+`platform-engineer` and `template-steward` are **platform-desk** agents
+(`domains:` → `platform` → `desk_agents`): a session opened at `platform/`
+loads them alongside the org `CLAUDE.md`. They keep their escalation targets
+(`template-steward` → `platform-engineer` → `chief-architect`). The desk's
+commands — `/sync-templates`, `/sync-workspace`, `/clean-workspace` — are
+registered as `desk_commands` and load only in that session; a root session
+routes that work to the platform desk instead of running it itself.
 
 Repo-core teams are **not** children of any org agent in the runtime sense —
 org agents cannot spawn repo-tier agents (subagents cannot spawn subagents,
@@ -146,20 +157,20 @@ a `.claude/agents/*.md` file the way `domain_agents`/`extra_qa_gates` are).
 `domain_agents` + `extra_qa_gates` against what's actually on disk in that
 repo's sibling clone (see "Resolved" #7 below).
 
-## Task routing (org-tier)
+## Task routing (org desk and platform desk)
 
 | Task type | Route to | Command |
 |---|---|---|
 | Current org state / "is something broken?" | `org-inspector` | `/org-status` |
 | Delivery-board snapshot (Status/Repository/at-risk/in-flight counts) | `org-inspector` | `/board-status` |
 | Cross-repo design / multi-repo planning | `chief-architect` | `/dispatch` |
-| Work spanning several repos inside one domain | domain desk (open Claude at `<domain>/`) | direct session; domain desks ship in a follow-up PR, until then `/dispatch` from the root |
-| `.github` platform work (workflows, templates, rulesets, scripts) | `platform-engineer` | direct session in `.github`, or `/dispatch` |
+| Work spanning several repos inside one domain | domain desk (open Claude at `<domain>/`) | direct session |
+| `.github` platform work (workflows, templates, rulesets, scripts) | platform desk (`platform-engineer`) | open Claude at `<root>/platform/` (from the root: `/dispatch`) |
 | Release / promote | `release-manager` | `/promote` (human-confirmed) |
 | Org-wide security review | `security-officer` | `/org-audit` |
-| Template ↔ app-repo shared-layer drift | `template-steward` | `/sync-templates` (human-confirmed) |
-| Workspace root refresh | `platform-engineer` | `/sync-workspace` (human-confirmed) |
-| Workspace leftover cleanup | `platform-engineer` | `/clean-workspace` (human-confirmed) |
+| Template ↔ app-repo shared-layer drift | platform desk (`template-steward`) | open Claude at `<root>/platform/`, then `/sync-templates` (human-confirmed) |
+| Workspace root refresh | platform desk (`platform-engineer`) | open Claude at `<root>/platform/`, then `/sync-workspace` (human-confirmed) |
+| Workspace leftover cleanup | platform desk (`platform-engineer`) | open Claude at `<root>/platform/`, then `/clean-workspace` (human-confirmed) |
 | New repo | `chief-architect` | `/new-repo` (human-confirmed) |
 
 ## Open items
@@ -309,14 +320,26 @@ repo's sibling clone (see "Resolved" #7 below).
     stale "CognitiveSystems as a repo name" text was replaced across the workspace
     layer and governance docs. Template files and the repo-root `CLAUDE.md` were
     not touched by that sweep (see "Still open").
+14. **Platform-desk roles moved off the org desk, 2026-12-20.** The
+    `.github`-internals agents `platform-engineer` and `template-steward`, and the
+    commands `/sync-templates`, `/sync-workspace` and `/clean-workspace`, are now
+    **platform-desk** entries (`domains:` → `platform` → `desk_agents` /
+    `desk_commands` in `registry.yml`; canonical files under
+    `workspace/domains/platform/.claude/`). They no longer render into the
+    workspace root's `.claude/`; a session opened at `platform/` loads them.
+    `schema.json` and `scripts/validate-governance.py` validate desk agents and
+    commands (a desk command's owner must be a desk agent on the same desk; desk
+    agents and commands may not shadow org ones or repeat across desks).
 
 ### Still open
 
 Nothing remains open for the 2026-07 rollout above. From the 2026-12 domain
 re-organisation:
 
-- **Domain desks.** `workspace/domains/<id>/` (desk `CLAUDE.md` + `.claude/`) is not
-  written yet; the validator warns until it exists. Separate PR.
+- **Domain desks.** Shipped under `workspace/domains/<id>/` (desk `CLAUDE.md` +
+  `.claude/`, rendered to `<root>/<id>/` by `scripts/sync-workspace.sh` when the
+  folder exists) and registered in `registry.yml` (`domains:` → `desk_agents:` /
+  `desk_commands:`).
 - **Workspace refresh.** `workspace/` changed, so `scripts/sync-workspace.sh`
   must refresh the workspace-root copy (human-confirmed); the validator reports the
   drift until then.

@@ -109,7 +109,11 @@ first.
 ## Org-tier workspace layer (`workspace/`)
 
 `workspace/` is the canonical, versioned source for the AutomationNexus workspace root's
-`CLAUDE.md` + `.claude/` (the "CTO desk": 6 org agents + 9 org commands). The workspace
+`CLAUDE.md` + `.claude/` (the "CTO desk": 4 org agents + 6 org commands) and for the four
+domain desks under `workspace/domains/<id>/` (each a `CLAUDE.md` + `.claude/` with desk
+agents and commands; the platform desk carries `platform-engineer`, `template-steward` and
+`/sync-templates`, `/sync-workspace`, `/clean-workspace`, which load only in a session
+opened at `platform/`). The workspace
 root is not a git repo, so `scripts/sync-workspace.sh` copies this layer into place locally;
 `--check` reports drift and `--force` backs up before overwrite (or before deleting a **stale**
 file: one under the managed `.claude/` subtrees that `workspace/` no longer ships). Edit
@@ -152,7 +156,7 @@ force-retried); `--verify` asserts the base holds only clones (flat or under a d
 + `_worktrees/` + `.claude` + `CLAUDE.md`.
 Uncommitted work is never removed — it is reported and kept. `--prune` is the legacy
 merged-only path (tip is an ancestor of `origin/dev`/`main`/`master`, or `gh` reports a
-MERGED PR for the branch). `/clean-workspace` (org tier) is the only sanctioned path and
+MERGED PR for the branch). `/clean-workspace` (platform-desk command) is the only sanctioned path and
 runs one read-only consult per repo reading that repo's own `CLAUDE.md`/agents before the
 human approves the exact removal list. Everything is local-only — it never pushes and
 never touches a protected trunk.

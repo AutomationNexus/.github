@@ -3,8 +3,9 @@ description: Reclaim the workspace base (clones + .claude + CLAUDE.md) through s
 argument-hint: "[--check]"
 ---
 
-Run this from the workspace root session (Git Bash), using `scripts/clean-workspace.sh` from
-the `.github` clone. It is `human-confirmation-required`: nothing is removed without an
+Run this from a session opened at the **platform desk** (`platform/`, where this command
+loads; Git Bash), using `scripts/clean-workspace.sh` from the `.github` clone
+(`platform/.github`). It is `human-confirmation-required`: nothing is removed without an
 explicit human yes naming the exact item list. The operation is local-only — it never
 pushes, never touches a protected trunk, never deletes uncommitted work, and never removes
 a repo clone, `.claude/`, or `CLAUDE.md`. The target end state of the workspace base is
@@ -13,10 +14,11 @@ branch inside its clone, never as a loose worktree or scratch directory.
 
 Steps, always in this order:
 
-1. **Preconditions** — root session (org tier), Git Bash, no multi-agent sweep in flight.
+1. **Preconditions** — platform-desk session, Git Bash, no multi-agent sweep in flight.
+   Pass `--root <workspace-root>` if the script cannot find the root from the clone.
    Every temporary file (scan, decisions, apply report) goes under `mktemp -d` — never
    inside the workspace base.
-2. **Scan** — `bash .github/scripts/clean-workspace.sh --check --format tsv --report
+2. **Scan** — `bash platform/.github/scripts/clean-workspace.sh --check --format tsv --report
    "$TMP/scan.tsv"` (add `--root <workspace-root>` when not run from it). Show the table
    and the `@@PLAN` marker line. If nothing is removable and `--verify` is clean, report
    "workspace clean" and stop.
@@ -54,7 +56,7 @@ Steps, always in this order:
    od:design-mocks	remove	scratch dir; no .git
    ```
 
-7. **Apply** — `bash .github/scripts/clean-workspace.sh --apply --decisions
+7. **Apply** — `bash platform/.github/scripts/clean-workspace.sh --apply --decisions
    "$TMP/decisions.tsv" --report "$TMP/apply.tsv"`. Exit 4 means the state changed since
    the scan: discard the decisions file and restart at step 2. Exit 5 means an action was
    refused or failed: report the exact failures and stop — never retry with force and
