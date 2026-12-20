@@ -22,7 +22,20 @@
       "Bash(git push origin master:*)",
       "Bash(cat .env:*)",
       "Bash(type .env:*)",
-      "Bash(Get-Content .env:*)"
+      "Bash(Get-Content .env:*)",
+      "Read(C:/certificates/**)",
+      "Read(C:\\certificates\\**)",
+      "Read(//c/certificates/**)",
+      "Read(**/*.agekey)",
+      "Read(**/*.ppk)",
+      "Read(**/*_openssh)",
+      "Bash(git push origin HEAD:dev*)",
+      "Bash(git push origin HEAD:main*)",
+      "Bash(git push origin HEAD:master*)"
+    ],
+    "ask": [
+      "Bash(ssh:*)",
+      "Bash(scp:*)"
     ]
   }
 }

@@ -1,10 +1,41 @@
 {
   "permissions": {
     "deny": [
-      "Read(./.env)", "Read(./.env.*)", "Read(**/.env)", "Read(**/.env.*)",
-      "Read(**/*.pem)", "Read(**/*.key)", "Read(**/id_rsa*)", "Read(**/id_ed25519*)",
-      "Bash(git reset --hard:*)", "Bash(git clean:*)",
-      "Bash(git push origin master:*)", "Bash(git push origin main:*)", "Bash(git push origin dev:*)"
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
+      "Read(**/id_rsa*)",
+      "Read(**/id_ed25519*)",
+      "Bash(git reset --hard:*)",
+      "Bash(git clean:*)",
+      "Bash(git push origin master:*)",
+      "Bash(git push origin main:*)",
+      "Bash(git push origin dev:*)",
+      "Read(C:/certificates/**)",
+      "Read(C:\\certificates\\**)",
+      "Read(//c/certificates/**)",
+      "Read(**/*.agekey)",
+      "Read(**/*.ppk)",
+      "Read(**/*_openssh)",
+      "Read(**/secrets.yaml)",
+      "Read(**/*.secret.yaml)",
+      "Read(**/state.json)",
+      "Read(**/render-out/**)",
+      "Read(**/master.key)",
+      "Read(**/config.db)",
+      "Bash(git push origin HEAD:dev*)",
+      "Bash(git push origin HEAD:main*)",
+      "Bash(git push origin HEAD:master*)",
+      "Bash(cat .env:*)",
+      "Bash(type .env:*)",
+      "Bash(Get-Content .env:*)"
+    ],
+    "ask": [
+      "Bash(ssh:*)",
+      "Bash(scp:*)"
     ]
   }
 }
