@@ -8,6 +8,10 @@
 # to dev for each repo; auto-merge.yml takes it from there. Safe to run any time; repos
 # already in sync produce no commit and no PR.
 #
+# StackHull is main-only: its PR targets main and its commits use the GitHub noreply
+# identity its auto-merge requires. Its .claude/ team lives on main (the registry's
+# stackhull-main-only exception).
+#
 # Per-repo customization is preserved on merge: each target file keeps its own
 # `description:` frontmatter line and everything below its `<!-- repo-specific -->`
 # marker. Only the shared skeleton above the marker is refreshed.
@@ -37,7 +41,16 @@ repo_prefix() {
     HomeAssistant)    echo "ha" ;;
     MikroTik_Systems) echo "mt" ;;
     Proxmox_Systems)  echo "px" ;;
+    StackHull)        echo "sh" ;;
     *) echo "unknown/unsupported target repo: $1" >&2; exit 1 ;;
+  esac
+}
+
+# Base branch the sync PR targets: StackHull is main-only; every other repo uses dev.
+repo_base() {
+  case "$1" in
+    StackHull) echo "main" ;;
+    *) echo "dev" ;;
   esac
 }
 
@@ -86,7 +99,7 @@ merge_file() {
 }
 
 if [ "$#" -eq 0 ]; then
-  TARGETS=(MediaRefinery Uploadarr Memberarr HomeAssistant MikroTik_Systems Proxmox_Systems)
+  TARGETS=(MediaRefinery Uploadarr Memberarr HomeAssistant MikroTik_Systems Proxmox_Systems StackHull)
 else
   TARGETS=("$@")
 fi
@@ -96,6 +109,7 @@ FAILURES=()
 
 for NAME in "${TARGETS[@]}"; do
   PREFIX="$(repo_prefix "$NAME")"
+  BASE="$(repo_base "$NAME")"
   REPO="AutomationNexus/${NAME}"
   BRANCH="${PREFIX}-sync-shared-claude-${STAMP}"
   echo "==> ${REPO}"
@@ -109,13 +123,13 @@ for NAME in "${TARGETS[@]}"; do
 
   (
     cd "$CLONE_DIR"
-    # App repos keep .claude/ on dev (dev-only convention) -- never use the clone
-    # default. Resume the same-day remote sync branch if it already exists; otherwise
-    # branch from origin/dev.
+    # App repos keep .claude/ on dev (dev-only convention), StackHull on main -- never
+    # use the clone default. Resume the same-day remote sync branch if it already
+    # exists; otherwise branch from origin/<base>.
     if git show-ref --verify --quiet "refs/remotes/origin/${BRANCH}"; then
       git checkout -q -b "$BRANCH" "origin/${BRANCH}"
     else
-      git checkout -q -b "$BRANCH" origin/dev
+      git checkout -q -b "$BRANCH" "origin/${BASE}"
     fi
 
     for rel in "${SHARED_FILES[@]}"; do
@@ -127,14 +141,21 @@ for NAME in "${TARGETS[@]}"; do
     if git diff --cached --quiet; then
       echo "    already in sync"
     else
-      git commit -q -m "chore: sync shared-core .claude layer from automationnexus/.github templates/_shared"
+      if [ "$NAME" = "StackHull" ]; then
+        # StackHull's auto-merge only accepts GitHub noreply identities.
+        git -c user.name=ghostkernel-core \
+            -c user.email=17075361+ghostkernel-core@users.noreply.github.com \
+            commit -q -m "chore: sync shared-core .claude layer from automationnexus/.github templates/_shared"
+      else
+        git commit -q -m "chore: sync shared-core .claude layer from automationnexus/.github templates/_shared"
+      fi
       git push -q origin "$BRANCH"
       if gh pr list --repo "$REPO" --state open --head "$BRANCH" --json number --jq 'length > 0' | grep -q true; then
         echo "    updated existing PR from ${BRANCH}"
       else
-        gh pr create --repo "$REPO" --base dev --head "$BRANCH" \
+        gh pr create --repo "$REPO" --base "$BASE" --head "$BRANCH" \
           --title "chore: sync shared-core .claude layer" \
-          --body "Automated propagation of templates/_shared/.claude (agents: architect, qa-gatekeeper, reviewer, security-auditor; commands: execute, qa, prepush, release) from automationnexus/.github via scripts/sync-shared-claude.sh. Per-repo description lines and content below the repo-specific marker are preserved. Dev-only files; no runtime impact."
+          --body "Automated propagation of templates/_shared/.claude (agents: architect, qa-gatekeeper, reviewer, security-auditor; commands: execute, qa, prepush, release) from automationnexus/.github via scripts/sync-shared-claude.sh. Per-repo description lines and content below the repo-specific marker are preserved. Agent and command definitions only; no runtime impact."
         echo "    opened PR from ${BRANCH}"
       fi
     fi
