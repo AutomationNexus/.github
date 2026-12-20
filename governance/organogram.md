@@ -324,7 +324,9 @@ re-organisation:
 - **Memberarr CODEOWNERS** still names `automationnexus-platform`; it should name
   `automationnexus-apps` like the other apps (Memberarr PR).
 - **StackHull**: no ruleset applied yet and no CODEOWNERS file; its `.claude/` team is
-  local-only until committed by PR after a sensitivity review; its workflows still use
+  committed to main (StackHull PR #192, 2026-12-20; StackHull is the one repo whose
+  `.claude/` lives on main) and `sync-shared-claude.sh` targets it with PR base `main`;
+  its workflows still use
   the bare `ubuntu-latest` label (convention is `ubuntu-24.04`); its vendored
   `tokens.shared.css` differs from the canonical file in the header comment only; it
   pins `auto-merge.yml` by commit SHA rather than `@v1`, so shared-workflow changes

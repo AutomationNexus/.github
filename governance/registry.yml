@@ -433,11 +433,14 @@ repositories:
       The product is also the org's frontend design-system reference implementation
       (governance/design-system.md). Verified live 2026-12-19: default branch main, no
       dev branch, no ruleset applied, no CODEOWNERS file. The full-core .claude/ team
-      (domain agents app-engineer, frontend-engineer) exists only in the maintainer's
-      local clone so far and is not committed to the repo; it will be committed by PR
-      after a sensitivity review, and until then the validator's local-clone checks of
-      this repo's agents and deny list can only run against a local checkout.
-      sync-shared-claude.sh does not target this repo yet.
+      (core agents architect, qa-gatekeeper, reviewer, security-auditor; domain agents
+      app-engineer, frontend-engineer; commands app, execute, qa, prepush, release;
+      settings.json) is committed to main (StackHull PR #192, 2026-12-20) -- StackHull
+      is the one repo whose .claude/ lives on main, because it has no dev branch.
+      Runtime state and CLAUDE.local.md are not tracked. sync-shared-claude.sh targets
+      this repo with PR base main and a GitHub noreply commit identity (its auto-merge
+      refuses anything else); the shared-core files carry the <!-- repo-specific -->
+      marker, so the repo-specific tails are preserved.
 
   - repo: MediaRefinery
     class: full
@@ -724,7 +727,9 @@ exceptions:
       which triggers the repo's own release.yml -- that refuses a tag whose commit is not
       on main, checks the tag against the package version, and publishes to PyPI by OIDC
       trusted publishing. It therefore uses none of promote-dev-to-main.yml,
-      release-pypi.yml or release-docker.yml, and has no dev-only paths to strip. Public
+      release-pypi.yml or release-docker.yml, and has no dev-only paths to strip: its
+      .claude/ team is committed to main (there is no dev branch to hold it; owner
+      decision 2026-12-20), the one deliberate exception to the dev-only convention. Public
       repos may carry a ruleset on the Free plan, so a protect-main ruleset (PR required)
       is the intended enforcement; none is applied as of 2026-12-19, which makes "PR
       required" convention plus CI until it lands (applying it needs the repo's pending
