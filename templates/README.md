@@ -3,7 +3,11 @@
 Copy one group's `.github/workflows/*` (and `.github/dev-only-paths`) into a new repo,
 replace the `REPLACE_ME*` placeholders, then add the required secrets.
 
-| Group | Use for | Branch model | Release | Runners |
+Each bundle ships its wrappers on the org's self-hosted ARC labels, which is what a
+private repo uses. A **public** repo runs on GitHub-hosted runners instead — see
+"Runners: private repos on ARC, public repos on GitHub-hosted" below.
+
+| Group | Use for | Branch model | Release | Runners (private repos) |
 |-------|---------|--------------|---------|---------|
 | **A — python-docker** | Python service shipping a Docker image | main-dev | `release-docker` | `["linux","x64","k3s","ubuntu-latest"]` |
 | **B — python-pypi** | Python package published to PyPI | main-dev | `release-pypi` | `["linux","x64","k3s","ubuntu-latest"]` |
@@ -23,8 +27,24 @@ Set `auto-revert: true` in `ci.yml` and rely on the CI guards. Public repos inst
 rulesets (`protect-dev`/`protect-main`) with the CI-Bot App as bypass actor — see
 `../rulesets/`.
 
-## Self-hosted (ARC) repos
-Use `runner-labels: '["linux","x64","k3s","ubuntu-latest"]'` in every wrapper.
+## Runners: private repos on ARC, public repos on GitHub-hosted
+The org rule is visibility-based (governance exception `public-repo-ci-github-hosted` in
+`governance/registry.yml`):
+
+- **Private repo** — self-hosted ARC only: every `runner-labels` (and `publish-runner`)
+  input stays `'["linux","x64","k3s","ubuntu-latest"]'`, as shipped in the bundles.
+- **Public repo** — GitHub-hosted for every workflow, promote and release included: every
+  `runner-labels` (and `publish-runner`) input must be `'["ubuntu-24.04"]'`. The org's
+  ARC runner group refuses public repositories (`allows_public_repositories=false`), so a
+  wrapper left on the ARC labels queues with no runner at all. Never use bare
+  `ubuntu-latest` for this: it is not hosted-only. A direct `runs-on:` job (group C's
+  `sync-addon-stable`, group D's example `build-image.yml`) takes
+  `runs-on: ["ubuntu-24.04"]` or `runs-on: ubuntu-24.04` instead.
+
+`scripts/bootstrap-repo.sh <owner/repo> <group> public` does the public rewrite for you
+before `dev` is created (every wrapper file, plus `auto-revert: false` — the
+auto-revert job mints a CI-Bot token and stays on ARC, so public repos rely on the
+rulesets instead). For a repo that already exists, make the same edit by PR.
 
 ## AI tooling (Claude Code)
 - Full-team groups A/B/C/E ship the org-standard shared core from

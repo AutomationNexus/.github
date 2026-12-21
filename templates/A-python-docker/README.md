@@ -59,7 +59,7 @@ Auto-merge merges when CI is green. Promote dev→main with the **Promote dev to
 
 ## Notes
 
-- **Self-hosted (ARC) runners:** set `runner-labels: '["linux","x64","k3s","ubuntu-latest"]'` in every wrapper.
+- **Runners:** a private repo uses the org's self-hosted ARC pool — `runner-labels: '["linux","x64","k3s","ubuntu-latest"]'` in every wrapper (as shipped). A public repo runs GitHub-hosted — `runner-labels: '["ubuntu-24.04"]'` (the ARC pool refuses public repos; `scripts/bootstrap-repo.sh ... public` rewrites it for you).
 - **Private repo:** rulesets aren't available on GitHub Free, so protection is the CI guards +
   `auto-revert: true` (already set in `ci.yml`). Public repos get rulesets via bootstrap.
 - Docker/GHCR push uses the built-in `GITHUB_TOKEN` — no extra secret.

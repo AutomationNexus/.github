@@ -33,6 +33,30 @@ if [ "$GROUP" = "B" ]; then
   echo "    set PYPI_API_TOKEN"
 fi
 
+# 2b) Public repo: GitHub-hosted runners instead of ARC. The org's self-hosted runner
+#     group refuses public repos (allows_public_repositories=false), so a wrapper left on
+#     the template's ARC labels queues with no runner at all. Rewrite every wrapper on the
+#     base branch to ["ubuntu-24.04"] (and a direct runs-on array), and switch
+#     auto-revert off (that job mints a CI-Bot token and stays on ARC; public repos rely
+#     on the rulesets). Governance exception public-repo-ci-github-hosted in
+#     governance/registry.yml. Runs before dev is created, so dev inherits the rewrite.
+if [ "$VIS" = "public" ]; then
+  base=$(gh api "repos/${REPO}" --jq '.default_branch')
+  for path in $(gh api "repos/${REPO}/contents/.github/workflows?ref=${base}" --jq '.[] | select(.type == "file" and (.name | endswith(".yml"))) | .path'); do
+    file=$(gh api "repos/${REPO}/contents/${path}?ref=${base}")
+    sha=$(printf '%s' "$file" | jq -r '.sha')
+    old=$(printf '%s' "$file" | jq -r '.content' | tr -d '\n' | base64 -d)
+    new=$(printf '%s\n' "$old" | sed -e 's/\["linux","x64","k3s","ubuntu-latest"\]/["ubuntu-24.04"]/g' -e 's/\["linux", "x64", "k3s", "ubuntu-latest"\]/["ubuntu-24.04"]/g' -e 's/^      auto-revert: true$/      auto-revert: false/')
+    if [ "$new" != "$old" ]; then
+      gh api -X PUT "repos/${REPO}/contents/${path}" \
+        -f message="chore(ci): public repo runs on GitHub-hosted runners (ubuntu-24.04)" \
+        -f content="$(printf '%s\n' "$new" | base64 | tr -d '\n')" \
+        -f sha="$sha" -f branch="$base" >/dev/null
+      echo "    hosted runners (ubuntu-24.04): ${path}"
+    fi
+  done
+fi
+
 # 3) dev branch (skip for group D / main-only). Default branch is dev for every group
 #    EXCEPT C: Home Assistant's add-on-repository feature clones a repo's default branch
 #    with no way for a user to pin a ref, so Group C's in-repo HA add-on folder(s) require
