@@ -2,6 +2,15 @@ name: Deploy Docs
 
 on:
   workflow_call:
+    inputs:
+      # JSON array of runner labels. Default keeps private callers on ARC; a
+      # public-repo caller passes ["ubuntu-24.04"] (GitHub-hosted; ARC does not
+      # accept public repositories).
+      runner-labels:
+        description: "JSON array of runner labels"
+        required: false
+        default: '["linux","x64","k3s","ubuntu-latest"]'
+        type: string
 permissions:
   contents: read
   pages: write
@@ -10,7 +19,7 @@ permissions:
 jobs:
   build:
     name: Build MkDocs
-    runs-on: ["linux", "x64", "k3s", "ubuntu-latest"]
+    runs-on: ${{ fromJSON(inputs.runner-labels) }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,7 +40,7 @@ jobs:
   deploy:
     name: Deploy to GitHub Pages
     needs: build
-    runs-on: ["linux", "x64", "k3s", "ubuntu-latest"]
+    runs-on: ${{ fromJSON(inputs.runner-labels) }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

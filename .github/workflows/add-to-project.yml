@@ -24,8 +24,9 @@ on:
         default: "https://github.com/orgs/AutomationNexus/projects/1"
         type: string
       # Same input, same default, same JSON-array shape as ci.yml.
-      # The default keeps every existing caller on GitHub-hosted runners exactly as
-      # before; a caller with self-hosted capacity opts in by passing its own labels.
+      # The default is the ARC self-hosted labels (private callers). A public-repo
+      # caller must pass '["ubuntu-24.04"]' (GitHub-hosted) -- ARC runners do not
+      # accept public repositories.
       runner-labels:
         description: "JSON array of runner labels"
         required: false

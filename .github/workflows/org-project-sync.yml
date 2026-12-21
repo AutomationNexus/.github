@@ -36,7 +36,7 @@ env:
 
 jobs:
   sync:
-    runs-on: ["linux", "x64", "k3s", "ubuntu-latest"]
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Mint CI-Bot App token

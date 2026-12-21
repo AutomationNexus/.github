@@ -10,6 +10,10 @@ on:
 jobs:
   add:
     uses: ./.github/workflows/add-to-project.yml
+    with:
+      # Public repo: GitHub-hosted runners (the shared default is the ARC labels,
+      # for the private repos).
+      runner-labels: '["ubuntu-24.04"]'
     secrets:
       ci-bot-app-id: ${{ secrets.CI_BOT_APP_ID }}
       ci-bot-app-private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
