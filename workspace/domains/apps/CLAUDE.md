@@ -18,16 +18,16 @@ this table is a convenience copy). Owning team `automationnexus-apps`.
 
 | Repo | Visibility | Runners | Branch flow | Notes |
 |---|---|---|---|---|
-| `StackHull` | **public** | GitHub-hosted `ubuntu-24.04` | `main`-only (no `dev`) | The product: installs and manages self-hosted apps and defines the pack contract; design-system reference implementation |
+| `StackHull` | **public** | GitHub-hosted `ubuntu-24.04` | `dev`/`main` | The product: installs and manages self-hosted apps and defines the pack contract; design-system reference implementation |
 | `Uploadarr` | private | ARC pools | `dev`/`main` | Ships as a StackHull pack; design-system adopter |
 | `Memberarr` | private | ARC pools | `dev`/`main` | Ships as a StackHull pack; design-system adopter (axe gate re-verification pending) |
 | `MediaRefinery` | **public** | GitHub-hosted `ubuntu-24.04` | `dev`/`main` | Not a pack; registered design-system exception (`mediarefinery-tailwind`) |
 
-The three app repos are pyproject-scoped (auto-versioned) with a React frontend. `StackHull`
-is not: it is public and main-only, releases by its own flow below, and was the `stackhull`
-domain until that domain merged into `apps` (2026-12-20). `StackHull` was renamed from
-CognitiveSystems; "CognitiveSystems" now means only the infrastructure brand and the
-`cognitivesystems` domain, never the product.
+All four repos are pyproject-scoped (auto-versioned) with a React frontend. `StackHull` is
+public and on the same `dev`/`main` flow (since 2026-12-21; it releases through a human-pushed
+tag, see below), and was the `stackhull` domain until that domain merged into `apps`
+(2026-12-20). `StackHull` was renamed from CognitiveSystems; "CognitiveSystems" now means only
+the infrastructure brand and the `cognitivesystems` domain, never the product.
 
 ## When to open a session here
 
@@ -71,7 +71,7 @@ Same packets as the org tier; full field lists are in the org `CLAUDE.md` ("Hand
 "Handback packet", "Agent result envelope"). For an app repo a handoff names the starting branch
 (`origin/dev`), the repo's QA gate commands, the coverage baseline that must not drop, whether a
 pack file or the design-token vendoring is affected, the version impact, and the PR target
-(`dev`). For StackHull the starting branch is `origin/main` (it has no `dev`).
+(`dev`).
 
 A pack-contract handoff to an app repo states: which contract rule changed or was violated (with
 the `docs/app-packs.md` section), the StackHull version that introduces it, whether it is backward
@@ -90,7 +90,7 @@ before any push, PR operation, dispatch or merge:
    App clones can be many commits behind `origin/dev`: fetch and re-branch from fresh `origin/dev`.
 3. Never `reset --hard`, `clean` or force-checkout over a branch you did not create this turn.
 4. Isolate in a worktree (`<root>/_worktrees/<repo>-<purpose>`, or `../<repo>-<purpose>` in the flat
-   layout) off `origin/dev` (StackHull: `origin/main`; it has no `dev`).
+   layout) off `origin/dev`.
 5. Re-check live state right before every mutating call; if it moved, report the race.
 
 ## Domain contracts
@@ -110,21 +110,22 @@ before any push, PR operation, dispatch or merge:
   `scripts/sync-shared-claude.sh` PRs. A repo keeps its own `description:` and everything below the
   `<!-- repo-specific -->` marker.
 
-### StackHull: main-only flow and releases
+### StackHull: dev/main flow and releases
 
-- StackHull has **no `dev` branch**. Feature branch → PR → `main`; `auto-merge.yml` (main-only mode,
-  pinned by commit SHA rather than the floating `@v1`) merges when checks pass. Never push `main`
-  directly. The `dev`→`main` promote machinery and `bump-type` do not apply to it (registry
-  exception `stackhull-main-only`; check that entry for whether the `protect-main` ruleset is live).
-- A release is a `chore/release-*` PR into `main`, then a **human-pushed `vX.Y.Z` tag**, which
-  triggers the repo's own `release.yml` (it refuses a tag whose commit is not on `main`, checks the
-  tag against the package version, and publishes to PyPI by OIDC trusted publishing; no secret is
-  stored).
+- StackHull is on the same `dev`/`main` flow as the other repos (since 2026-12-21): feature branch →
+  PR → `dev`, squash-merged by the shared `auto-merge.yml@v1` when checks pass (a PR that changes
+  anything under `.github/` is merged by hand). Never push `dev` or `main` directly. `dev` reaches
+  `main` only through `promote-dev-to-main.yml` (`strip-dev-only-paths: true`, pyproject-scoped
+  `bump-type`).
+- A release is the promote plus a **human-pushed `vX.Y.Z` tag** on `main`, which triggers the
+  repo's own `release.yml` (it refuses a tag whose commit is not on `main`, checks the tag against
+  the package version, and publishes to PyPI by OIDC trusted publishing; no secret is stored).
+  Unlike the other app repos the promote run does not cut the tag for StackHull.
 - Its CI runs on GitHub-hosted runners (public repo, exception `public-repo-ci-github-hosted`).
   Verify with `runner_name` in the job record, not with green checks.
-- Its `.claude/` team is committed to `main` (the one repo whose `.claude/` lives on `main`,
-  because there is no `dev`); `sync-shared-claude.sh` targets it with PR base `main` and a GitHub
-  noreply commit identity. Of the shared workflows it calls only `auto-merge.yml`, pinned by SHA.
+- Its `.claude/` team lives on `dev` like every other consumer: it was committed to `main` by
+  PR #192 (2026-12-20, while the repo was main-only), and the first promote strips it from `main`.
+  `sync-shared-claude.sh` targets it with PR base `dev`.
 
 ### Stop points that need a human
 
@@ -228,7 +229,7 @@ guarded-apply operators. Ports, addresses and hostnames for that work stay in th
   **`ubuntu-24.04`**. Do not use a bare `ubuntu-latest`: the ARC pools advertise it too, so it does
   not pin the hosted pool. Only **secret-free** jobs go hosted. Anything that mints the CI-Bot token
   (`auto-revert`), and any release, promote, deploy or nightly job, stays on ARC. (StackHull's own
-  `release.yml` is repo-local and hosted; see `stackhull-main-only`.)
+  `release.yml` is repo-local and hosted.)
 - **Private repos (Uploadarr, Memberarr):** ARC pools only. A hosted label on a private repo is a
   finding (a bare `ubuntu-latest` silently lands on a hosted runner).
 - **Verify with `runner_name`** in the job records of a real run

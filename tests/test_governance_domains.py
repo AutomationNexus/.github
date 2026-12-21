@@ -100,7 +100,8 @@ class RealRegistryDomainTests(unittest.TestCase):
         self.assertIn("StackHull", self.repos)
         self.assertNotIn("CognitiveSystems", self.repos)
         stackhull = self.repos["StackHull"]
-        self.assertEqual(stackhull["default_branch"], "main")
+        self.assertEqual(stackhull["default_branch"], "dev")   # dev/main flow since 2026-12-21
+        self.assertTrue(stackhull["dev_only_files"])
         self.assertEqual(stackhull["domain"], "apps")
         self.assertEqual(stackhull["owning_team"], "automationnexus-apps")
 
@@ -118,7 +119,7 @@ class RealRegistryDomainTests(unittest.TestCase):
 
     def test_stackhull_exceptions_recorded(self) -> None:
         by_id = {e["id"]: e for e in self.registry["exceptions"]}
-        self.assertIn("stackhull-main-only", by_id)
+        self.assertNotIn("stackhull-main-only", by_id)   # retired 2026-12-21 (dev/main flow)
         self.assertIn("StackHull", by_id["public-repo-ci-github-hosted"]["description"])
 
     def test_external_dependency_arcrunner_recorded(self) -> None:

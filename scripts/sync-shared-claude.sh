@@ -8,9 +8,8 @@
 # to dev for each repo; auto-merge.yml takes it from there. Safe to run any time; repos
 # already in sync produce no commit and no PR.
 #
-# StackHull is main-only: its PR targets main and its commits use the GitHub noreply
-# identity its auto-merge requires. Its .claude/ team lives on main (the registry's
-# stackhull-main-only exception).
+# StackHull joined the dev/main flow on 2026-12-21, so every target now PRs into dev
+# and keeps .claude/ on dev (dev-only convention).
 #
 # Per-repo customization is preserved on merge: each target file keeps its own
 # `description:` frontmatter line and everything below its `<!-- repo-specific -->`
@@ -46,12 +45,9 @@ repo_prefix() {
   esac
 }
 
-# Base branch the sync PR targets: StackHull is main-only; every other repo uses dev.
+# Base branch the sync PR targets: dev for every consumer repo.
 repo_base() {
-  case "$1" in
-    StackHull) echo "main" ;;
-    *) echo "dev" ;;
-  esac
+  echo "dev"
 }
 
 # Paths relative to _shared/.claude/ on the source side and .claude/ on the target side.
@@ -123,8 +119,8 @@ for NAME in "${TARGETS[@]}"; do
 
   (
     cd "$CLONE_DIR"
-    # App repos keep .claude/ on dev (dev-only convention), StackHull on main -- never
-    # use the clone default. Resume the same-day remote sync branch if it already
+    # App repos keep .claude/ on dev (dev-only convention) -- never use the clone
+    # default. Resume the same-day remote sync branch if it already
     # exists; otherwise branch from origin/<base>.
     if git show-ref --verify --quiet "refs/remotes/origin/${BRANCH}"; then
       git checkout -q -b "$BRANCH" "origin/${BRANCH}"
@@ -141,14 +137,10 @@ for NAME in "${TARGETS[@]}"; do
     if git diff --cached --quiet; then
       echo "    already in sync"
     else
-      if [ "$NAME" = "StackHull" ]; then
-        # StackHull's auto-merge only accepts GitHub noreply identities.
-        git -c user.name=ghostkernel-core \
-            -c user.email=17075361+ghostkernel-core@users.noreply.github.com \
-            commit -q -m "chore: sync shared-core .claude layer from automationnexus/.github templates/_shared"
-      else
-        git commit -q -m "chore: sync shared-core .claude layer from automationnexus/.github templates/_shared"
-      fi
+      # The shared auto-merge only accepts GitHub noreply identities; use the owner's.
+      git -c user.name=ghostkernel-core \
+          -c user.email=17075361+ghostkernel-core@users.noreply.github.com \
+          commit -q -m "chore: sync shared-core .claude layer from automationnexus/.github templates/_shared"
       git push -q origin "$BRANCH"
       if gh pr list --repo "$REPO" --state open --head "$BRANCH" --json number --jq 'length > 0' | grep -q true; then
         echo "    updated existing PR from ${BRANCH}"

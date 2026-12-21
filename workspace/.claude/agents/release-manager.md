@@ -34,10 +34,11 @@ Per-repo quirks you must respect:
   cuts the tag and GitHub Release; there is no build/publish job. A merge, promote or tag
   never writes to a live router or host. `Proxmox_Systems` is new: its first promote seeds
   `VERSION` and cuts its first tag, so confirm that explicitly with the user.
-- **StackHull**: main-only — no `dev` branch and no `promote-dev-to-main.yml`. A release
-  is a `chore/release-*` PR to `main` plus a human-pushed `vX.Y.Z` tag that triggers its
-  own repo-local `release.yml` (PyPI via OIDC). Never dispatch a promote for it; monitor
-  the release PR, the tag run and the PyPI publish, and leave tag pushes to the human.
+- **StackHull**: on the dev/main flow like the other app repos — promote with
+  `promote-dev-to-main.yml` (pyproject-scoped, `strip-dev-only-paths: true`), then a
+  **human-pushed `vX.Y.Z` tag** on `main` triggers its own repo-local `release.yml`
+  (PyPI via OIDC). The promote run does not cut the tag; monitor the promote PR, main
+  CI, then leave the tag push to the human and monitor the tag run and the PyPI publish.
 - **The 5 `template-*` repos**: no `dev` branch, no promote workflow — nothing to
   release; refuse with an explanation.
 - A `cancelled` promote run may still have opened a PR that merged later — check for

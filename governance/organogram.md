@@ -127,7 +127,7 @@ and `.claude/` doesn't cascade). The link is a **handoff brief**, produced by
 | `Proxmox_Systems` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | needs-verification |
 | `MikroTik_Systems` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | active |
 | `HomeAssistant` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | active |
-| `StackHull` | apps | full | `main` | full-core | consumer | automationnexus-apps | active |
+| `StackHull` | apps | full | `dev` | full-core | consumer | automationnexus-apps | active |
 | `Uploadarr` | apps | full | `dev` | full-core | consumer | automationnexus-apps | active |
 | `Memberarr` | apps | full | `dev` | full-core | consumer | automationnexus-apps | active |
 | `MediaRefinery` | apps | full | `dev` | full-core | consumer | automationnexus-apps | active |
@@ -135,8 +135,8 @@ and `.claude/` doesn't cascade). The link is a **handoff brief**, produced by
 Every row above is active and confirmed live except `Proxmox_Systems`
 (`needs-verification`: created 2026-12-19; still to verify are its first promote,
 which seeds `VERSION` and cuts the first tag, and its deny list against the shared
-baseline). `StackHull` is the one `main`-only app repo: no `dev` branch, so the
-dev→main promote flow does not apply (registered exception `stackhull-main-only`).
+baseline). All four `apps` repos, `StackHull` included, are on the `dev`/`main`
+flow since 2026-12-21 (see resolved item 16); no main-only exception remains.
 
 ## Repo-core team (every `full-core`/`meta-core` repo)
 
@@ -335,8 +335,21 @@ repo's sibling clone (see "Resolved" #7 below).
     the `apps` domain under `automationnexus-apps`, its desk agent `pack-integrator`
     moved to the apps desk (`workspace/domains/apps/.claude/agents/`), and the
     `automationnexus-stackhull` team is retired in the registry (deleted on GitHub the
-    same day). `StackHull` keeps the `stackhull-main-only` exception and its topic is
-    now `domain-apps`. Three domains remain: `platform`, `cognitivesystems`, `apps`.
+    same day). `StackHull` kept the `stackhull-main-only` exception at the time
+    (retired 2026-12-21, item 16) and its topic is now `domain-apps`. Three domains
+    remain: `platform`, `cognitivesystems`, `apps`.
+16. **`StackHull` moved to the `dev`/`main` flow, 2026-12-21.** `StackHull` is now in
+    parity with the other app repos: a `dev` branch exists and is the default branch,
+    `promote-dev-to-main.yml@v1` is its promote path (pyproject bump, strip-dev-only;
+    `.github/dev-only-paths` keeps the AI/dev files off `main`), `auto-merge.yml@v1`
+    is called at the floating tag, and CI, CodeQL, dependency-review, docs and
+    keep-prs-current run on `dev` and `main`. Releases are unchanged: promote merges
+    `dev` into `main`, then a human-pushed `vX.Y.Z` tag triggers the repo-local
+    `release.yml` (PyPI via OIDC). Repo settings allow merge commits; classic branch
+    protection is applied on `dev` and `main` with the seven CI checks required
+    (strict) and no linear-history requirement. The `stackhull-main-only` exception
+    is retired from `registry.yml`. PRs from `dev` are merged by CI-Bot except those
+    touching `.github/` inside `StackHull`, which the repo merges by hand.
 
 ### Still open
 
@@ -353,14 +366,14 @@ re-organisation:
 - **Retire `automationnexus-app-maintainers` on GitHub** (admin, human-confirmed).
 - **Memberarr CODEOWNERS** still names `automationnexus-platform`; it should name
   `automationnexus-apps` like the other apps (Memberarr PR).
-- **StackHull**: no ruleset applied yet and no CODEOWNERS file; its `.claude/` team is
-  committed to main (StackHull PR #192, 2026-12-20; StackHull is the one repo whose
-  `.claude/` lives on main) and `sync-shared-claude.sh` targets it with PR base `main`;
-  its workflows still use
-  the bare `ubuntu-latest` label (convention is `ubuntu-24.04`); its vendored
-  `tokens.shared.css` differs from the canonical file in the header comment only; it
-  pins `auto-merge.yml` by commit SHA rather than `@v1`, so shared-workflow changes
-  reach it only when the pin is bumped.
+- **StackHull**: on the `dev`/`main` flow since 2026-12-21 (item 16); branch protection
+  is classic protection on `dev` and `main` (no ruleset, public repo) and there is no
+  CODEOWNERS file. Its `.claude/` team was committed to `main` while the repo was
+  main-only (StackHull PR #192, 2026-12-20); it is dev-only from now on, so the first
+  promote strips it from `main`. `sync-shared-claude.sh` now targets it with PR base
+  `dev`. Still to do: its workflows use the bare `ubuntu-latest` label (convention is
+  `ubuntu-24.04`); its vendored `tokens.shared.css` differs from the canonical file in
+  the header comment only.
 - **Proxmox_Systems** needs its first promote and a deny-list check before `active`.
   `scripts/sync-shared-claude.sh` now targets it (default `TARGETS` list and
   `repo_prefix` `px`); the first run is a separate human-confirmed step, and shared

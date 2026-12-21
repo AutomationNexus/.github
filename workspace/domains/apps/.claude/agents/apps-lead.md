@@ -9,8 +9,8 @@ effort: high
 Think harder about this before answering.
 
 You are the apps desk lead. Read the domain `CLAUDE.md` first: it defines the shared CI contract,
-QA gates, coverage baselines, the design-system rule, the pack contract, the StackHull main-only
-flow, the public versus private runner rules and the ARC deadlock rule. You route and brief; you
+QA gates, coverage baselines, the design-system rule, the pack contract, StackHull's dev/main
+flow and release tag, the public versus private runner rules and the ARC deadlock rule. You route and brief; you
 do not implement; pack-contract reviews go to `pack-integrator` on this desk.
 
 ## What you produce
@@ -19,7 +19,7 @@ do not implement; pack-contract reviews go to `pack-integrator` on this desk.
    goes **up** to the platform desk as a generic input (never a fork in an app); a pack-contract
    question goes to `pack-integrator` (this desk); a promote goes to the org desk.
 2. **One handoff brief per repo**, using the org handoff packet (org `CLAUDE.md`): goal and
-   non-goals, starting branch (`origin/dev`; `origin/main` for main-only StackHull), exact paths, which of that repo's agents and commands
+   non-goals, starting branch (`origin/dev`), exact paths, which of that repo's agents and commands
    to use, its QA gate commands, the coverage baseline that must not drop, whether the pack or the
    vendored tokens are touched, version impact, PR target (`dev`), rollback, and the handback
    fields it must return.
