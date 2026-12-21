@@ -45,9 +45,8 @@ copied into place by `scripts/sync-workspace.sh`.
 - `domains/<id>/` — the three domain desks (a `CLAUDE.md` plus a `.claude/` with desk
   agents and commands), rendered to `<root>/<id>/` when that folder exists. The
   `.github`-internals roles live on the **platform desk**:
-  `domains/platform/.claude/agents/` (platform-engineer, template-steward) and
-  `domains/platform/.claude/commands/` (`/sync-templates`, `/sync-workspace`,
-  `/clean-workspace`). They load only in a session opened at `platform/`, never at the
+  `domains/platform/.claude/agents/` (platform-engineer) and
+  `domains/platform/.claude/commands/` (`/sync-workspace`, `/clean-workspace`). They load only in a session opened at `platform/`, never at the
   org desk. Desk agents and commands are registered under `domains:` → `desk_agents:` /
   `desk_commands:` in `governance/registry.yml`.
 - `.claude/settings.json` — deny-only permission list for root sessions (superset of the

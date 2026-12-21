@@ -33,20 +33,21 @@ consumer repo and running its CI.
 ## Templates (`templates/<group>/` + `templates/_shared/`)
 
 - Five groups: `A-python-docker`, `B-python-pypi`, `C-docker-ha-addon`,
-  `D-infra-main-only`, `E-ha-config`. Each is a full starter bundle for the matching
-  `AutomationNexus/template-*` repo.
+  `D-infra-main-only`, `E-ha-config`. Each is a full starter bundle.
 - `templates/_shared/` holds files common to multiple groups (gitignore, dev-only-paths,
   githooks, CLAUDE.md template, tools). Groups compose from `_shared` plus their own
-  group-specific files.
-- **After editing anything under `templates/`, run `scripts/sync-templates.sh`.** It does
-  not auto-sync to the real `AutomationNexus/template-*` repos — that is a separate,
-  explicit step (requires push access to those repos).
+  group-specific files, via `scripts/compose-template.sh <group> <dir>`.
+- **There are no live `template-*` repos.** The five live template repos were removed on
+  2026-12-21: the bundles here are the one canonical source, checked by
+  `tests/test_templates.py` on every `.github` PR. A new repo gets its files from
+  `scripts/bootstrap-repo.sh`, which composes the bundle into the empty repo.
 
 ## Bootstrap script (`scripts/bootstrap-repo.sh`)
 
-Wires a new repo after "Use this template": creates `dev`, sets repo secrets
-(`CI_BOT_APP_ID`, `CI_BOT_APP_PRIVATE_KEY`, `PYPI_API_TOKEN` for group B), applies
-rulesets for public repos. Treat this script carefully — it writes real repo secrets
+Wires a new repo in one step: for an empty repo it first scaffolds the group bundle
+from `templates/` (via `scripts/compose-template.sh`) as the first commit on `main`,
+then creates `dev`, sets repo secrets (`CI_BOT_APP_ID`, `CI_BOT_APP_PRIVATE_KEY`,
+`PYPI_API_TOKEN` for group B), applies rulesets for public repos. Treat this script carefully — it writes real repo secrets
 via `gh secret set`. Never hardcode a token value in this repo; it only ever reads
 from the operator's local env at bootstrap time.
 
@@ -111,9 +112,9 @@ first.
 `workspace/` is the canonical, versioned source for the AutomationNexus workspace root's
 `CLAUDE.md` + `.claude/` (the "CTO desk": 4 org agents + 6 org commands) and for the three
 domain desks under `workspace/domains/<id>/` (each a `CLAUDE.md` + `.claude/` with desk
-agents and commands; the platform desk carries `platform-engineer`, `template-steward` and
-`/sync-templates`, `/sync-workspace`, `/clean-workspace`, which load only in a session
-opened at `platform/`). The workspace
+agents and commands; the platform desk carries `platform-engineer` and
+`/sync-workspace`, `/clean-workspace`, which load only in a session opened at
+`platform/`). The workspace
 root is not a git repo, so `scripts/sync-workspace.sh` copies this layer into place locally;
 `--check` reports drift and `--force` backs up before overwrite (or before deleting a **stale**
 file: one under the managed `.claude/` subtrees that `workspace/` no longer ships). Edit
@@ -163,12 +164,13 @@ never touches a protected trunk.
 
 Two separate propagation scripts serve different protection models:
 
-- `scripts/sync-templates.sh` — bundle → 5 `template-*` repos. Direct-push exception;
-  always requires explicit human confirmation. `--check` reports managed `.claude/` orphans.
+- `scripts/compose-template.sh` — bundle → a directory (`_shared` base layer + group
+  overlay). Used by `scripts/bootstrap-repo.sh` to scaffold a new empty repo; there is no
+  live template repo to sync.
 - `scripts/sync-shared-claude.sh` — `_shared/.claude` → app repos (and StackHull).
   Protected-branch-safe: opens feature-branch PRs to `dev` (to `main` for the main-only
-  StackHull, with a noreply commit identity); preserves repo-specific content. Template
-  repositories are handled separately by `scripts/sync-templates.sh`.
+  StackHull, with a noreply commit identity); preserves repo-specific content. New repos
+  get the shared core at scaffold time from `scripts/compose-template.sh`.
 
 ## Do not
 

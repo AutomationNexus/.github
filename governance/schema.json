@@ -191,7 +191,7 @@
           "extra_qa_gates": {"type": "array", "items": {"type": "string"}},
           "extra_orchestration": {"type": "array", "items": {"type": "string"}},
           "dev_only_files": {"type": "boolean"},
-          "sync_role": {"type": "string", "enum": ["canonical-source", "consumer", "template-target", "excluded"]},
+          "sync_role": {"type": "string", "enum": ["canonical-source", "consumer", "excluded"]},
           "domain": {"$ref": "#/$defs/domain_id"},
           "owning_team": {"type": "string"},
           "state": {"$ref": "#/$defs/verification_state"},

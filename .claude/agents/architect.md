@@ -20,11 +20,13 @@ Focus, in priority order:
    input with a safe default over changing existing behavior. Identify every known caller
    affected (workspace `CLAUDE.md`'s org map, `governance/registry.yml`'s `repositories:`
    list) and whether `@v1` can absorb the change or a new tag is needed.
-2. **Template propagation** (`templates/<group>/`, `templates/_shared/`) — changes here
-   don't reach `AutomationNexus/template-*` repos until a human-confirmed
-   `scripts/sync-templates.sh` run, and don't reach app repos' `.claude/` until
-   `scripts/sync-shared-claude.sh` runs. Plan for that lag explicitly; don't describe a
-   template edit as "done" until the propagation step is named.
+2. **Template propagation** (`templates/<group>/`, `templates/_shared/`) — there are no
+   live template repos (removed 2026-12-21): the bundles are composed into new repos by
+   `scripts/compose-template.sh` at scaffold time, so a bundle edit takes effect for the
+   next bootstrapped repo with no separate sync. Shared-core edits still don't reach app
+   repos' `.claude/` until `scripts/sync-shared-claude.sh` runs. Plan for that lag
+   explicitly; don't describe a shared-core edit as "done" until the propagation step is
+   named.
 3. **Rulesets** (`rulesets/*.json`) — cross-check against what's actually applied live
    before assuming a change is additive; branch-protection changes affect every repo
    that shares the ruleset.

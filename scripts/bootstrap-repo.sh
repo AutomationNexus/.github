@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
-# Wire a freshly-created AutomationNexus repo: branches, default branch, secrets, protection.
-# The template copies files; this does everything templates cannot.
+# Wire a new AutomationNexus repo in one step: scaffold the starter bundle from
+# templates/, branches, default branch, secrets, protection.
+#
+# There are no live template-* repos any more: for an EMPTY repo (no commits, e.g.
+# `gh repo create AutomationNexus/<name> --private`) this composes templates/_shared/
+# plus the group's overlay with scripts/compose-template.sh and pushes that as the
+# first commit on main, then does the wiring. A repo that already has commits is only
+# wired (the scaffold step is skipped).
 #
 # Usage:
 #   CI_BOT_APP_ID=4168350 \
@@ -8,16 +14,40 @@
 #   [PYPI_API_TOKEN=pypi-...] \
 #   scripts/bootstrap-repo.sh <owner/repo> <A|B|C|D|E> <public|private>
 #
-# Requires: gh (authenticated with repo + admin scopes), jq.
+# Requires: gh (authenticated with repo + admin scopes), git, jq.
 set -euo pipefail
 
 REPO="${1:?owner/repo required}"
 GROUP="${2:?group A|B|C|D|E required}"
 VIS="${3:?public|private required}"
 
-RULESET_DIR="$(cd "$(dirname "$0")/../rulesets" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+RULESET_DIR="$(cd "${SCRIPT_DIR}/../rulesets" && pwd)"
 
 echo "==> Bootstrapping ${REPO} (group ${GROUP}, ${VIS})"
+
+# 0) Scaffold the starter bundle when the repo is still empty (no commits yet).
+#    compose-template.sh applies the same composition the canonical bundles are tested
+#    in (templates/_shared base layer + templates/<group> overlay, group wins).
+#    The first commit goes to main so the steps below (public runner rewrite on the
+#    base branch, dev branch from main) build on it. An existing repo keeps its files.
+if ! gh api "repos/${REPO}/commits?per_page=1" --jq '.[0].sha' 2>/dev/null | grep -q .; then
+  SCAFFOLD_DIR="$(mktemp -d)/repo"
+  # `|| true`: on Windows a git subprocess can hold a handle in $SCAFFOLD_DIR briefly.
+  trap 'rm -rf "$(dirname "$SCAFFOLD_DIR")" 2>/dev/null || true' EXIT
+  gh repo clone "$REPO" "$SCAFFOLD_DIR" -- --quiet
+  bash "${SCRIPT_DIR}/compose-template.sh" "$GROUP" "$SCAFFOLD_DIR"
+  (
+    cd "$SCAFFOLD_DIR"
+    git symbolic-ref HEAD refs/heads/main
+    git add -A
+    git commit -q -m "chore: scaffold from automationnexus/.github templates (group ${GROUP})"
+    git push -q origin main
+  )
+  echo "    scaffolded starter bundle (group ${GROUP}) onto main"
+else
+  echo "    repo already has commits -- skipping bundle scaffold"
+fi
 
 # 1) CI-Bot App secrets (every repo)
 : "${CI_BOT_APP_ID:?set CI_BOT_APP_ID}"

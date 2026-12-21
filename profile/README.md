@@ -12,7 +12,7 @@ See `.github/workflows/` for reusable templates and `.github/rulesets/` for bran
 | `StackHull` | The platform product (formerly named `CognitiveSystems`) | feature → PR → `dev` → CI → `main` → human tag → publish |
 | `MediaRefinery`, `Uploadarr`, `Memberarr` | Application repos (versioned, auto-tagged releases) | feature → PR → `dev` → CI → `main` → release |
 | `HomeAssistant`, `MikroTik_Systems`, `Proxmox_Systems` | Home Assistant configuration and infrastructure digital twins (tagged from a `VERSION` file) | feature → PR → `dev` → CI → `main` → tag |
-| `template-python-docker`, `template-python-pypi`, `template-docker-ha-addon`, `template-infra-main-only`, `template-ha-config` | Starter templates for new repos in each group | feature → PR → `main` (no `dev`) |
+| Starter bundles (`templates/A`–`E` in `.github`) | Canonical bundles for new repos, scaffolded by `scripts/bootstrap-repo.sh` (the live `template-*` repos were removed 2026-12-21) | n/a — not a repo |
 
 ## Ownership, support, and security
 

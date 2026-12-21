@@ -1,7 +1,11 @@
 # New-repo starter bundles
 
-Copy one group's `.github/workflows/*` (and `.github/dev-only-paths`) into a new repo,
-replace the `REPLACE_ME*` placeholders, then add the required secrets.
+`scripts/bootstrap-repo.sh <owner/repo> <group> <public|private>` scaffolds a new
+empty repo from these bundles: `scripts/compose-template.sh` copies the
+`templates/_shared/` base layer plus the `templates/<group>/` overlay into the repo
+and pushes that as the first commit on `main`, then bootstrap wires secrets,
+branches and protection. Replace the `REPLACE_ME*` placeholders, then add the
+required secrets.
 
 Each bundle ships its wrappers on the org's self-hosted ARC labels, which is what a
 private repo uses. A **public** repo runs on GitHub-hosted runners instead — see
@@ -55,9 +59,9 @@ rulesets instead). For a repo that already exists, make the same edit by PR.
 - Group D deliberately uses a minimal team: only `qa-gatekeeper` +
   `/execute`/`/qa`/`/prepush`; shared core copy is skipped.
 - Every group gets `.claude/settings.json` from
-  `_shared/.claude/settings.json.template` at sync time. A/B/C/D correctly have no
-  bundle-level settings copy; E legitimately overlays it with `secrets.yaml` denies.
-  This is composition, not a missing file.
+  `_shared/.claude/settings.json.template` when the bundle is composed. A/B/C/D
+  correctly have no bundle-level settings copy; E legitimately overlays it with
+  `secrets.yaml` denies. This is composition, not a missing file.
 - Each group ships a real, ready-to-use `CLAUDE.md`; no bootstrap step needed — just
   open the repo in Claude Code.
 - Convention: `CLAUDE.md`/`.claude/` are committed on `dev`, stripped from `main` by
@@ -67,20 +71,21 @@ rulesets instead). For a repo that already exists, make the same edit by PR.
 - No model/provider/router config in any template — Claude Code talks directly to
   Anthropic with the operator's own account.
 
-## Keeping the 5 template repos in sync -- mandatory after any change here
+## How a new repo gets its files (there are no live template repos)
 
-The 5 `AutomationNexus/template-*` GitHub repos (`template-python-docker`,
-`template-python-pypi`, `template-docker-ha-addon`, `template-infra-main-only`,
-`template-ha-config`) are **not** auto-synced from this directory -- they were caught
-badly out of date once already (missing an org-wide bug fix, and one still had an
-entire superseded pattern). After changing anything under `templates/<group>/`, run:
+This directory is the **one canonical source** of the starter bundles. The five
+live `template-*` repos that used to mirror it were removed on 2026-12-21 (they
+were manual direct-push copies, had Actions disabled so nothing checked them, and
+drifted badly once). `tests/test_templates.py` checks these bundles on every
+`.github` PR instead, so a change here is tested before any repo uses it.
+
+Create an **empty** repo and let bootstrap compose the bundle into it:
 
 ```bash
-scripts/sync-templates.sh --check  # read-only orphan report first
-scripts/sync-templates.sh          # all 5 groups (direct push; human-confirmed)
-scripts/sync-templates.sh C        # just one group
+gh repo create AutomationNexus/<new-repo> --private
+scripts/bootstrap-repo.sh AutomationNexus/<new-repo> <A|B|C|D|E> private
 ```
 
-before considering the change done. This is not optional -- it's exactly the kind of
-gap that silently reintroduces already-fixed bugs into every new repo created
-afterward.
+`scripts/compose-template.sh <group> <dir>` is the composition step on its own
+(`_shared` base layer + group overlay, group wins on same-path conflicts). For a
+repo that already exists, compose into a scratch dir and commit the files by PR.

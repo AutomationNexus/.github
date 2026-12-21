@@ -34,11 +34,12 @@ Check for, in priority order:
    `templates/_shared/.claude/settings.json.template`'s permission denylist
    (`.env`/`.pem`/`.key`/`id_rsa*`/`id_ed25519*` reads; destructive git op denies) must
    not be weakened without an explicit, documented reason.
-6. **Sync-script safety** (`scripts/sync-templates.sh`, `scripts/sync-shared-claude.sh`,
-   `scripts/sync-workspace.sh`) — `sync-templates.sh` is the org's one documented
-   direct-push exception; flag anything that would let it run without the explicit human
-   confirmation the org's `CLAUDE.md` requires, or that would let another script acquire
-   the same direct-push behavior.
+6. **Sync-script safety** (`scripts/compose-template.sh`, `scripts/bootstrap-repo.sh`,
+   `scripts/sync-shared-claude.sh`, `scripts/sync-workspace.sh`) — there is no standing
+   direct-push exception any more (the old `sync-templates.sh` was removed 2026-12-21
+   with the live template repos). Flag any script that would push directly to a protected
+   trunk, or anything that lets `sync-workspace.sh` / `clean-workspace.sh` run without the
+   explicit human confirmation the org's `CLAUDE.md` requires.
 7. **`governance/registry.yml`** — flag any agent/command entry whose declared
    `mutation_class`/`confirmation_class` doesn't match what its actual tooling/prose
    permits (e.g. a `read-only` agent with `Edit`/`Write` tools).

@@ -25,7 +25,8 @@ convenience summary; the registry is authoritative if they ever disagree.
 - **`.github`** (`automationnexus/.github`) — the meta-repo. Owns every
   reusable GitHub Actions workflow (`uses:
   automationnexus/.github/.github/workflows/<name>.yml@v1`), the 5
-  `templates/<group>/` starter bundles, and `scripts/sync-templates.sh`. Uses
+  `templates/<group>/` starter bundles (composed into new repos by
+  `scripts/bootstrap-repo.sh`). Uses
   `master` as its trunk (no `dev`/`main` split — it isn't an application).
 - **`StackHull`** — the platform product repo (public; formerly named
   `CognitiveSystems`). On the org's `dev`/`main` flow since 2026-12-21: feature
@@ -43,15 +44,17 @@ convenience summary; the registry is authoritative if they ever disagree.
   twin). They are version-file-scoped, not packages. For the twins the live
   system is canonical and the human pull/review/PR path is the only route from
   live data into Git; a merge, promote or tag never writes to a router or host.
-- **Templates** (`template-python-docker`, `template-python-pypi`,
-  `template-docker-ha-addon`, `template-ha-config`,
-  `template-infra-main-only`) — real, live starter repos synced from
-  `.github/templates/` by `scripts/sync-templates.sh`. Only the first two
-  (Python app groups) carry `bump-type` (auto-versioning scope). `pyproject.toml`
-  presence is broader than that: group C (`template-docker-ha-addon`) also ships
-  one, for its own build/test tooling — its `promote-dev-to-main.yml` passes no
-  `bump-type` input, so it stays outside auto-versioning scope despite the file's
-  presence. Don't conflate "has a `pyproject.toml`" with "is in bump-type scope."
+- **Starter bundles** (`.github` repo, `templates/<group>/`) — the five groups
+  A–E are canonical starter bundles, not repos: the live `template-*` repos were
+  removed on 2026-12-21. `scripts/compose-template.sh` composes a bundle
+  (`templates/_shared/` + `templates/<group>/`) and `scripts/bootstrap-repo.sh`
+  scaffolds a new empty repo with it. `tests/test_templates.py` checks the
+  bundles on every `.github` PR. Only the first two groups (Python app groups)
+  carry `bump-type` (auto-versioning scope). `pyproject.toml` presence is broader
+  than that: group C (docker-ha-addon) also ships one, for its own build/test
+  tooling — its `promote-dev-to-main.yml` passes no `bump-type` input, so it
+  stays outside auto-versioning scope despite the file's presence. Don't conflate
+  "has a `pyproject.toml`" with "is in bump-type scope."
 
 ## Domains
 
@@ -61,7 +64,7 @@ the canonical list (with owning team and repos) is `domains:` in
 
 | Domain | Owning team | Repos |
 |--------|-------------|-------|
-| `platform` | `automationnexus-platform` | `.github`, the 5 `template-*` repos |
+| `platform` | `automationnexus-platform` | `.github` (starter bundles live in its `templates/`) |
 | `cognitivesystems` | `automationnexus-cognitivesystems` | `Proxmox_Systems`, `MikroTik_Systems`, `HomeAssistant` |
 | `apps` | `automationnexus-apps` | `StackHull`, `Uploadarr`, `Memberarr`, `MediaRefinery` |
 
@@ -95,13 +98,6 @@ repo. Always: feature branch → PR → `dev` → CI green →
 `promote-dev-to-main.yml` → PR → `main` → `release.yml` publishes.
 
 - `promote-dev-to-main.yml` is a manual `workflow_dispatch` in every repo.
-- The five `template-*` repositories have no `dev` branch and use feature
-  branch → PR → `main` directly instead.
-- **One documented, narrow exception**: `scripts/sync-templates.sh`
-  direct-pushes sync commits to the 5 `template-*` repos' `main` branch. Those
-  repos have no `dev` branch and no CI gating that push — it's the script's
-  own intentional design (see `.github/CLAUDE.md`). Even so, always get
-  explicit human confirmation before running it — never run it unprompted.
 - **`auto-merge.yml`'s CI-Bot merge, not GitHub's native auto-merge**: the
   `auto-merge.yml`/CI-Bot step above is a shared reusable workflow that mints
   a CI-Bot App token, waits for PR checks to go green, then immediately runs
@@ -183,8 +179,9 @@ visibility (the dispatch input, not the title text, is what actually drives
 the bump). **Never hand-edit a version in `pyproject.toml` or `VERSION`** —
 both are fully automated now.
 
-Scope: MediaRefinery, Uploadarr, Memberarr, StackHull, `template-python-docker`,
-`template-python-pypi` (all pyproject-scoped). HomeAssistant, MikroTik_Systems
+Scope: MediaRefinery, Uploadarr, Memberarr, StackHull (all pyproject-scoped).
+The starter bundles for groups A and B carry the same wrappers for new repos.
+HomeAssistant, MikroTik_Systems
 and Proxmox_Systems are version-file-scoped (tracked via issue #68): each
 `promote-dev-to-main.yml` wrapper sets `version-file: VERSION` and a
 `release-tag.yml` caller cuts the tag on `main` pushes. `Proxmox_Systems` is new
@@ -362,9 +359,9 @@ This workspace runs a three-tier Claude Code agent organization (see
   desk's `CLAUDE.md` and `.claude/` (desk agents and commands) plus this file.
   Use it to plan and coordinate work that spans several repos inside one domain;
   each repo session then implements its own part. The **platform desk**
-  (`platform/`) is where the `.github`-internals roles live: the `platform-engineer`
-  and `template-steward` agents and the `/sync-templates`, `/sync-workspace` and
-  `/clean-workspace` commands load only there (canonical source
+  (`platform/`) is where the `.github`-internals role lives: the `platform-engineer`
+  agent and the `/sync-workspace` and `/clean-workspace` commands load only there
+  (canonical source
   `workspace/domains/platform/.claude/`).
 - **Repo tier (departments)** — a session opened inside a repo loads only
   that repo's `.claude/` team (domain engineers, QA gate, repo commands).
@@ -388,8 +385,7 @@ Commands: `/org-status` (status sweep), `/board-status` (delivery-board snapshot
 `/dispatch` (route a task), `/promote` (dev→main release runbook), `/org-audit`
 (security sweep), `/new-repo` (guided repo bootstrap).
 
-The `.github`-internals roles — agents `platform-engineer` and `template-steward`,
-and commands `/sync-templates` (template repo sync, human-confirmed),
+The `.github`-internals role — agent `platform-engineer`, and commands
 `/sync-workspace` (root copy refresh) and `/clean-workspace` (reclaim the base to
 clones + `.claude/` + `CLAUDE.md`: scan → per-repo consult → exact-list confirmation →
 apply → verify, human-confirmed) — are **platform-desk** agents and commands (ceiling:
@@ -406,8 +402,8 @@ super-repo engineer. Every non-trivial request follows this lifecycle:
    (`/board-status`); cross-repo design → `chief-architect` (`/dispatch`); release/promote
    → `release-manager` (`/promote`); security → `security-officer` (`/org-audit`); new repo
    → `chief-architect` (`/new-repo`). **Platform-desk work** — `.github` internals
-   (`platform-engineer`), template drift (`template-steward`, `/sync-templates`),
-   workspace refresh (`/sync-workspace`) and leftover cleanup (`/clean-workspace`) — is not
+   (`platform-engineer`), workspace refresh (`/sync-workspace`) and leftover
+   cleanup (`/clean-workspace`) — is not
    an org-tier job: emit a handoff to a session opened at `platform/`, where those agents
    and commands load.
 2. **Refresh state.** Before planning or acting, capture local branch/dirty
@@ -417,7 +413,7 @@ super-repo engineer. Every non-trivial request follows this lifecycle:
    PR/tag; don't assume it did nothing.
 3. **Build the dependency graph.** Shared-workflow/canonical `.github`
    changes land first; consumers follow; workspace/template propagation
-   (`sync-workspace.sh`/`sync-shared-claude.sh`/`sync-templates.sh`) only
+   (`sync-workspace.sh`/`sync-shared-claude.sh`) only
    happens after the canonical change merges.
 4. **Delegate bounded work.** Every org-agent assignment names scope, inputs,
    allowed actions, output format, dependencies, and completion criteria. No
@@ -510,14 +506,14 @@ authority and confirmation" below).
 - A state-changing action requires both authority from the main session's
   task **and**, for the classes below, explicit human confirmation naming
   the action, repo, target, and material options in the current turn.
-- Always confirm before: a `sync-templates.sh` direct-push run, a
+- Always confirm before: a
   promote/release dispatch, a `/clean-workspace --apply`/`--prune` run, repo/secret
   creation, any non-`GET` admin API call, a ruleset/team/security-setting change, or a
   force-overwrite of generated workspace drift (`sync-workspace.sh --force`).
 - No direct push to a protected trunk (`dev`/`main`/`master`) from any
-  session, org or repo tier — the sole standing exception is
-  `sync-templates.sh`'s documented direct-push to the 5 `template-*` repos'
-  `main`.
+  session, org or repo tier. (There is no standing exception: the old
+  `sync-templates.sh` direct-push ended when the live template repos were
+  removed on 2026-12-21.)
 - No consumer repo forks a shared workflow to avoid escalating to
   `platform-engineer`/`.github` — see "Reusable-workflow architecture" above.
 
@@ -543,8 +539,8 @@ Canonical core text lives in `automationnexus/.github` at
 `templates/_shared/.claude/`; each repo keeps its own `description:` line
 and anything below the `<!-- repo-specific -->` marker in those files.
 Propagate shared-core updates with `scripts/sync-shared-claude.sh`
-(PR-based, respects protected branches). Template repositories are handled
-separately by `scripts/sync-templates.sh`.
+(PR-based, respects protected branches). New repos receive the shared core from
+`scripts/compose-template.sh` at scaffold time.
 
 ## Editing this file / the root .claude
 

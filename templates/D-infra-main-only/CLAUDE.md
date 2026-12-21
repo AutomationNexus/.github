@@ -43,7 +43,7 @@ genuinely grows.
 `/execute` (apply plan + QA gate), `/qa` (QA gate), `/prepush` (PR readiness check).
 
 This group deliberately does NOT ship the org-standard shared core team
-(architect/reviewer/security-auditor). `sync-templates.sh` skips the shared `.claude`
+(architect/reviewer/security-auditor). `compose-template.sh` skips the shared `.claude`
 copy for group D as part of its intentional minimal-team policy.
 
 ## Workspace and worktree hygiene

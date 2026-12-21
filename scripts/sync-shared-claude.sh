@@ -3,10 +3,9 @@
 # commands -- architect, qa-gatekeeper, reviewer, security-auditor, /execute, /qa,
 # /prepush, /release) to the org's app repos.
 #
-# Unlike sync-templates.sh (direct push to the unprotected template repos), app repos
-# have protected dev branches -- so this script pushes a FEATURE BRANCH and opens a PR
-# to dev for each repo; auto-merge.yml takes it from there. Safe to run any time; repos
-# already in sync produce no commit and no PR.
+# App repos have protected dev branches -- so this script pushes a FEATURE BRANCH and
+# opens a PR to dev for each repo; auto-merge.yml takes it from there. Safe to run any
+# time; repos already in sync produce no commit and no PR.
 #
 # StackHull joined the dev/main flow on 2026-12-21, so every target now PRs into dev
 # and keeps .claude/ on dev (dev-only convention).
@@ -16,8 +15,8 @@
 # marker. Only the shared skeleton above the marker is refreshed.
 #
 # This script never touches: settings.json, domain-engineer agents, repo-specific
-# commands, CLAUDE.md. Template repositories are handled separately by
-# sync-templates.sh.
+# commands, CLAUDE.md. New repos get the shared core at scaffold time from
+# scripts/compose-template.sh, not from this script.
 #
 # Usage:
 #   scripts/sync-shared-claude.sh                  # every default target repo
@@ -29,7 +28,7 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SHARED_CLAUDE="${REPO_DIR}/templates/_shared/.claude"
 WORK_DIR="$(mktemp -d)"
-# `|| true`: see sync-templates.sh -- Windows can hold handles open briefly.
+# `|| true`: on Windows a git subprocess can hold a handle open in $WORK_DIR briefly.
 trap 'rm -rf "$WORK_DIR" 2>/dev/null || true' EXIT
 
 repo_prefix() {
@@ -132,7 +131,8 @@ for NAME in "${TARGETS[@]}"; do
       merge_file "${SHARED_CLAUDE}/${rel}" ".claude/${rel}"
     done
     # Staged diff, not working-tree status: avoids Windows CRLF false positives
-    # (see sync-templates.sh for the full explanation).
+    # (on Windows core.autocrlf turns LF files into CRLF on checkout, so unchanged
+    # files still show as modified in working-tree status).
     git add -A -- .claude
     if git diff --cached --quiet; then
       echo "    already in sync"

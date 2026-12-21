@@ -322,11 +322,11 @@ def check_repositories(registry: Any, human_teams: set[str], report: Report) -> 
             repos[name] = repo
         if not is_one_of(repo.get("state"), VERIFICATION_STATES):
             report.error("repositories", f"{name}: invalid state '{repo.get('state')}'")
-        if not is_one_of(repo.get("class"), {"meta", "full", "config-only", "minimal", "template"}):
+        if not is_one_of(repo.get("class"), {"meta", "full", "config-only", "minimal"}):
             report.error("repositories", f"{name}: invalid class '{repo.get('class')}'")
         if not is_one_of(repo.get("team_policy"), {"meta-core", "full-core", "minimal", "stub"}):
             report.error("repositories", f"{name}: invalid team_policy '{repo.get('team_policy')}'")
-        if not is_one_of(repo.get("sync_role"), {"canonical-source", "consumer", "template-target", "excluded"}):
+        if not is_one_of(repo.get("sync_role"), {"canonical-source", "consumer", "excluded"}):
             report.error("repositories", f"{name}: invalid sync_role '{repo.get('sync_role')}'")
         if not is_one_of(repo.get("owning_team"), human_teams):
             report.error("repositories", f"{name}: owning_team '{repo.get('owning_team')}' is not a known human team")

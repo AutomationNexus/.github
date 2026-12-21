@@ -18,11 +18,10 @@ jobs:
     uses: automationnexus/.github/.github/workflows/ci.yml@v1
     with:
       branch-model: main-dev
-      # This template repo itself has no live 'dev' branch (bootstrap-repo.sh only creates
-      # one on a repo derived from this template) -- fall Guard Main Source Branch back to
-      # main-only-style acceptance of any feature branch for direct contributions to this
-      # template repo. A repo bootstrapped from this template gets a real 'dev' branch and
-      # should flip this back to true (or omit it) once bootstrapped.
+      # The starter bundle ships this false so it passes Guard Main Source Branch before
+      # it has a live 'dev' branch. A repo bootstrapped from this bundle (bootstrap-repo.sh)
+      # gets a real 'dev' branch and should flip this back to true (or omit it) once
+      # bootstrapped.
       main-source-require-dev: false
       # Private repo? set true and rely on guards (no rulesets on Free plan).
       auto-revert: false
@@ -40,9 +39,6 @@ jobs:
       lint-paths: src tests tools
       pip-install-cmd: 'pip install -e ".[dev]"'
       test-cmd: 'python -m pytest -q'
-      # Lets the sanctioned scripts/sync-templates.sh direct-push (this repo has no dev
-      # branch) pass Guard Main Direct Push instead of showing a permanent red X.
-      main-direct-push-allow-pattern: '^chore: resync from automationnexus/\.github templates/_shared'
     secrets:
       ci-bot-app-id: ${{ secrets.CI_BOT_APP_ID }}
       ci-bot-app-private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}

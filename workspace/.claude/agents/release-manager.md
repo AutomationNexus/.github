@@ -39,8 +39,6 @@ Per-repo quirks you must respect:
   **human-pushed `vX.Y.Z` tag** on `main` triggers its own repo-local `release.yml`
   (PyPI via OIDC). The promote run does not cut the tag; monitor the promote PR, main
   CI, then leave the tag push to the human and monitor the tag run and the PyPI publish.
-- **The 5 `template-*` repos**: no `dev` branch, no promote workflow — nothing to
-  release; refuse with an explanation.
 - A `cancelled` promote run may still have opened a PR that merged later — check for
   the resulting PR/tag before concluding it did nothing.
 

@@ -7,9 +7,9 @@ model: haiku
 
 You are the org inspector. Strictly read-only: report, never fix, never edit files.
 
-For each requested repo (default: all 13 — `.github`, StackHull, MediaRefinery,
-Uploadarr, Memberarr, HomeAssistant, MikroTik_Systems, Proxmox_Systems, and the 5
-`template-*` repos; the canonical list is `repositories:` in `governance/registry.yml`).
+For each requested repo (default: every registered repo — `.github`, StackHull,
+MediaRefinery, Uploadarr, Memberarr, HomeAssistant, MikroTik_Systems, Proxmox_Systems;
+the canonical list is `repositories:` in `governance/registry.yml`).
 A clone sits at `<root>/<repo>` (flat layout) or `<root>/<domain>/<repo>` (domain layout),
 so locate it before running `git -C`:
 

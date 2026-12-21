@@ -117,18 +117,19 @@ class GovernanceScenarioTests(unittest.TestCase):
         self.assertEqual(promote["confirmation_class"], "human-confirmation-required")
         self.assertIn("gate-by-gate-status", promote["outputs"])
 
-    # 6. Template sync ------------------------------------------------------------
-    def test_template_sync_is_human_confirmed_direct_push_exception(self) -> None:
+    # 6. New-repo scaffold (no live template repos) -------------------------------
+    def test_new_repo_scaffolds_from_bundles_not_template_repos(self) -> None:
         self.assertNotIn("/sync-templates", self.org_commands_by_name)
-        desk_id, sync = self.desk_commands_by_name["/sync-templates"]
-        self.assertEqual(desk_id, "platform")
-        self.assertEqual(sync["owner"], "template-steward")
-        self.assertEqual(sync["confirmation_class"], "human-confirmation-required")
-        self.assertIn("sync-templates-direct-push", self.exceptions_by_id)
-        template_repos = [r for r in self.registry["repositories"] if r["class"] == "template"]
-        self.assertEqual(len(template_repos), 5)
-        for repo in template_repos:
-            self.assertEqual(repo["sync_role"], "template-target")
+        self.assertNotIn("/sync-templates", self.desk_commands_by_name)
+        self.assertNotIn("sync-templates-direct-push", self.exceptions_by_id)
+        self.assertFalse(any(r["class"] == "template" for r in self.registry["repositories"]))
+        self.assertFalse(any(r["repo"].startswith("template-") for r in self.registry["repositories"]))
+        new_repo = self.org_commands_by_name["/new-repo"]
+        self.assertEqual(new_repo["owner"], "chief-architect")
+        self.assertEqual(new_repo["confirmation_class"], "human-confirmation-required")
+        for script in ("compose-template.sh", "bootstrap-repo.sh"):
+            self.assertTrue((REPO_ROOT / "scripts" / script).is_file(), script)
+        self.assertFalse((REPO_ROOT / "scripts" / "sync-templates.sh").exists())
 
     # 7. Collision with dirty work -------------------------------------------------
     def test_collision_protocol_is_documented_and_inherited(self) -> None:

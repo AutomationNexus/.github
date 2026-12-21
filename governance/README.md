@@ -18,8 +18,7 @@ Edit `registry.yml` on a feature branch, PR it to `master`, and run
 `python scripts/validate-governance.py` before requesting review. Never
 hand-edit a *generated* copy (the workspace-root `CLAUDE.md`/`.claude/`, or a
 synced repo's `.claude/`) to patch drift found here — fix it here and re-run
-the relevant sync script (`sync-workspace.sh`, `sync-shared-claude.sh`, or
-`sync-templates.sh`).
+the relevant sync script (`sync-workspace.sh` or `sync-shared-claude.sh`).
 
 ## Humans vs. AI — the one rule that matters
 
@@ -51,8 +50,9 @@ enforceable rather than aspirational:
 ## Domains
 
 A **domain** is a group of repos that share an owning team and a working context:
-`platform` (`.github` and the 5 templates), `cognitivesystems` (the live-infrastructure
-digital twins) and `apps` (the application repos plus `StackHull`, the product repo).
+`platform` (`.github`, which also holds the starter bundles), `cognitivesystems` (the
+live-infrastructure digital twins) and `apps` (the application repos plus `StackHull`,
+the product repo).
 Every repo sits in exactly one domain. `registry.yml` records this twice, and the
 validator checks that the two agree: the top-level `domains:` list (id, title,
 `owning_team`, `purpose`, `repos`, and the `desk` path `workspace/domains/<id>/`), and
@@ -109,8 +109,8 @@ blocked agent escalates to, not what any agent is allowed to mutate.
 
 ## Exceptions are first-class, not gaps
 
-An entry with `state: exception` (the template repos' documented team policies,
-`sync-templates-direct-push`) is a deliberate, reviewed deviation — each one
+An entry with `state: exception` (e.g. the `public-repo-ci-github-hosted`
+exception) is a deliberate, reviewed deviation — each one
 carries `rationale`, `owner`, and `review_trigger`. Finding one of these is
 not a defect to silently fix; it's a signal to check whether the
 `review_trigger` condition has since been met.
