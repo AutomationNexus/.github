@@ -1,7 +1,9 @@
 # Weekly CI health digest: a read-only sweep over the org's PR CI and
 # privileged workflows. It reports per-repo PR-run span (median / p90), red and
 # cancelled rates, and fails this run if any release or promote job
-# did not land on a self-hosted ARC runner.
+# did not land on a self-hosted ARC runner. Public repos cannot use the org's
+# self-hosted runner group (allows_public_repositories=false), so their privileged
+# jobs run on GitHub-hosted runners instead and are exempt from that gate.
 #
 # Not a reusable workflow - like board-digest.yml and org-project-sync.yml this
 # is a standalone scheduled workflow that lives only in this repo. It writes
@@ -32,7 +34,7 @@ env:
 
 jobs:
   digest:
-    runs-on: ["linux", "x64", "k3s", "ubuntu-latest"]
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Mint CI-Bot App token
@@ -74,6 +76,10 @@ jobs:
               "release-pypi.yml",
               "release-tag.yml",
           }
+
+          # Public repos run privileged jobs GitHub-hosted (exception
+          # public-repo-ci-github-hosted): ARC does not accept them.
+          PUBLIC_REPOS = {"MediaRefinery"}
 
           # Soft target from the audit: a repo whose green PR CI p90 exceeds this
           # is called out, but does not fail the digest on its own.
@@ -154,6 +160,7 @@ jobs:
               ][:PRIV_LIMIT]
 
               off_arc = 0
+              hosted_public = 0
               for run in privileged_runs:
                   try:
                       jobs = api(f"repos/{OWNER}/{repo}/actions/runs/{run['id']}/jobs?per_page=100").get("jobs", [])
@@ -164,6 +171,9 @@ jobs:
                       if not job.get("started_at"):
                           continue  # never started - nothing to attribute
                       if flags_arc(job):
+                          continue
+                      if repo in PUBLIC_REPOS:
+                          hosted_public += 1
                           continue
                       off_arc += 1
                       violations.append(
@@ -180,6 +190,7 @@ jobs:
                   "red": red,
                   "cancelled": cancelled,
                   "off_arc": off_arc,
+                  "hosted_public": hosted_public,
               })
 
           def fmt(value):
@@ -191,13 +202,14 @@ jobs:
               f"Window: last {WINDOW_DAYS} days, PR `ci.yml` runs plus privileged workflows "
               f"({', '.join(sorted(PRIVILEGED))}). Spans are minutes, created-run start to completion.",
               "",
-              "| Repo | PR runs | green | median | p90 | red | cancelled | privileged jobs off ARC |",
-              "|---|---:|---:|---:|---:|---:|---:|---:|",
+              "| Repo | PR runs | green | median | p90 | red | cancelled | privileged jobs off ARC | privileged jobs hosted (public) |",
+              "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
           ]
           for row in rows:
               lines.append(
                   f"| {row['repo']} | {row['pr_runs']} | {row['green']} | {fmt(row['median'])} | "
-                  f"{fmt(row['p90'])} | {row['red']} | {row['cancelled']} | {row['off_arc']} |"
+                  f"{fmt(row['p90'])} | {row['red']} | {row['cancelled']} | {row['off_arc']} | "
+                  f"{row['hosted_public']} |"
               )
 
           slow = [r["repo"] for r in rows if r["p90"] is not None and r["p90"] > P90_TARGET_MIN]
