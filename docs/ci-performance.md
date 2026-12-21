@@ -96,8 +96,12 @@ The org's self-hosted runner group no longer accepts public repositories
 (`allows_public_repositories=false`), so public-repo promote and release also run
 GitHub-hosted: MediaRefinery's `promote-dev-to-main.yml` and `release.yml` and
 StackHull's `promote-dev-to-main.yml` ask for `["ubuntu-24.04"]`, and
-`ci-health.yml` runs on `ubuntu-24.04` and exempts public repos from its
-privileged-jobs-on-ARC gate (private repos still fail the digest off ARC).
+`ci-health.yml` runs on `ubuntu-24.04`, sweeps `MediaRefinery`, `StackHull`,
+`Uploadarr` and `HomeAssistant`, and exempts public repos from its
+privileged-jobs-on-ARC gate (private repos still fail the digest off ARC). Since
+2026-12-21 it tells ARC from hosted by the runner group (`default` vs `GitHub
+Actions`); ARC jobs carry only the labels the workflow asked for, so the old
+`self-hosted` label test misread every ARC job as off-ARC.
 Policy record:
 `governance/registry.yml` exception `public-repo-ci-github-hosted`. The private
 repos are unaffected; public and private repo variables (`CI_*_RUNNER_LABELS`)

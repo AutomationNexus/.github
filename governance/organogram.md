@@ -382,5 +382,11 @@ re-organisation:
 - **Template bundle text** — `templates/B-python-pypi/CLAUDE.md` and `README.md` now
   name `StackHull` instead of the old repo name `CognitiveSystems`; the `template-python-pypi`
   repo gets the fix only after a human-confirmed `scripts/sync-templates.sh` run.
-- **`ci-health.yml`** hard-codes a short repo list (`MediaRefinery`, `Uploadarr`,
-  `HomeAssistant`); Memberarr, StackHull and the twins are not swept.
+- **`ci-health.yml`** hard-codes a short repo list (`MediaRefinery`, `StackHull`,
+  `Uploadarr`, `HomeAssistant`; StackHull added 2026-12-21); Memberarr and the twins
+  are not swept. Since 2026-12-21 it tells ARC from GitHub-hosted by the job's runner
+  group (`default` = ARC, `GitHub Actions` = hosted), because the jobs API does not add
+  an implicit `self-hosted` label to ARC jobs; it gates the caller `release.yml` as
+  well as the shared release workflows, skips jobs that never got a runner, and reports
+  jobs from runs created before their fix (Uploadarr's pack job, fixed in #368) as
+  history instead of failing.

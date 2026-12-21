@@ -841,7 +841,7 @@ exceptions:
       too: since 2026-12-21 MediaRefinery's promote-dev-to-main.yml and release.yml
       and StackHull's promote-dev-to-main.yml ask for `["ubuntu-24.04"]`, and
       ci-health.yml itself runs on ubuntu-24.04. ci-health.yml exempts public
-      repos (MediaRefinery) from its privileged-jobs-on-ARC gate, which now
+      repos (MediaRefinery, StackHull) from its privileged-jobs-on-ARC gate, which now
       applies to private repos only. The CI-Bot-token `auto-revert` job stays on
       ARC (MediaRefinery does not enable it; a public repo that does must keep
       its `runner-labels` on ARC). Public-repo Actions minutes and artifacts are free,
@@ -854,7 +854,9 @@ exceptions:
       carve-out from the "release/promote/deploy never move" rule above, which
       was written for the shared release workflows on private repos: StackHull's
       release authenticates to PyPI with OIDC trusted publishing and stores no secret,
-      and ci-health.yml does not sweep it. Its workflows ask for the bare
+      and ci-health.yml did not sweep it until 2026-12-21 (it now sweeps StackHull as a
+      public repo, so its hosted privileged jobs count as hosted-public, not off-ARC).
+      Its workflows ask for the bare
       `ubuntu-latest` label, which does not pin the hosted pool the way
       `ubuntu-24.04` does, so StackHull should move to the `ubuntu-24.04` convention
       in its own PR. Since 2026-12-21 StackHull's promote-dev-to-main.yml asks for
