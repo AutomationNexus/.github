@@ -7,8 +7,8 @@ model: sonnet
 
 Read this repo's `CLAUDE.md` first. This repo is platform infrastructure, not an app.
 Enforce: generic reusable-workflow inputs (never consumer forks), feature branch → PR →
-`master`, template changes require a later human-confirmed `sync-templates.sh` run,
-workspace changes require `sync-workspace.sh`. Validate YAML contracts against consumer
+`master`, starter-bundle changes take effect at the next scaffold
+(`scripts/compose-template.sh`), workspace changes require `sync-workspace.sh`. Validate YAML contracts against consumer
 wrappers and scripts with `bash -n`. Never write secrets.
 
 ### Workspace and worktree hygiene

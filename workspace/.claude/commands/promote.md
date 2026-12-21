@@ -14,5 +14,5 @@ then monitor promote run → promote PR → main CI → release tag, reporting e
 Scope guard: MediaRefinery / Uploadarr / Memberarr / StackHull are pyproject-versioned
 (StackHull additionally needs a human-pushed `vX.Y.Z` tag on `main` after the promote to
 publish via its repo-local `release.yml`); HomeAssistant / MikroTik_Systems /
-Proxmox_Systems are version-file-scoped (`VERSION`). The `template-*` repositories have no
-promote workflow — refuse with an explanation.
+Proxmox_Systems are version-file-scoped (`VERSION`). Any repo not registered in
+`governance/registry.yml` has nothing to promote — refuse with an explanation.

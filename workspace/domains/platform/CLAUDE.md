@@ -18,8 +18,7 @@ authoritative; this one is a convenience copy):
 
 | Repo | Role |
 |---|---|
-| `.github` | The meta-repo: reusable workflows, `templates/`, `scripts/`, `rulesets/`, `governance/`, `workspace/` (the canonical Claude layer for every desk). Trunk is `master`. |
-| `template-python-docker`, `template-python-pypi`, `template-docker-ha-addon`, `template-infra-main-only`, `template-ha-config` | The five live starter repos, synced from `.github/templates/` by `scripts/sync-templates.sh`. Feature branch → PR → `main`; no `dev`. |
+| `.github` | The meta-repo: reusable workflows, `templates/` (the canonical starter bundles, composed into new repos by `scripts/compose-template.sh` / `scripts/bootstrap-repo.sh`), `scripts/`, `rulesets/`, `governance/`, `workspace/` (the canonical Claude layer for every desk). Trunk is `master`. |
 
 Owning team: `automationnexus-platform`. The platform domain serves every other domain, so a
 platform change is a **contract change for all consumers**: treat it that way.
@@ -30,8 +29,8 @@ Rule of thumb: open Claude at the **lowest folder that contains every repo you w
 
 | You want to… | Open Claude in |
 |---|---|
-| Change one platform repo (a workflow, a script, one template repo) | that repo (`.github/` or `template-*/`) |
-| Design or land a change that spans `.github` and the template repos (a new shared-workflow input plus its template bundle plus the live template repos) | **here**, `platform/` |
+| Change one platform repo (a workflow, a script, a starter bundle) | that repo (`.github/`) |
+| Design or land a change that spans `.github` and the starter bundles (a new shared-workflow input plus its template bundle) | **here**, `platform/` |
 | Add a generic input to a shared workflow because a consumer repo needs new CI behavior | **here** (the consumer repo hands the need up; see "Reusable workflows") |
 | Work that spans domains (a release, an audit, governance, cleanup, a new repo) | the workspace root (org desk) |
 
@@ -45,14 +44,12 @@ Desk agents (this folder's `.claude/agents/`):
 
 | Agent | Use for |
 |---|---|
-| `platform-engineer` | Implementing changes in `.github`: workflows, `templates/`, `scripts/`, `rulesets/`, `workspace/`. Edits files; PR flow only. |
-| `template-steward` | Keeping `templates/` bundles, the five `template-*` repos and the app repos' shared Claude layer (`templates/_shared/.claude/`) consistent. |
+| `platform-engineer` | Implementing changes in `.github`: workflows, `templates/` bundles, `scripts/`, `rulesets/`, `workspace/`, and keeping the app repos' shared Claude layer (`templates/_shared/.claude/`) consistent. Edits files; PR flow only. |
 
-Desk commands (this folder's `.claude/commands/`): `/sync-templates` (template repo sync,
-human-confirmed, owner `template-steward`), `/sync-workspace` (workspace root / desk copy
-refresh, human-confirmed) and `/clean-workspace` (workspace leftover cleanup: scan →
-per-repo consult → exact-list confirmation → apply → verify, human-confirmed) — the last
-two are owned by `platform-engineer`.
+Desk commands (this folder's `.claude/commands/`): `/sync-workspace` (workspace root / desk
+copy refresh, human-confirmed) and `/clean-workspace` (workspace leftover cleanup: scan →
+per-repo consult → exact-list confirmation → apply → verify, human-confirmed), both owned
+by `platform-engineer`.
 
 `.github` also has its own repo team (`architect`, `reviewer`, `qa-gatekeeper`,
 `security-auditor`, `workflow-engineer`) that loads only in a session opened inside `.github`.
@@ -84,7 +81,7 @@ again right before any push, PR operation, dispatch or merge:
 2. Treat an open PR, another branch or a running workflow on the same paths as active work.
 3. Never `reset --hard`, `clean` or force-checkout over a branch you did not create this turn.
 4. Isolate in a worktree (`<root>/_worktrees/<repo>-<purpose>`, or `../<repo>-<purpose>` in the
-   flat layout) off `origin/master` (`.github`) or `origin/main` (template repos).
+   flat layout) off `origin/master` (`.github`).
 5. Re-check live state immediately before every mutating call; if it moved, report the race.
 
 ## Platform contracts
@@ -114,11 +111,13 @@ secret value: `scripts/bootstrap-repo.sh` reads secrets from the operator's loca
 
 - Edit `templates/` and `workspace/` only by feature branch → PR → `master`. A merge to `master`
   is human-gated; no agent self-merges a `.github` PR.
-- After editing anything under `templates/`, **flag that `scripts/sync-templates.sh` must be run
-  separately**. It direct-pushes to the five template repos' `main`, the org's one documented
-  direct-push exception, and needs explicit human confirmation every run. Run
-  `scripts/sync-templates.sh --check` first. The template repos have GitHub Actions disabled on
-  purpose; that is not a bug.
+- `templates/` bundles are the **one canonical source**: there are no live `template-*` repos
+  (removed 2026-12-21). `tests/test_templates.py` checks every bundle on this repo's PRs, so
+  a change here is tested before any repo uses it. A new repo gets its files from
+  `scripts/bootstrap-repo.sh`, which composes `templates/_shared/` + `templates/<group>/`
+  with `scripts/compose-template.sh` into the empty repo as its first commit on `main`. For
+  an existing repo that was made from a bundle, compose into a scratch dir and commit the
+  files by PR like any other change.
 - After editing `templates/_shared/.claude/`, propagation to the app repos is
   `scripts/sync-shared-claude.sh` (feature-branch PRs to each repo's protected branch).
 - After editing anything under `workspace/`, **flag that `scripts/sync-workspace.sh` refreshes the

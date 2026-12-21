@@ -7,19 +7,19 @@ CI/CD is provided by the org reusable workflows in `automationnexus/.github@v1`
 
 ---
 
-## 1. Create your repo from this template
+## 1. Create an empty repo
 
-**Use this template → Create a new repository** (owner `AutomationNexus`), or:
+Create an **empty** repo in the org — no README, no `.gitignore`, no licence:
 
 ```bash
-gh repo create AutomationNexus/<your-repo> \
-  --template AutomationNexus/template-ha-config \
-  --private --clone
+gh repo create AutomationNexus/<your-repo> --private
 ```
 
-## 2. Bootstrap (one-time)
+## 2. Bootstrap (scaffolds the bundle + wires the repo)
 
-Run in **Git Bash / WSL** from a clone of the org `.github` repo:
+Run in **Git Bash / WSL** from a clone of the org `.github` repo.
+It composes this group's bundle (`templates/_shared/` + `templates/E-ha-config/`)
+into the empty repo as its first commit on `main`, then does the wiring:
 
 ```bash
 cd /c/Users/<you>/.../GitHub/.github
@@ -37,8 +37,8 @@ bash scripts/bootstrap-repo.sh AutomationNexus/<your-repo> E <private|public>
 | env `CI_BOT_APP_ID` | CI-Bot App id | `4168350` |
 | env `CI_BOT_APP_PRIVATE_KEY_PATH` | path to the App `.pem` | your Downloads path |
 
-What it does: sets the CI-Bot App repo secrets, creates `dev` as default, and
-(public only) applies the rulesets.
+What it does: scaffolds the group bundle onto `main`, sets the CI-Bot App repo
+secrets, creates `dev` as default, and (public only) applies the rulesets.
 
 ## 3. Add files
 

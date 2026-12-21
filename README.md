@@ -26,7 +26,7 @@ hijacked upstream release therefore cannot change what runs in the reusable work
 composite actions consumers call here, even though they run with the CI-Bot token. Local
 (`./...`) references and `automationnexus/.github/...` references are exempt; those are
 versioned by this repo's own `v1` tag. The `templates/` starter bundles are out of scope:
-they are synced to the template repos by `scripts/sync-templates.sh`, not run from here.
+they are scaffolded into new repos by `scripts/bootstrap-repo.sh`, not run from here.
 
 - **Refresh:** `.github/dependabot.yml` runs weekly and opens one grouped
   `chore(deps)` pull request for all `github-actions` updates, rewriting both the SHA and the
@@ -277,12 +277,16 @@ python -m unittest tests/test_promote_reconcile.py
 
 ## New repos
 
-- **Full guide**: [`docs/new-repo-guide.md`](docs/new-repo-guide.md) — click-to-create + the
-  `scripts/bootstrap-repo.sh` one-shot that wires branches, default branch, secrets, and protection.
-- **Starter bundles**: `.github/templates/<group>/` — copy the whole `.github/` for the matching group:
+- **Full guide**: [`docs/new-repo-guide.md`](docs/new-repo-guide.md) — create an empty repo, then the
+  `scripts/bootstrap-repo.sh` one-shot that scaffolds the starter bundle and wires branches, default
+  branch, secrets, and protection.
+- **Starter bundles**: `.github/templates/<group>/` — canonical bundles, not live repos (the five
+  `template-*` repos were removed on 2026-12-21). `scripts/compose-template.sh <group> <dir>` composes
+  `templates/_shared/` + `templates/<group>/` into a directory; `bootstrap-repo.sh` uses it for an
+  empty repo's first commit on `main`.
   - `A-python-docker`, `B-python-pypi`, `C-docker-ha-addon`, `D-infra-main-only`, `E-ha-config`
-  - See `.github/templates/README.md` for the group table and per-group setup.
-  - **After editing any starter bundle, run `scripts/sync-templates.sh`** — it does not auto-sync to the `AutomationNexus/template-*` repos.
+  - See `templates/README.md` for the group table and per-group setup; `tests/test_templates.py`
+    checks the bundles on every PR here.
 
 ## AI tooling
 
@@ -319,9 +323,9 @@ branches, teams, rulesets); failures there are reported as `permission-limited`,
 errors, when the query itself is unauthorized rather than the state being wrong.
 
 Scenario fixtures assert routing, required agents, confirmation points, and expected
-artifacts for 8 realistic task shapes (trivial fix, multi-domain feature, shared-workflow
-rollout, security-sensitive change, promote, template sync, collision, and permission-limited
-query) against the real registry — read-only, no dispatch:
+artifacts for realistic task shapes (trivial fix, multi-domain feature, shared-workflow
+rollout, security-sensitive change, promote, new-repo scaffold, collision, and
+permission-limited query) against the real registry — read-only, no dispatch:
 
 ```bash
 python -m unittest tests/test_governance_scenarios.py

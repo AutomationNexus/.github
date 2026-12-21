@@ -8,20 +8,20 @@ CI/CD is provided by the org reusable workflows in `automationnexus/.github@v1`
 
 ---
 
-## 1. Create your repo from this template
+## 1. Create an empty repo
 
-**Use this template → Create a new repository** (owner `AutomationNexus`), or:
+Create an **empty** repo in the org — no README, no `.gitignore`, no licence:
 
 ```bash
-gh repo create AutomationNexus/<your-repo> \
-  --template AutomationNexus/template-python-docker \
-  --private --clone
+gh repo create AutomationNexus/<your-repo> --private
 ```
 
-## 2. Bootstrap (one-time wiring the template can't copy)
+## 2. Bootstrap (scaffolds the bundle + wires the repo)
 
 Run in **Git Bash / WSL** from a clone of the org `.github` repo
-(`https://github.com/AutomationNexus/.github` → `scripts/bootstrap-repo.sh`):
+(`https://github.com/AutomationNexus/.github` → `scripts/bootstrap-repo.sh`).
+It composes this group's bundle (`templates/_shared/` + `templates/A-python-docker/`)
+into the empty repo as its first commit on `main`, then does the wiring:
 
 ```bash
 cd /c/Users/<you>/.../GitHub/.github
@@ -39,9 +39,9 @@ bash scripts/bootstrap-repo.sh AutomationNexus/<your-repo> A <private|public>
 | env `CI_BOT_APP_ID` | CI-Bot App id | `4168350` |
 | env `CI_BOT_APP_PRIVATE_KEY_PATH` | path to the App `.pem` | your Downloads path |
 
-What it does: sets the `CI_BOT_APP_ID` / `CI_BOT_APP_PRIVATE_KEY` repo secrets,
-creates `dev` and makes it the default branch, and (public repos only) applies the
-`protect-dev` + `protect-main` rulesets. The CI-Bot App is already installed org-wide,
+What it does: scaffolds the group bundle onto `main`, sets the `CI_BOT_APP_ID` /
+`CI_BOT_APP_PRIVATE_KEY` repo secrets, creates `dev` and makes it the default branch,
+and (public repos only) applies the `protect-dev` + `protect-main` rulesets. The CI-Bot App is already installed org-wide,
 so no per-repo App install is needed.
 
 ## 3. Replace placeholders

@@ -11,7 +11,7 @@ These are the only entities holding real GitHub permissions.
 | Team | Default repo permission | Purpose | State |
 |---|---|---|---|
 | `automationnexus-admins` | admin | Org ownership, billing, ruleset/security-setting changes, final escalation | active |
-| `automationnexus-platform` | maintain | Owns the platform domain — `.github` (reusable workflows, scripts, rulesets, this registry) and the 5 `template-*` repos | active |
+| `automationnexus-platform` | maintain | Owns the platform domain — `.github` (reusable workflows, starter bundles in `templates/`, scripts, rulesets, this registry) | active |
 | `automationnexus-security` | triage | Security-sensitive paths org-wide — workflows, permissions, secrets hygiene, denylists | active |
 | `automationnexus-release` | write | Promote/release paths — dispatch triggers, release workflows, tag/version policy | active |
 | `automationnexus-cognitivesystems` | write | Owns the cognitivesystems domain — the live-infrastructure digital twins (`Proxmox_Systems`, `MikroTik_Systems`, `HomeAssistant`) | active |
@@ -35,7 +35,7 @@ exactly-one rule and that each repo's `owning_team` equals its domain's).
 
 | Domain | Owning team | Repos | Desk (canonical source) |
 |---|---|---|---|
-| `platform` | `automationnexus-platform` | `.github`, `template-python-docker`, `template-python-pypi`, `template-docker-ha-addon`, `template-infra-main-only`, `template-ha-config` | `workspace/domains/platform/` |
+| `platform` | `automationnexus-platform` | `.github` (starter bundles live in `templates/`; the 5 live `template-*` repos were removed 2026-12-21) | `workspace/domains/platform/` |
 | `cognitivesystems` | `automationnexus-cognitivesystems` | `Proxmox_Systems`, `MikroTik_Systems`, `HomeAssistant` | `workspace/domains/cognitivesystems/` |
 | `apps` | `automationnexus-apps` | `StackHull`, `Uploadarr`, `Memberarr`, `MediaRefinery` | `workspace/domains/apps/` |
 
@@ -86,7 +86,7 @@ at a human operator.
 Domain desk agents (`desk_agents:` in the registry; load only in a session opened
 at `<root>/<domain>/`, never at the org desk — the platform desk carries the
 `.github`-internals roles):
-  platform/          platform-engineer (repo-write), template-steward (repo-write)
+  platform/          platform-engineer (repo-write)
   cognitivesystems/  infra-lead (read-only), infra-inspector (read-only)
   apps/              apps-lead (read-only), pack-integrator (read-only)
 
@@ -101,13 +101,15 @@ Every full/config-only repo (independently, not a child of any org agent):
 escalates to `chief-architect`. `chief-architect` and `security-officer`
 escalate directly to the human operator — no AI node is their parent.
 
-`platform-engineer` and `template-steward` are **platform-desk** agents
+`platform-engineer` is the **platform-desk** agent
 (`domains:` → `platform` → `desk_agents`): a session opened at `platform/`
-loads them alongside the org `CLAUDE.md`. They keep their escalation targets
-(`template-steward` → `platform-engineer` → `chief-architect`). The desk's
-commands — `/sync-templates`, `/sync-workspace`, `/clean-workspace` — are
-registered as `desk_commands` and load only in that session; a root session
-routes that work to the platform desk instead of running it itself.
+loads it alongside the org `CLAUDE.md`. It escalates to `chief-architect`.
+The desk's commands — `/sync-workspace`, `/clean-workspace` — are registered
+as `desk_commands` and load only in that session; a root session routes that
+work to the platform desk instead of running it itself. (`template-steward`
+and `/sync-templates` were removed 2026-12-21 with the live `template-*`
+repos; starter bundles are scaffolded by `scripts/compose-template.sh` /
+`scripts/bootstrap-repo.sh`.)
 
 Repo-core teams are **not** children of any org agent in the runtime sense —
 org agents cannot spawn repo-tier agents (subagents cannot spawn subagents,
@@ -119,11 +121,7 @@ and `.claude/` doesn't cascade). The link is a **handoff brief**, produced by
 | Repo | Domain | Class | Default branch | Team policy | Sync role | Owning team | State |
 |---|---|---|---|---|---|---|---|
 | `.github` | platform | meta | `master` | meta-core | canonical-source | automationnexus-platform | active |
-| `template-python-docker` | platform | template (A) | `main` | full-core | template-target | automationnexus-platform | active |
-| `template-python-pypi` | platform | template (B) | `main` | full-core | template-target | automationnexus-platform | active |
-| `template-docker-ha-addon` | platform | template (C) | `main` | full-core | template-target | automationnexus-platform | active |
-| `template-infra-main-only` | platform | template (D) | `main` | stub | template-target | automationnexus-platform | active |
-| `template-ha-config` | platform | template (E) | `main` | full-core | template-target | automationnexus-platform | active |
+| ~~`template-*` (5 repos)~~ | platform | — | — | — | — | — | removed 2026-12-21; bundles in `templates/` |
 | `Proxmox_Systems` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | needs-verification |
 | `MikroTik_Systems` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | active |
 | `HomeAssistant` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | active |
@@ -168,7 +166,6 @@ repo's sibling clone (see "Resolved" #7 below).
 | `.github` platform work (workflows, templates, rulesets, scripts) | platform desk (`platform-engineer`) | open Claude at `<root>/platform/` (from the root: `/dispatch`) |
 | Release / promote | `release-manager` | `/promote` (human-confirmed) |
 | Org-wide security review | `security-officer` | `/org-audit` |
-| Template ↔ app-repo shared-layer drift | platform desk (`template-steward`) | open Claude at `<root>/platform/`, then `/sync-templates` (human-confirmed) |
 | Workspace root refresh | platform desk (`platform-engineer`) | open Claude at `<root>/platform/`, then `/sync-workspace` (human-confirmed) |
 | Workspace leftover cleanup | platform desk (`platform-engineer`) | open Claude at `<root>/platform/`, then `/clean-workspace` (human-confirmed) |
 | New repo | `chief-architect` | `/new-repo` (human-confirmed) |
@@ -223,6 +220,8 @@ repo's sibling clone (see "Resolved" #7 below).
    2026-07-11) that added the full shared core to groups A/B/C/E and a new
    `execute.md` to group D. `registry.yml` and `workspace/CLAUDE.md`
    (`pyproject.toml`/`bump-type` phrasing) updated accordingly, 2026-07-14.
+   (The 5 live template repos were removed 2026-12-21; the bundles in
+   `templates/` are now the only copies and are composed at scaffold time.)
 9. **`scripts/sync-workspace.sh --force` and `scripts/sync-templates.sh`
    (all 5 groups), human-confirmed 2026-07-14.** Workspace root refreshed
    (backup at `workspace/.backups/20260714T161034Z/`). Template sync pushed
@@ -321,12 +320,14 @@ repo's sibling clone (see "Resolved" #7 below).
     layer and governance docs. Template files and the repo-root `CLAUDE.md` were
     not touched by that sweep (see "Still open").
 14. **Platform-desk roles moved off the org desk, 2026-12-20.** The
-    `.github`-internals agents `platform-engineer` and `template-steward`, and the
-    commands `/sync-templates`, `/sync-workspace` and `/clean-workspace`, are now
+    `.github`-internals agent `platform-engineer` and the
+    commands `/sync-workspace` and `/clean-workspace` are now
     **platform-desk** entries (`domains:` → `platform` → `desk_agents` /
     `desk_commands` in `registry.yml`; canonical files under
     `workspace/domains/platform/.claude/`). They no longer render into the
     workspace root's `.claude/`; a session opened at `platform/` loads them.
+    (`template-steward` and `/sync-templates` were later removed altogether,
+    2026-12-21, with the live `template-*` repos.)
     `schema.json` and `scripts/validate-governance.py` validate desk agents and
     commands (a desk command's owner must be a desk agent on the same desk; desk
     agents and commands may not shadow org ones or repeat across desks).
@@ -380,8 +381,8 @@ re-organisation:
   files without the `<!-- repo-specific -->` marker are skipped with a warning until
   migrated by hand.
 - **Template bundle text** — `templates/B-python-pypi/CLAUDE.md` and `README.md` now
-  name `StackHull` instead of the old repo name `CognitiveSystems`; the `template-python-pypi`
-  repo gets the fix only after a human-confirmed `scripts/sync-templates.sh` run.
+  name `StackHull` instead of the old repo name `CognitiveSystems` (the bundle is
+  canonical; the live `template-python-pypi` repo was removed 2026-12-21).
 - **`ci-health.yml`** hard-codes a short repo list (`MediaRefinery`, `StackHull`,
   `Uploadarr`, `HomeAssistant`; StackHull added 2026-12-21); Memberarr and the twins
   are not swept. Since 2026-12-21 it tells ARC from GitHub-hosted by the job's runner

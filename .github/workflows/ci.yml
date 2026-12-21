@@ -27,7 +27,7 @@ on:
         default: true
         type: boolean
       main-direct-push-allow-pattern:
-        description: "Optional JS regex tested against the head commit message, allowing a sanctioned non-bot, non-PR direct push to main to pass Guard Main Direct Push (e.g. the sync-templates.sh resync commit on template-* repos). Empty (default) preserves existing behavior -- no additional direct pushes are allowed. A malformed pattern is logged and ignored (fails safe: does not allow)."
+        description: "Optional JS regex tested against the head commit message, allowing a sanctioned non-bot, non-PR direct push to main to pass Guard Main Direct Push . Empty (default) preserves existing behavior -- no additional direct pushes are allowed. A malformed pattern is logged and ignored (fails safe: does not allow)."
         required: false
         default: ""
         type: string
@@ -389,7 +389,7 @@ jobs:
             }
             if (context.payload.created) {
               // Branch creation (e.g. bootstrap-repo.sh creating dev from main via the
-              // Git Data API, or a template-derived repo's initial branch). Same
+              // Git Data API, or bootstrap-repo.sh's first scaffold push on a new repo). Same
               // exemption as the auto-revert job's "before === all-zeros" check below --
               // not a content push circumventing PR review.
               core.info("Branch creation push -- guard does not apply. OK.");
@@ -439,8 +439,8 @@ jobs:
                 core.info("Allowed PR-merge push to main."); return;
               }
             }
-            // Optional, per-caller escape hatch for a sanctioned non-PR direct push (e.g.
-            // sync-templates.sh's resync commit to a template-* repo's main). Default input
+            // Optional, per-caller escape hatch for a sanctioned non-PR direct push that the
+            // caller explicitly opts in to allow. Default input
             // is empty, so every existing consumer keeps rejecting all direct pushes exactly
             // as before -- this only ever widens behavior for a caller that opts in.
             const allowPattern = (process.env.MAIN_DIRECT_PUSH_ALLOW_PATTERN || "").trim();

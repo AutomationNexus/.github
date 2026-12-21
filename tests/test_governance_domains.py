@@ -77,7 +77,7 @@ class RealRegistryDomainTests(unittest.TestCase):
     def test_domain_membership(self) -> None:
         self.assertEqual(
             set(self.domains["platform"]["repos"]),
-            {".github", "template-python-docker", "template-python-pypi", "template-docker-ha-addon", "template-ha-config", "template-infra-main-only"},
+            {".github"},
         )
         self.assertEqual(set(self.domains["cognitivesystems"]["repos"]), {"Proxmox_Systems", "MikroTik_Systems", "HomeAssistant"})
         self.assertEqual(set(self.domains["apps"]["repos"]), {"StackHull", "Uploadarr", "Memberarr", "MediaRefinery"})
@@ -216,12 +216,12 @@ class RealRegistryDomainTests(unittest.TestCase):
     def test_platform_only_agents_and_commands_live_on_the_platform_desk(self) -> None:
         org_agents = {a["name"] for a in self.registry["org_agents"]}
         root_commands = {f"/{p.stem}" for p in (REPO_ROOT / "workspace" / ".claude" / "commands").glob("*.md")}
-        for name in ("platform-engineer", "template-steward"):
+        for name in ("platform-engineer",):
             self.assertNotIn(name, org_agents)
             self.assertFalse((REPO_ROOT / "workspace" / ".claude" / "agents" / f"{name}.md").exists())
             self.assertTrue((REPO_ROOT / "workspace" / "domains" / "platform" / ".claude" / "agents" / f"{name}.md").is_file())
         platform_commands = {c["name"] for c in self.domains["platform"].get("desk_commands", [])}
-        self.assertEqual(platform_commands, {"/sync-templates", "/sync-workspace", "/clean-workspace"})
+        self.assertEqual(platform_commands, {"/sync-workspace", "/clean-workspace"})
         self.assertFalse(platform_commands & root_commands)
 
     def test_domain_desk_content_has_no_addresses_or_key_material(self) -> None:

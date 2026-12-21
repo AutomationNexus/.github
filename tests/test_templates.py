@@ -1,10 +1,10 @@
 """Validate the templates/ starter bundles in this repo's own CI.
 
-Actions are disabled on the five template-* repos themselves (docs/new-repo-guide.md: a
-scaffold shouldn't run its own CI, and their release would try to publish
-`replace-me` images). So nothing ever ran a template's workflows, lint or tests: a broken
-template only surfaced on a freshly bootstrapped repo's first PR. These tests run on every
-PR here instead, before scripts/sync-templates.sh pushes a bundle anywhere.
+There are no live template repos (the five template-* repos were removed 2026-12-21):
+the bundles under templates/ are the one canonical copy and are composed into a new repo
+by scripts/compose-template.sh at scaffold time. So nothing else ever runs a bundle's
+workflows, lint or tests: a broken bundle would only surface on a freshly bootstrapped
+repo's first PR. These tests run on every PR here instead.
 
 - Every caller of a shared workflow passes only inputs/secrets that workflow declares and
   every input it requires (GitHub otherwise fails the run at startup).
@@ -14,6 +14,7 @@ PR here instead, before scripts/sync-templates.sh pushes a bundle anywhere.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -140,7 +141,7 @@ class PythonBundles(unittest.TestCase):
     def test_smoke_tests_pass(self) -> None:
         for bundle in PYTHON_BUNDLES:
             with self.subTest(bundle=bundle), tempfile.TemporaryDirectory() as tmp:
-                # A copy, so no __pycache__ lands in the bundle that sync-templates.sh copies.
+                # A copy, so no __pycache__ lands in the canonical bundle.
                 work = Path(tmp) / bundle
                 shutil.copytree(
                     TEMPLATES / bundle,
@@ -239,6 +240,89 @@ class SharedCiShardingContract(unittest.TestCase):
         for job_id in ("frontend", "e2e-shard"):
             with self.subTest(job=job_id):
                 self.assertIn("vars.CI_FRONTEND_RUNNER_LABELS", str(self.jobs[job_id]["runs-on"]))
+
+
+class ComposeTemplate(unittest.TestCase):
+    """scripts/compose-template.sh: _shared base layer + the group overlay, group wins."""
+
+    COMMON = (
+        ".gitignore",
+        ".github/dev-only-paths",
+        ".github/workflows/auto-merge.yml",
+        ".github/workflows/ci.yml",
+        ".claude/settings.json",
+        "CLAUDE.md",
+        "README.md",
+    )
+    FULL_CORE = (
+        ".claude/agents/architect.md",
+        ".claude/agents/reviewer.md",
+        ".claude/agents/security-auditor.md",
+        ".claude/commands/release.md",
+    )
+
+    @staticmethod
+    def bash() -> str:
+        # On Windows the first `bash` on PATH is WSL's, which cannot see C:/ paths;
+        # prefer Git Bash (what the bootstrap docs tell the operator to use).
+        if os.name == "nt":
+            for candidate in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files\Git\usr\bin\bash.exe"):
+                if Path(candidate).is_file():
+                    return candidate
+        return shutil.which("bash") or "bash"
+
+    def compose(self, group: str, dest: Path) -> None:
+        script = ROOT / "scripts" / "compose-template.sh"
+        self.assertTrue(script.is_file(), "scripts/compose-template.sh is missing")
+        result = subprocess.run(
+            (self.bash(), script.as_posix(), group, dest.as_posix()),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_every_group_composes_shared_layer_and_overlay(self) -> None:
+        for group in ("A", "B", "C", "D", "E"):
+            with self.subTest(group=group), tempfile.TemporaryDirectory() as tmp:
+                dest = Path(tmp) / "repo"
+                self.compose(group, dest)
+                for rel in self.COMMON:
+                    self.assertTrue((dest / rel).is_file(), f"{group}: {rel} missing")
+                self.assertIsInstance(json.loads((dest / ".claude" / "settings.json").read_text(encoding="utf-8")), dict)
+                bundle = next(d for d in TEMPLATES.iterdir() if d.name.startswith(group + "-"))
+                for overlay in bundle.glob(".github/workflows/*.yml"):
+                    self.assertTrue(
+                        (dest / ".github" / "workflows" / overlay.name).is_file(),
+                        f"{group}: overlay workflow {overlay.name} missing",
+                    )
+
+    def test_full_core_groups_get_shared_agents_and_commands(self) -> None:
+        for group in ("A", "B", "C", "E"):
+            with self.subTest(group=group), tempfile.TemporaryDirectory() as tmp:
+                dest = Path(tmp) / "repo"
+                self.compose(group, dest)
+                for rel in (*self.FULL_CORE, ".claude/agents/qa-gatekeeper.md", ".claude/commands/execute.md"):
+                    self.assertTrue((dest / rel).is_file(), f"{group}: {rel} missing")
+
+    def test_group_d_keeps_its_minimal_team(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "repo"
+            self.compose("D", dest)
+            for rel in (".claude/agents/qa-gatekeeper.md", ".claude/commands/execute.md", ".claude/commands/qa.md"):
+                self.assertTrue((dest / rel).is_file(), f"D: {rel} missing")
+            for rel in (".claude/agents/architect.md", ".claude/agents/security-auditor.md", ".claude/commands/release.md"):
+                self.assertFalse((dest / rel).exists(), f"D should not get {rel}")
+
+    def test_compose_leaves_no_caches(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "repo"
+            self.compose("A", dest)
+            junk = [p for p in dest.rglob("*") if p.name in ("__pycache__", ".ruff_cache", ".pytest_cache") or p.name.endswith(".egg-info")]
+            self.assertEqual(junk, [])
+
+    def test_old_sync_script_is_gone(self) -> None:
+        self.assertFalse((ROOT / "scripts" / "sync-templates.sh").exists())
 
 
 if __name__ == "__main__":

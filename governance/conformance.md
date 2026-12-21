@@ -1,5 +1,13 @@
 # Conformance record
 
+> **2026-12-21:** the five live `template-*` repos (`template-python-docker`,
+> `template-python-pypi`, `template-docker-ha-addon`, `template-infra-main-only`,
+> `template-ha-config`) were removed. The canonical starter bundles remain in
+> `templates/<group>/`; `scripts/compose-template.sh` composes them and
+> `scripts/bootstrap-repo.sh` scaffolds a new repo from them. The template rows
+> and the `sync-templates.sh` notes below are the historical 2026-07 record and
+> are kept as-is.
+
 Full per-repo AI-governance conformance audit, plan Section 14. Produced by
 reading every repo's local sibling clone (`../../<repo>` from this file)
 against `registry.yml`, plus the canonical `templates/` and

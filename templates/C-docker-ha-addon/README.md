@@ -16,19 +16,19 @@ add-on. A user cannot "subscribe to a different branch", so the add-on folder ha
 on `main`, not in a separate repo or a branch. See Home Assistant's own add-on
 documentation for the end-user-facing explanation.
 
-## 1. Create your repo from this template
+## 1. Create an empty repo
 
-**Use this template → Create a new repository** (owner `AutomationNexus`), or:
+Create an **empty** repo in the org — no README, no `.gitignore`, no licence:
 
 ```bash
-gh repo create AutomationNexus/<your-repo> \
-  --template AutomationNexus/template-docker-ha-addon \
-  --private --clone
+gh repo create AutomationNexus/<your-repo> --private
 ```
 
-## 2. Bootstrap (one-time)
+## 2. Bootstrap (scaffolds the bundle + wires the repo)
 
-Run in **Git Bash / WSL** from a clone of the org `.github` repo:
+Run in **Git Bash / WSL** from a clone of the org `.github` repo.
+It composes this group's bundle (`templates/_shared/` + `templates/C-docker-ha-addon/`)
+into the empty repo as its first commit on `main`, then does the wiring:
 
 ```bash
 cd /c/Users/<you>/.../GitHub/.github
@@ -38,7 +38,7 @@ CI_BOT_APP_PRIVATE_KEY_PATH="/c/Users/<you>/Downloads/automationnexus-ci-bot.<da
 bash scripts/bootstrap-repo.sh AutomationNexus/<your-repo> C <private|public>
 ```
 
-What it does: sets the CI-Bot App repo secrets, creates the `dev` branch, sets **`main`**
+What it does: scaffolds the group bundle onto `main`, sets the CI-Bot App repo secrets, creates the `dev` branch, sets **`main`**
 as the default branch (Group C is the one group where this differs from the other
 main-dev groups — see "Why one repo, not two" above: Home Assistant's add-on-repository
 feature reads whatever branch GitHub reports as default, with no way for a user to pin a
