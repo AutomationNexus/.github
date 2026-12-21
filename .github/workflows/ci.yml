@@ -781,7 +781,10 @@ jobs:
     if: inputs.pip-install-cmd != '' && inputs.test-cmd != '' && github.event_name == 'pull_request'
     needs: [shard-plan]
     runs-on: ${{ fromJSON(inputs.heavy-runner-labels || inputs.runner-labels) }}
-    timeout-minutes: 25
+    # 40 min: a solo backend shard takes ~10-18 min, but two heavy shards sharing
+    # the 2-runner ARC pool both crossed 25 min with no failing tests (Memberarr
+    # #90/#91, 2026-12-21), so 25 min was too tight for concurrent PRs.
+    timeout-minutes: 40
     strategy:
       # Every shard runs even if one fails, so the aggregate reports the real
       # result instead of a partial one.
