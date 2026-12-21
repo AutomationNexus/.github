@@ -818,11 +818,17 @@ exceptions:
       repos (Uploadarr, Memberarr, and the infrastructure twins).
       Constraints: the label is `ubuntu-24.04`, the GitHub-hosted-only label --
       ARC also advertises `ubuntu-latest`, so `ubuntu-latest` cannot pin the
-      hosted pool. Only secret-free jobs move: the CI-Bot-token `auto-revert`
-      job stays on ARC (MediaRefinery does not enable it; a public repo that
-      does must keep its `runner-labels` on ARC), and release, promote, deploy
-      and deploy workflows never move -- ci-health.yml turns red if any of
-      those starts off ARC. Public-repo Actions minutes and artifacts are free,
+      hosted pool. The org's self-hosted runner group no longer accepts public
+      repositories (allows_public_repositories=false, observed 2026-12-21), so a
+      public-repo job asking for the ARC labels queues with no runner at all.
+      Public-repo promote and release therefore run on GitHub-hosted ubuntu-24.04
+      too: since 2026-12-21 MediaRefinery's promote-dev-to-main.yml and release.yml
+      and StackHull's promote-dev-to-main.yml ask for `["ubuntu-24.04"]`, and
+      ci-health.yml itself runs on ubuntu-24.04. ci-health.yml exempts public
+      repos (MediaRefinery) from its privileged-jobs-on-ARC gate, which now
+      applies to private repos only. The CI-Bot-token `auto-revert` job stays on
+      ARC (MediaRefinery does not enable it; a public repo that does must keep
+      its `runner-labels` on ARC). Public-repo Actions minutes and artifacts are free,
       so the org's no-payment-method guard is unaffected. Measurements and
       rollout record: docs/ci-performance.md.
       StackHull specifics (2026-12-19): every job in the last three runs of each
@@ -835,13 +841,13 @@ exceptions:
       and ci-health.yml does not sweep it. Its workflows ask for the bare
       `ubuntu-latest` label, which does not pin the hosted pool the way
       `ubuntu-24.04` does, so StackHull should move to the `ubuntu-24.04` convention
-      in its own PR. Since 2026-12-21 StackHull also calls the shared
-      promote-dev-to-main.yml@v1 with MediaRefinery's runner labels, so its promote
-      jobs run on the ARC pool, not hosted.
+      in its own PR. Since 2026-12-21 StackHull's promote-dev-to-main.yml asks for
+      `["ubuntu-24.04"]`, so its promote job runs GitHub-hosted like its CI and release.
     owner: automationnexus-platform
     review_trigger: >
-      any private repo resolving a hosted runner label; any hosted job needing
-      a secret, CI-Bot token, GHCR push or Garage access; a public repo enabling
+      any private repo resolving a hosted runner label; any public-repo hosted job
+      other than promote, release or ci-health needing a secret, CI-Bot token,
+      GHCR push or Garage access; a public repo enabling
       auto-revert while on hosted labels; hosted usage appearing on the org's
       Actions usage/billing; the org gaining a payment method; or a public
       repo's hosted CI measuring slower than its ARC baseline for longer than

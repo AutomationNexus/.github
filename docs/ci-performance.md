@@ -91,9 +91,14 @@ Guidance from the measurements:
 
 MediaRefinery and this repo's own `self-ci.yml` run the shared `ci.yml` jobs on
 GitHub-hosted standard runners (`"ubuntu-24.04"`, free and unmetered for public
-repos) instead of the ARC pools. The token-using `auto-revert` job does not move,
-and release/promote/deploy workflows stay on ARC — the weekly
-`ci-health.yml` digest turns red if any of them starts off ARC. Policy record:
+repos) instead of the ARC pools. The token-using `auto-revert` job does not move.
+The org's self-hosted runner group no longer accepts public repositories
+(`allows_public_repositories=false`), so public-repo promote and release also run
+GitHub-hosted: MediaRefinery's `promote-dev-to-main.yml` and `release.yml` and
+StackHull's `promote-dev-to-main.yml` ask for `["ubuntu-24.04"]`, and
+`ci-health.yml` runs on `ubuntu-24.04` and exempts public repos from its
+privileged-jobs-on-ARC gate (private repos still fail the digest off ARC).
+Policy record:
 `governance/registry.yml` exception `public-repo-ci-github-hosted`. The private
 repos are unaffected; public and private repo variables (`CI_*_RUNNER_LABELS`)
 still override the wrapper inputs at run time.
