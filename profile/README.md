@@ -9,7 +9,7 @@ See `.github/workflows/` for reusable templates and `.github/rulesets/` for bran
 | Repo | Type | Branch flow |
 |------|------|-------------|
 | [`.github`](https://github.com/AutomationNexus/.github) | Meta — reusable workflows, templates, scripts, governance | feature → PR → `master` |
-| `StackHull` | The platform product (main-only; formerly named `CognitiveSystems`) | feature → PR → `main`; release PR + tag → publish |
+| `StackHull` | The platform product (formerly named `CognitiveSystems`) | feature → PR → `dev` → CI → `main` → human tag → publish |
 | `MediaRefinery`, `Uploadarr`, `Memberarr` | Application repos (versioned, auto-tagged releases) | feature → PR → `dev` → CI → `main` → release |
 | `HomeAssistant`, `MikroTik_Systems`, `Proxmox_Systems` | Home Assistant configuration and infrastructure digital twins (tagged from a `VERSION` file) | feature → PR → `dev` → CI → `main` → tag |
 | `template-python-docker`, `template-python-pypi`, `template-docker-ha-addon`, `template-infra-main-only`, `template-ha-config` | Starter templates for new repos in each group | feature → PR → `main` (no `dev`) |

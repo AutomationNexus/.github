@@ -11,8 +11,8 @@ It must: verify the target repo's `dev` CI is green; agree the bump-type with th
 (`human-confirmation-required` per `CLAUDE.md`'s "Unified authority and confirmation");
 then monitor promote run → promote PR → main CI → release tag, reporting each gate.
 
-Scope guard: MediaRefinery / Uploadarr / Memberarr are pyproject-versioned;
-HomeAssistant / MikroTik_Systems / Proxmox_Systems are version-file-scoped (`VERSION`).
-StackHull is main-only (no `dev`, no promote workflow — its releases are a `chore/release-*`
-PR plus a human-pushed tag) and the `template-*` repositories have no promote workflow —
-refuse both with an explanation.
+Scope guard: MediaRefinery / Uploadarr / Memberarr / StackHull are pyproject-versioned
+(StackHull additionally needs a human-pushed `vX.Y.Z` tag on `main` after the promote to
+publish via its repo-local `release.yml`); HomeAssistant / MikroTik_Systems /
+Proxmox_Systems are version-file-scoped (`VERSION`). The `template-*` repositories have no
+promote workflow — refuse with an explanation.

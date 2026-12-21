@@ -9,7 +9,7 @@
 
 | Repo | Template | Runner | Has Frontend | Has E2E | Has Integration | Has Security | Has Semgrep | Has Nightly | Has Docs | Release Type |
 |------|----------|--------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|---|
-| StackHull | main-only (repo-local CI) | GitHub-hosted `ubuntu-latest` (public repo) | ✓ | ✓ | - | ✓ | +Add | - | - | pypi |
+| StackHull | dev-main (repo-local CI) | GitHub-hosted `ubuntu-latest` (public repo) | ✓ | ✓ | - | ✓ | +Add | - | - | pypi |
 | HomeAssistant | main-dev | `[linux,x64,k3s,ubuntu-latest]` | - | - | - | - | - | - | - | none (addon-validate) |
 | MediaRefinery | main-dev | `[linux,x64,k3s,ubuntu-latest]` | ✓ | ✓ | - | ✓ | ✓ | ✓ | ✓ | docker |
 | Uploadarr | main-dev | `[linux,x64,k3s,ubuntu-latest]` | ✓ | ✓ | - | ✓ | ✓ | ✓ | ✓ | docker |

@@ -28,17 +28,15 @@ convenience summary; the registry is authoritative if they ever disagree.
   `templates/<group>/` starter bundles, and `scripts/sync-templates.sh`. Uses
   `master` as its trunk (no `dev`/`main` split — it isn't an application).
 - **`StackHull`** — the platform product repo (public; formerly named
-  `CognitiveSystems`). It is **main-only**: no `dev` branch, so the
-  `dev`→`main` promote flow below does not apply to it. Feature branch → PR →
-  `main`; a release is a `chore/release-*` PR to `main` plus a human-pushed
-  `vX.Y.Z` tag that triggers its own repo-local `release.yml` (PyPI via OIDC
-  trusted publishing). Of the shared workflows it calls only `auto-merge.yml`,
-  pinned by commit SHA rather than the floating `@v1` tag, so changes shipped to
-  `v1` reach it only when the pin is bumped (see the `stackhull-main-only`
-  exception in `governance/registry.yml`).
-- **Real app repos**: `MediaRefinery`, `Uploadarr`, `Memberarr` — each has
-  `dev`/`main`, a `pyproject.toml`, and a `release.yml` that tags `vX.Y.Z`.
-  These 3 are the full pyproject-scoped auto-versioning scope (see below).
+  `CognitiveSystems`). On the org's `dev`/`main` flow since 2026-12-21: feature
+  branch → PR → `dev` (shared `auto-merge.yml@v1`; a PR touching `.github/` is
+  merged by hand), then `promote-dev-to-main.yml` → PR → `main` with the
+  `bump-type` version bump and dev-only stripping. A release is the promote plus
+  a human-pushed `vX.Y.Z` tag that triggers its own repo-local `release.yml`
+  (PyPI via OIDC trusted publishing).
+- **Real app repos**: `MediaRefinery`, `Uploadarr`, `Memberarr` and `StackHull` —
+  each has `dev`/`main`, a `pyproject.toml` and a repo-local `release.yml`.
+  These 4 are the full pyproject-scoped auto-versioning scope (see below).
 - **Infrastructure twins and config repos** (private, `dev`/`main`, no
   `pyproject.toml`): `HomeAssistant` (Home Assistant config), `MikroTik_Systems`
   (the router fleet's digital twin) and `Proxmox_Systems` (the Proxmox host
@@ -185,14 +183,15 @@ visibility (the dispatch input, not the title text, is what actually drives
 the bump). **Never hand-edit a version in `pyproject.toml` or `VERSION`** —
 both are fully automated now.
 
-Scope: MediaRefinery, Uploadarr, Memberarr, `template-python-docker`,
+Scope: MediaRefinery, Uploadarr, Memberarr, StackHull, `template-python-docker`,
 `template-python-pypi` (all pyproject-scoped). HomeAssistant, MikroTik_Systems
 and Proxmox_Systems are version-file-scoped (tracked via issue #68): each
 `promote-dev-to-main.yml` wrapper sets `version-file: VERSION` and a
 `release-tag.yml` caller cuts the tag on `main` pushes. `Proxmox_Systems` is new
 and has not promoted yet — its first promote seeds `VERSION` and cuts its first
-tag. `StackHull` is **out of scope**: it is main-only and releases by its own
-`chore/release-*` PR plus a human tag.
+tag. StackHull's promote goes through the same workflow, but a release still
+needs a human-pushed `vX.Y.Z` tag on `main` (its repo-local `release.yml`), not a
+tag cut by the promote run.
 
 ## Why a temp branch
 

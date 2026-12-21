@@ -426,11 +426,11 @@ repositories:
 
   - repo: StackHull
     class: full
-    default_branch: main
-    branch_flow: "feature -> PR -> main (no dev branch); release = chore/release-* PR -> main, then a human-pushed vX.Y.Z tag -> release.yml -> PyPI (OIDC trusted publishing)"
+    default_branch: dev
+    branch_flow: "feature -> PR -> dev -> auto-merge -> dev -> promote-dev-to-main -> PR -> main -> human-pushed vX.Y.Z tag -> release.yml -> PyPI (OIDC trusted publishing)"
     team_policy: full-core
     domain_agents: [app-engineer, frontend-engineer]
-    dev_only_files: false
+    dev_only_files: true
     sync_role: consumer
     domain: apps
     owning_team: automationnexus-apps
@@ -438,24 +438,30 @@ repositories:
     notes: >
       The StackHull product, renamed from the repo previously called CognitiveSystems
       ("CognitiveSystems" now survives only as the infrastructure brand and the id of the
-      cognitivesystems domain -- never as a repo name). Public and main-only: there is no
-      dev branch, so none of the dev -> main promote machinery applies -- see exception
-      stackhull-main-only. Of the org's shared workflows it calls only auto-merge.yml
-      (main-only mode), pinned by commit SHA (annotated "# v1") rather than the floating
-      @v1 tag -- verified live 2026-12-19 -- so changes shipped to v1 reach it only when
-      that pin is bumped; everything else (CI, CodeQL, docs, release) is repo-local. Its
-      jobs run on GitHub-hosted runners -- see exception public-repo-ci-github-hosted.
-      The product is also the org's frontend design-system reference implementation
-      (governance/design-system.md). Verified live 2026-12-19: default branch main, no
-      dev branch, no ruleset applied, no CODEOWNERS file. The full-core .claude/ team
-      (core agents architect, qa-gatekeeper, reviewer, security-auditor; domain agents
-      app-engineer, frontend-engineer; commands app, execute, qa, prepush, release;
-      settings.json) is committed to main (StackHull PR #192, 2026-12-20) -- StackHull
-      is the one repo whose .claude/ lives on main, because it has no dev branch.
-      Runtime state and CLAUDE.local.md are not tracked. sync-shared-claude.sh targets
-      this repo with PR base main and a GitHub noreply commit identity (its auto-merge
-      refuses anything else); the shared-core files carry the <!-- repo-specific -->
-      marker, so the repo-specific tails are preserved.
+      cognitivesystems domain -- never as a repo name). Public repo on the org's dev/main
+      flow since 2026-12-21 (owner decision: parity with the other repos). Feature branch
+      -> PR -> dev (squash-merged by the shared auto-merge.yml@v1); a PR that changes
+      anything under .github/ is still merged by hand. dev reaches main only through
+      promote-dev-to-main.yml (strip-dev-only-paths: true, bump-type pyproject-scoped:
+      it bumps [project].version and strips CLAUDE.md, .claude/, docs/access.md,
+      AGENTS.md and the other .github/dev-only-paths entries from the promote branch).
+      A release is the promote plus a human-pushed vX.Y.Z tag on main, which triggers
+      the repo-local release.yml (it refuses a tag whose commit is not on main, checks
+      the tag against the package version, and publishes to PyPI by OIDC trusted
+      publishing; no secret is stored). The former main-only exception was
+      retired the same day. Its CI jobs run on GitHub-hosted runners -- see exception
+      public-repo-ci-github-hosted. The product is also the org's frontend design-system
+      reference implementation (governance/design-system.md). The full-core .claude/
+      team (core agents architect, qa-gatekeeper, reviewer, security-auditor; domain
+      agents app-engineer, frontend-engineer; commands app, execute, qa, prepush,
+      release; settings.json) is committed on dev -- it was committed to main
+      (StackHull PR #192, 2026-12-20) while the repo was main-only, and the first
+      promote strips it from main as for every dev/main repo. Runtime state and
+      CLAUDE.local.md are not tracked. sync-shared-claude.sh targets this repo with PR
+      base dev like every other consumer; the shared-core files carry the
+      <!-- repo-specific --> marker, so the repo-specific tails are preserved.
+      Branch protection protects dev and main with the seven CI checks (see
+      governance/organogram.md). No CODEOWNERS file yet.
 
   - repo: MediaRefinery
     class: full
@@ -732,31 +738,6 @@ authority_classes:
 # Explicit exceptions not already captured on a repo/agent entry above.
 # -----------------------------------------------------------------------------
 exceptions:
-  - id: stackhull-main-only
-    description: >
-      StackHull is a public, main-only repo: it has no dev branch, so the org's dev ->
-      auto-merge -> promote-dev-to-main -> main flow does not apply to it. Feature
-      branches are PR'd straight into main (auto-merge.yml in its main-only mode, pinned by
-      commit SHA rather than the floating @v1 tag); a
-      release is a chore/release-* PR into main followed by a human-pushed vX.Y.Z tag,
-      which triggers the repo's own release.yml -- that refuses a tag whose commit is not
-      on main, checks the tag against the package version, and publishes to PyPI by OIDC
-      trusted publishing. It therefore uses none of promote-dev-to-main.yml,
-      release-pypi.yml or release-docker.yml, and has no dev-only paths to strip: its
-      .claude/ team is committed to main (there is no dev branch to hold it; owner
-      decision 2026-12-20), the one deliberate exception to the dev-only convention. Public
-      repos may carry a ruleset on the Free plan, so a protect-main ruleset (PR required)
-      is the intended enforcement; none is applied as of 2026-12-19, which makes "PR
-      required" convention plus CI until it lands (applying it needs the repo's pending
-      release work to finish first, and each required check must match a current
-      workflow name or auto-merge would block).
-    owner: automationnexus-apps
-    review_trigger: >
-      StackHull gains a dev branch, starts calling a shared promote/release workflow, or
-      stops requiring a human-pushed tag for a release; the protect-main ruleset is
-      applied (update this entry to say enforcement is live); or its release path stops
-      verifying that the tagged commit is on main.
-
   - id: sync-templates-direct-push
     description: >
       scripts/sync-templates.sh direct-pushes to the 5 template-* repos' main branch --
@@ -854,7 +835,9 @@ exceptions:
       and ci-health.yml does not sweep it. Its workflows ask for the bare
       `ubuntu-latest` label, which does not pin the hosted pool the way
       `ubuntu-24.04` does, so StackHull should move to the `ubuntu-24.04` convention
-      in its own PR.
+      in its own PR. Since 2026-12-21 StackHull also calls the shared
+      promote-dev-to-main.yml@v1 with MediaRefinery's runner labels, so its promote
+      jobs run on the ARC pool, not hosted.
     owner: automationnexus-platform
     review_trigger: >
       any private repo resolving a hosted runner label; any hosted job needing
