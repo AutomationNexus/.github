@@ -100,7 +100,7 @@ before any push, PR operation, dispatch or merge:
 - Feature branch → PR → `dev` → CI green → `auto-merge.yml` (CI-Bot, not GitHub's native
   auto-merge) → `dev` → human-dispatched `promote-dev-to-main.yml` (`bump-type`) → PR → `main` →
   `release.yml`. **Never push `dev` or `main`.** Never hand-edit a version in `pyproject.toml`.
-- Every app calls the org's shared workflows `@v1` (CI, auto-merge, promote, release, docs, nightly,
+- Every app calls the org's shared workflows `@v1` (CI, auto-merge, promote, release, docs,
   Semgrep). The wrappers stay thin; a new CI need is a generic input in `.github`, requested through
   the platform desk.
 - `CLAUDE.md` and `.claude/` are committed on `dev` and stripped from `main`
@@ -228,7 +228,7 @@ guarded-apply operators. Ports, addresses and hostnames for that work stay in th
 - **Public repos (StackHull, MediaRefinery):** CI jobs run on GitHub-hosted runners with the label
   **`ubuntu-24.04`**. Do not use a bare `ubuntu-latest`: the ARC pools advertise it too, so it does
   not pin the hosted pool. Only **secret-free** jobs go hosted. Anything that mints the CI-Bot token
-  (`auto-revert`), and any release, promote, deploy or nightly job, stays on ARC. (StackHull's own
+  (`auto-revert`), and any release, promote or deploy job, stays on ARC. (StackHull's own
   `release.yml` is repo-local and hosted.)
 - **Private repos (Uploadarr, Memberarr):** ARC pools only. A hosted label on a private repo is a
   finding (a bare `ubuntu-latest` silently lands on a hosted runner).

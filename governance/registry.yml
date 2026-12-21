@@ -821,7 +821,7 @@ exceptions:
       hosted pool. Only secret-free jobs move: the CI-Bot-token `auto-revert`
       job stays on ARC (MediaRefinery does not enable it; a public repo that
       does must keep its `runner-labels` on ARC), and release, promote, deploy
-      and nightly workflows never move -- ci-health.yml turns red if any of
+      and deploy workflows never move -- ci-health.yml turns red if any of
       those starts off ARC. Public-repo Actions minutes and artifacts are free,
       so the org's no-payment-method guard is unaffected. Measurements and
       rollout record: docs/ci-performance.md.
@@ -829,7 +829,7 @@ exceptions:
       StackHull workflow, including its repo-local release.yml and the shared
       auto-merge.yml qualify job, ran on a GitHub-hosted runner (runner_name "GitHub
       Actions ..."). Running its release hosted is a
-      carve-out from the "release/promote/deploy/nightly never move" rule above, which
+      carve-out from the "release/promote/deploy never move" rule above, which
       was written for the shared release workflows on private repos: StackHull's
       release authenticates to PyPI with OIDC trusted publishing and stores no secret,
       and ci-health.yml does not sweep it. Its workflows ask for the bare

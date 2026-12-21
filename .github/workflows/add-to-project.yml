@@ -23,7 +23,7 @@ on:
         required: false
         default: "https://github.com/orgs/AutomationNexus/projects/1"
         type: string
-      # Same input, same default, same JSON-array shape as ci.yml and nightly.yml.
+      # Same input, same default, same JSON-array shape as ci.yml.
       # The default keeps every existing caller on GitHub-hosted runners exactly as
       # before; a caller with self-hosted capacity opts in by passing its own labels.
       runner-labels:

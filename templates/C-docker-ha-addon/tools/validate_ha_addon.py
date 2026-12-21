@@ -23,10 +23,9 @@ REQUIRED_ADDON_KEYS = {
     "schema",
 }
 
-# REPLACE_ME: set these to your add-on folder names before use.
+# REPLACE_ME: set this to your add-on folder name before use.
 ADDON_SPECS: dict[str, str] = {
     "REPLACE_ME_ADDON_DIR": "REPLACE_ME_ADDON_DIR",
-    "REPLACE_ME_ADDON_DIR-nightly": "REPLACE_ME_ADDON_DIR-nightly",
 }
 
 

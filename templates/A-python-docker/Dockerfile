@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.4
-# REPLACE_ME: minimal working Dockerfile so nightly.yml/release.yml build out of the box.
+# REPLACE_ME: minimal working Dockerfile so release.yml builds out of the box.
 # Adjust to your real service's runtime needs (entrypoint, exposed ports, extra deps).
 
 FROM python:3.11-slim

@@ -3,7 +3,7 @@ name: Semgrep
 on:
   workflow_call:
     inputs:
-      # Same input, same default, same JSON-array shape as ci.yml and nightly.yml.
+      # Same input, same default, same JSON-array shape as ci.yml.
       # The default is the org's ARC pool: every job runs self-hosted, in public and
       # private repos alike. A bare `ubuntu-latest` would resolve to GitHub's hosted
       # pool -- only the full JSON array matches the ARC label set.

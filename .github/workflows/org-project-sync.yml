@@ -351,9 +351,9 @@ jobs:
               if state == "MERGED" and pr["baseRefName"] == "main":
                   if pr["headRefName"].startswith("sync/publish-main-"):
                       # A promote-branch (sync/publish-main-promote-*) or any
-                      # other publish-flow branch (e.g. a nightly
-                      # add-on-only sync/publish-main-<version>, or a
-                      # pin-sync push) just landed on main - deliberately
+                      # other publish-flow branch (e.g. an add-on-only
+                      # sync/publish-main-<version>, or a pin-sync push) just
+                      # landed on main - deliberately
                       # broader than just the "-promote-" prefix, see gap-2
                       # notes.
                       return "Released"

@@ -1,7 +1,7 @@
 """Validate the templates/ starter bundles in this repo's own CI.
 
 Actions are disabled on the five template-* repos themselves (docs/new-repo-guide.md: a
-scaffold shouldn't run its own CI, and their release/nightly would try to publish
+scaffold shouldn't run its own CI, and their release would try to publish
 `replace-me` images). So nothing ever ran a template's workflows, lint or tests: a broken
 template only surfaced on a freshly bootstrapped repo's first PR. These tests run on every
 PR here instead, before scripts/sync-templates.sh pushes a bundle anywhere.

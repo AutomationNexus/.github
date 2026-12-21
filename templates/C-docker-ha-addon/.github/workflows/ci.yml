@@ -40,10 +40,9 @@ jobs:
       lint-paths: src tests tools
       pip-install-cmd: 'pip install -e ".[dev]"'
       test-cmd: 'python -m pytest -q'
-      # This repo also ships HA add-on folder(s) (REPLACE_ME_ADDON_DIR, and optionally
-      # REPLACE_ME_ADDON_DIR-nightly for a nightly channel). Their version-pointer bumps are
-      # published to main via a sync/publish-main-* branch (see nightly.yml/release.yml),
-      # which needs to be an allowed PR source into main.
+      # This repo also ships an HA add-on folder (REPLACE_ME_ADDON_DIR). Its stable pin
+      # sync (release.yml) reaches main through the promote workflow, whose throwaway
+      # sync/publish-main-* branch must be an allowed PR source into main.
       main-source-allow-glob: 'sync/publish-main-*'
       # Flip to true once you've added repository.yaml + your add-on folder(s) (see README
       # step 3) -- false out of the box so CI stays green before add-on setup is done.
