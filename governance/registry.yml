@@ -809,10 +809,21 @@ exceptions:
 
   - id: public-repo-ci-github-hosted
     description: >
-      Public repos (MediaRefinery, StackHull, and .github's own self-ci.yml) run their
-      CI jobs on GitHub-hosted standard runners (MediaRefinery and .github: the shared
-      ci.yml PR/push jobs with `["ubuntu-24.04"]`; StackHull: its own repo-local
-      workflows plus the shared auto-merge.yml qualify job) instead of the ARC pools.
+      Org runner rule (2026-12-21): every PUBLIC repo (.github, MediaRefinery,
+      StackHull) runs ALL of its actions -- CI, tests, auto-merge, promote, release,
+      docs, board digest and project sync -- on GitHub-hosted standard runners
+      (`ubuntu-24.04`, or StackHull's repo-local `ubuntu-latest` workflows).
+      Every PRIVATE repo (Uploadarr, Memberarr, HomeAssistant, MikroTik_Systems,
+      Proxmox_Systems, the five templates) runs ALL of its actions on the ARC
+      pools -- no hosted runner labels anywhere.
+      Public-repo callers of a shared workflow whose default is the ARC labels
+      (private repos) must pass `runner-labels: '["ubuntu-24.04"]'`: done in
+      MediaRefinery (ci, auto-merge, promote, release + publish-runner, semgrep,
+      docs, add-to-project) and StackHull (auto-merge; promote since 2026-12-21),
+      and in .github's own self-ci.yml, self-semgrep.yml, self-add-to-project.yml,
+      board-digest.yml and org-project-sync.yml. The shared docs.yml takes a
+      `runner-labels` input for that reason. The shared defaults stay ARC so that
+      private callers are never moved to hosted.
       Public-repo standard runners are free and unmetered, the code they run is
       already public, and moving that load off ARC frees local CPU for the private
       repos (Uploadarr, Memberarr, and the infrastructure twins).
@@ -843,6 +854,8 @@ exceptions:
       `ubuntu-24.04` does, so StackHull should move to the `ubuntu-24.04` convention
       in its own PR. Since 2026-12-21 StackHull's promote-dev-to-main.yml asks for
       `["ubuntu-24.04"]`, so its promote job runs GitHub-hosted like its CI and release.
+      StackHull's repo-local workflows still ask for the bare `ubuntu-latest` label;
+      moving them to `ubuntu-24.04` is a convention follow-up in its own PR.
     owner: automationnexus-platform
     review_trigger: >
       any private repo resolving a hosted runner label; any public-repo hosted job
