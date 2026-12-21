@@ -442,13 +442,18 @@ repositories:
       flow since 2026-12-21 (owner decision: parity with the other repos). Feature branch
       -> PR -> dev (squash-merged by the shared auto-merge.yml@v1); a PR that changes
       anything under .github/ is still merged by hand. dev reaches main only through
-      promote-dev-to-main.yml (strip-dev-only-paths: true, bump-type pyproject-scoped:
-      it bumps [project].version and strips CLAUDE.md, .claude/, docs/access.md,
-      AGENTS.md and the other .github/dev-only-paths entries from the promote branch).
-      A release is the promote plus a human-pushed vX.Y.Z tag on main, which triggers
-      the repo-local release.yml (it refuses a tag whose commit is not on main, checks
-      the tag against the package version, and publishes to PyPI by OIDC trusted
-      publishing; no secret is stored). The former main-only exception was
+      promote-dev-to-main.yml (strip-dev-only-paths: true; it strips CLAUDE.md, .claude/,
+      docs/access.md, AGENTS.md and the other .github/dev-only-paths entries from the
+      promote branch). StackHull releases are prepared on dev first (StackHull PR #196,
+      2026-12-21): a chore(release): prepare X.Y.Z PR bumps [project].version, adds the
+      matching ## X.Y.Z section to src/stackhull/updates/release_notes.md (a unit test
+      requires it for the shipped version) and updates CHANGELOG.md; the promote is
+      then dispatched with bump-type: none, so the prepared commit is promoted as-is.
+      The promote wrapper runs on GitHub-hosted ubuntu-24.04 like the rest of the
+      public repos. A release is the promote plus a human-pushed vX.Y.Z tag on main,
+      which triggers the repo-local release.yml (it refuses a tag whose commit is not
+      on main, checks the tag against the package version, and publishes to PyPI by
+      OIDC trusted publishing; no secret is stored). The former main-only exception was
       retired the same day. Its CI jobs run on GitHub-hosted runners -- see exception
       public-repo-ci-github-hosted. The product is also the org's frontend design-system
       reference implementation (governance/design-system.md). The full-core .claude/
