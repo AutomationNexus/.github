@@ -687,8 +687,10 @@ exceptions:
       docs, board digest and project sync -- on GitHub-hosted standard runners
       (`ubuntu-24.04`, or StackHull's repo-local `ubuntu-latest` workflows).
       Every PRIVATE repo (Uploadarr, Memberarr, HomeAssistant, MikroTik_Systems,
-      Proxmox_Systems, the five templates) runs ALL of its actions on the ARC
-      pools -- no hosted runner labels anywhere.
+      Proxmox_Systems) runs ALL of its actions on the ARC pools -- no hosted
+      runner labels anywhere. (The 5 live template-* repos were removed
+      2026-12-21; new repos are scaffolded from templates/ by bootstrap-repo.sh,
+      which rewrites a public repo's wrappers to ubuntu-24.04, step 2b.)
       Public-repo callers of a shared workflow whose default is the ARC labels
       (private repos) must pass `runner-labels: '["ubuntu-24.04"]'`: done in
       MediaRefinery (ci, auto-merge, promote, release + publish-runner, semgrep,
