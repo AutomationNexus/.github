@@ -47,8 +47,9 @@ repos** (`MediaRefinery`, `.github`'s own self-CI, and any repo that registers t
 exception) run their secret-free CI and Semgrep jobs on GitHub-hosted standard runners
 by passing `["ubuntu-24.04"]` — recorded as the `public-repo-ci-github-hosted` exception
 in `governance/registry.yml`. Release, promote, deploy and any job that mints
-a CI-Bot token stay on ARC regardless of repo visibility, and `ci-health.yml` turns red
-if a privileged job starts off ARC. Label matching requires *all* labels, so a bare
+a CI-Bot token stay on ARC in private repos; public repos (where ARC refuses the job)
+run promote and release GitHub-hosted too, and `ci-health.yml` turns red if a private
+repo's privileged job starts off ARC. Label matching requires *all* labels, so a bare
 `runs-on: ubuntu-latest` silently resolves to GitHub's hosted pool (ARC also advertises
 that label, which is why `ubuntu-24.04` is the hosted-only spelling); always use the
 JSON-array form. `release-docker.yml` keeps a separate `publish-runner` input for the

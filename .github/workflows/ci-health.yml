@@ -30,7 +30,7 @@ concurrency:
 
 env:
   OWNER: AutomationNexus
-  REPOS: "MediaRefinery Uploadarr HomeAssistant"
+  REPOS: "MediaRefinery StackHull Uploadarr HomeAssistant"
 
 jobs:
   digest:
@@ -44,7 +44,7 @@ jobs:
           app-id: ${{ secrets.CI_BOT_APP_ID }}
           private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: MediaRefinery,Uploadarr,HomeAssistant
+          repositories: MediaRefinery,StackHull,Uploadarr,HomeAssistant
           permission-actions: read
           permission-contents: read
 
@@ -70,8 +70,14 @@ jobs:
 
           # Workflow files whose jobs must stay on ARC. Everything else may
           # eventually route off-pool (Phase 6); these may not, ever.
+          # NOTE: a run's `path` is the CALLER workflow file, never the reusable one it
+          # calls. The app repos' release runs show up as release.yml (the wrapper
+          # around release-docker.yml / release-tag.yml / release-pypi.yml), so that is
+          # the name that gates them; the reusable names stay listed for a repo that
+          # calls one directly.
           PRIVILEGED = {
               "promote-dev-to-main.yml",
+              "release.yml",
               "release-docker.yml",
               "release-pypi.yml",
               "release-tag.yml",
@@ -79,7 +85,16 @@ jobs:
 
           # Public repos run privileged jobs GitHub-hosted (exception
           # public-repo-ci-github-hosted): ARC does not accept them.
-          PUBLIC_REPOS = {"MediaRefinery"}
+          PUBLIC_REPOS = {"MediaRefinery", "StackHull"}
+
+          # Jobs that used to run off ARC and are fixed now: (repo, job name) -> the UTC
+          # time the fix landed. A non-ARC job from a run created before that time is
+          # reported as history, not counted as a violation; the window drops it on its
+          # own once the run ages out.
+          REMEDIATED = {
+              # #368 moved the pack job onto the ARC labels (it had a bare ubuntu-latest).
+              ("Uploadarr", "attach the StackHull pack"): "2026-12-21T12:24:57Z",
+          }
 
           # Soft target from the audit: a repo whose green PR CI p90 exceeds this
           # is called out, but does not fail the digest on its own.
@@ -128,12 +143,24 @@ jobs:
               return ordered[max(0, int(round(0.9 * (len(ordered) - 1))))]
 
           def flags_arc(job):
-              # Labels decide where a job ran; runner_name is kept for the report.
+              # Every self-hosted runner in the org is an ARC pod. GitHub's jobs API does
+              # NOT add an implicit "self-hosted" to `labels`: an ARC job's labels are only
+              # what the workflow asked for (e.g. linux, x64, k3s, ubuntu-latest). The
+              # runner group is what tells the pools apart: ARC runners report the org's
+              # "default" group, GitHub-hosted runners report "GitHub Actions" (with a
+              # runner_name like "GitHub Actions 1000017647"). An explicit self-hosted
+              # label still counts as ARC.
               labels = {l.get("name") if isinstance(l, dict) else str(l) for l in job.get("labels") or []}
-              return "self-hosted" in labels
+              if "self-hosted" in labels:
+                  return True
+              group = (job.get("runner_group_name") or "").strip()
+              if group:
+                  return group != "GitHub Actions"
+              return not (job.get("runner_name") or "").startswith("GitHub Actions")
 
           rows = []
           violations = []
+          remediated = []
           warnings = []
 
           for repo in REPOS:
@@ -168,12 +195,19 @@ jobs:
                       warnings.append(f"{repo}: could not read jobs for run {run['id']}")
                       continue
                   for job in jobs:
-                      if not job.get("started_at"):
-                          continue  # never started - nothing to attribute
+                      if not job.get("started_at") or not job.get("runner_name"):
+                          continue  # never started, or cancelled before a runner was assigned
                       if flags_arc(job):
                           continue
                       if repo in PUBLIC_REPOS:
                           hosted_public += 1
+                          continue
+                      fixed_at = REMEDIATED.get((repo, job.get("name") or ""))
+                      if fixed_at and (run.get("created_at") or "") < fixed_at:
+                          remediated.append(
+                              f"{repo} | run {run['id']} ({run.get('created_at')}) | job `{job.get('name')}` "
+                              f"| runner `{job.get('runner_name') or 'unknown'}` | fixed {fixed_at}"
+                          )
                           continue
                       off_arc += 1
                       violations.append(
@@ -223,6 +257,10 @@ jobs:
               lines += [f"- {v}" for v in violations]
           else:
               lines += ["", "No privileged job ran off ARC in the window."]
+
+          if remediated:
+              lines += ["", "## Off-ARC before their fix (history, not counted)", ""]
+              lines += [f"- {v}" for v in remediated]
 
           for warning in warnings:
               lines.append(f"- warning: {warning}")
