@@ -8,8 +8,8 @@ readme = "README.md"
 dependencies = []
 
 [project.optional-dependencies]
-# REPLACE_ME: nightly.yml's default pip-install-cmd is `pip install -e ".[dev,service]"`
-# -- add your real runtime-only deps to `service` (empty is fine if there are none yet).
+# REPLACE_ME: add your real runtime-only deps to `service` (empty is fine if there are none
+# yet); ci.yml installs the test deps with `pip install -e ".[dev]"`.
 service = []
 dev = [
     "pytest>=8",
@@ -46,6 +46,6 @@ convention = "numpy"
 source = ["src"]
 
 [tool.coverage.report]
-# REPLACE_ME: nightly.yml's default coverage-threshold is 90 -- keep this matched (or
-# override coverage-threshold in nightly.yml) once real code lowers your coverage.
+# REPLACE_ME: coverage floor (org baseline 90); pass `--cov-fail-under=90` from
+# ci.yml's test-cmd to enforce it.
 fail_under = 90

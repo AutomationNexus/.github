@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate Dockerfile BUILD_FROM matches add-on channel (stable vs nightly)."""
+"""Validate Dockerfile BUILD_FROM matches the stable add-on version."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BUILD_FROM_RE = re.compile(r"^ARG\s+BUILD_FROM=(.+)$", re.MULTILINE)
 STABLE_VERSION_RE = re.compile(r"^(\d+\.\d+\.\d+)$")
-NIGHTLY_VERSION_RE = re.compile(r"^(\d+\.\d+\.\d+)-nightly\.\d{8}(?:\.\d+)?$")
 SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 
 # Sentinel value used as fallback in the release workflow when GH_TOKEN is
@@ -22,15 +21,13 @@ SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 # a real add-on release.
 _FORBIDDEN_PARENT = "0.0.0"
 
-# REPLACE_ME: set these to your add-on folder names and Docker image name before use.
+# REPLACE_ME: set this to your add-on folder name and Docker image name before use.
 STABLE_DIR = "REPLACE_ME_ADDON_DIR"
-NIGHTLY_DIR = "REPLACE_ME_ADDON_DIR-nightly"
 IMAGE_NAME = "REPLACE_ME_IMAGE_NAME"  # image name segment inside BUILD_FROM -- must be
 # lowercase, e.g. "myapp" (Docker/GHCR rejects uppercase repository names)
 
 ADDON_SPECS: dict[str, dict[str, str]] = {
     STABLE_DIR: {"slug": STABLE_DIR, "channel": "stable"},
-    NIGHTLY_DIR: {"slug": NIGHTLY_DIR, "channel": "nightly"},
 }
 
 
@@ -99,42 +96,30 @@ def check_addon_build_from(addon_dir: Path) -> list[str]:
     if slug != spec["slug"]:
         errors.append(f"{folder} slug must be {spec['slug']!r}, got {slug!r}")
 
-    if spec["channel"] == "nightly":
-        if not build_from.endswith(":nightly"):
-            errors.append(
-                f"{folder} nightly channel requires BUILD_FROM ending with :nightly, "
-                f"got {build_from!r}"
-            )
-        if not NIGHTLY_VERSION_RE.match(version):
-            errors.append(
-                f"{folder} nightly version must match X.Y.Z-nightly.YYYYMMDD[.n], "
-                f"got {version!r}"
-            )
-    else:
-        stable_match = STABLE_VERSION_RE.match(version)
-        if not stable_match:
-            errors.append(
-                f"{folder} stable version must match bare X.Y.Z, got {version!r}"
-            )
-            return errors
-        parent_semver = stable_match.group(1)
+    stable_match = STABLE_VERSION_RE.match(version)
+    if not stable_match:
+        errors.append(
+            f"{folder} stable version must match bare X.Y.Z, got {version!r}"
+        )
+        return errors
+    parent_semver = stable_match.group(1)
 
-        # B2: reject the sentinel fallback value that the release workflow
-        # emits when gh api fails without GH_TOKEN on a private repo.
-        if parent_semver == _FORBIDDEN_PARENT:
-            errors.append(
-                f"{folder} stable version has forbidden parent semver {_FORBIDDEN_PARENT!r} "
-                f"— this is the workflow fallback sentinel, not a real release. "
-                f"Ensure GH_TOKEN is set and the release tag exists before syncing."
-            )
-            return errors
+    # B2: reject the sentinel fallback value that the release workflow
+    # emits when gh api fails without GH_TOKEN on a private repo.
+    if parent_semver == _FORBIDDEN_PARENT:
+        errors.append(
+            f"{folder} stable version has forbidden parent semver {_FORBIDDEN_PARENT!r} "
+            f"— this is the workflow fallback sentinel, not a real release. "
+            f"Ensure GH_TOKEN is set and the release tag exists before syncing."
+        )
+        return errors
 
-        expected = f"{IMAGE_NAME}:v{parent_semver}"
-        if expected not in build_from:
-            errors.append(
-                f"{folder} stable channel requires BUILD_FROM containing {expected!r}, "
-                f"got {build_from!r}"
-            )
+    expected = f"{IMAGE_NAME}:v{parent_semver}"
+    if expected not in build_from:
+        errors.append(
+            f"{folder} stable channel requires BUILD_FROM containing {expected!r}, "
+            f"got {build_from!r}"
+        )
 
     return errors
 
@@ -191,11 +176,7 @@ def check_build_from(root: Path | None = None) -> list[str]:
         errors.append("no add-on directories found")
         return errors
 
-    channel_filter = os.environ.get("ADDON_CHANNEL")
     for addon_dir in addon_dirs:
-        folder = addon_dir.name
-        if channel_filter and ADDON_SPECS[folder]["channel"] != channel_filter:
-            continue
         errors.extend(check_addon_build_from(addon_dir))
 
     errors.extend(check_non_regression(root))
@@ -209,11 +190,7 @@ def main() -> int:
         for err in errors:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
-    channel = os.environ.get("ADDON_CHANNEL")
-    if channel:
-        print(f"OK: BUILD_FROM matches {channel} channel")
-    else:
-        print("OK: BUILD_FROM matches all add-on channels")
+    print("OK: BUILD_FROM matches the stable add-on version")
     return 0
 
 

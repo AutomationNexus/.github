@@ -99,9 +99,9 @@ scripts/bootstrap-repo.sh <owner/repo> <group:A|B|C|D|E> <public|private>
 
 | Group | Replace |
 |------|---------|
-| A python-docker | `ci.yml` `security-paths`; `nightly.yml`+`release.yml` `image-name`; set `pip-install-cmd`/`test-cmd`, frontend/e2e toggles |
+| A python-docker | `ci.yml` `security-paths`; `release.yml` `image-name`; set `pip-install-cmd`/`test-cmd`, frontend/e2e toggles |
 | B python-pypi | `ci.yml` `security-paths`; ensure `pyproject.toml` version; add `PYPI_API_TOKEN` secret |
-| C docker-ha-addon | Search-and-replace `REPLACE_ME` across `ci.yml`/`nightly.yml`/`release.yml`/`promote-dev-to-main.yml`/`tools/*.py` (image name, add-on dir name(s)); delete the nightly-channel or stable-channel jobs you don't need — see `templates/C-docker-ha-addon/README.md` |
+| C docker-ha-addon | Search-and-replace `REPLACE_ME` across `ci.yml`/`release.yml`/`promote-dev-to-main.yml`/`tools/*.py` (image name, add-on dir name); delete `sync-addon-stable` in `release.yml` and the `push:` trigger in `promote-dev-to-main.yml` if the repo ships no add-on folder — see `templates/C-docker-ha-addon/README.md` |
 | D infra-main-only | `build-image.yml` `IMAGE` + Dockerfile path |
 | E ha-config | provide `secrets.yaml.example` |
 

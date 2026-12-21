@@ -1,6 +1,6 @@
 # Weekly CI health digest: a read-only sweep over the org's PR CI and
 # privileged workflows. It reports per-repo PR-run span (median / p90), red and
-# cancelled rates, and fails this run if any release, promote or nightly job
+# cancelled rates, and fails this run if any release or promote job
 # did not land on a self-hosted ARC runner.
 #
 # Not a reusable workflow - like board-digest.yml and org-project-sync.yml this
@@ -73,7 +73,6 @@ jobs:
               "release-docker.yml",
               "release-pypi.yml",
               "release-tag.yml",
-              "nightly.yml",
           }
 
           # Soft target from the audit: a repo whose green PR CI p90 exceeds this

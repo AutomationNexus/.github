@@ -39,8 +39,8 @@ fi
 #    default = main (see templates/C-docker-ha-addon/README.md, "Why one repo, not two").
 #    Setting default = dev on a Group C repo silently ships stale/wrong add-on metadata to
 #    every HA instance that adds the repo (found live on a group-C repo — dev's copy of the
-#    nightly add-on pointer had gone stale because that pointer is only ever written to
-#    main by nightly.yml's roll-nightly-addon job).
+#    in-repo add-on folder had gone stale because that copy is only ever written to main,
+#    never to dev).
 if [ "$GROUP" != "D" ]; then
   main_sha=$(gh api "repos/${REPO}/git/refs/heads/main" --jq '.object.sha')
   if ! gh api "repos/${REPO}/git/refs/heads/dev" >/dev/null 2>&1; then

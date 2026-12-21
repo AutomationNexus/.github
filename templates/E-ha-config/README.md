@@ -56,7 +56,7 @@ Feature branch → PR to `dev` (auto-merge on green). Promote dev→main with th
 - CI runs HA config check (`has-ha-validate: true`) and yamllint (`has-yaml-lint: true`).
 - Usually private on Free → protection is CI guards + `auto-revert: true` (already set).
   If public, the bootstrap applies rulesets instead.
-- No release/nightly (config repo).
+- No release (config repo).
 
 ## Out of the box
 

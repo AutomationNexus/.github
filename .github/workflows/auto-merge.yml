@@ -2,7 +2,7 @@ name: Auto-merge
 
 # Merges qualifying PRs using the CI-Bot GitHub App once PR checks are green.
 # Because the App performs the merge (not GITHUB_TOKEN), the resulting push
-# WILL trigger downstream workflows (nightly on dev push, release on main push).
+# WILL trigger downstream workflows (for example the release workflows on a main push).
 #
 # Qualifying PRs:
 #   feature → dev             : squash merge
@@ -39,7 +39,7 @@ on:
         type: boolean
         required: false
         default: false
-      # Same input, same default, same JSON-array shape as ci.yml and nightly.yml.
+      # Same input, same default, same JSON-array shape as ci.yml.
       # The default keeps every existing caller on GitHub-hosted runners exactly as
       # before; a caller with self-hosted capacity opts in by passing its own labels.
       runner-labels:

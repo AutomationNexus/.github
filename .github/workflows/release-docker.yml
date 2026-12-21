@@ -60,15 +60,15 @@ on:
         description: >-
           BuildKit layer cache for Build & Push: "none" (default; releases have always built
           without a cache, so nothing changes unless a caller opts in), "registry" (an OCI
-          cache image on ghcr, mode=max; share it with nightly.yml's build-cache: registry so
-          a release reuses the nightly's layers), or "gha" (the GitHub Actions cache backend).
+          cache image on ghcr, mode=max; set build-cache-ref to share it across runs so a
+          rebuild reuses earlier layers), or "gha" (the GitHub Actions cache backend).
         required: false
         default: "none"
         type: string
       build-cache-ref:
         description: >-
           Cache image reference for build-cache: registry. Empty (default) →
-          ghcr.io/<image-name>:buildcache (the same default as nightly.yml).
+          ghcr.io/<image-name>:buildcache.
         required: false
         default: ""
         type: string

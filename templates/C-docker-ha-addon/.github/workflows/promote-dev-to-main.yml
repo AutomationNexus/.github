@@ -30,12 +30,6 @@ jobs:
     with:
       runner-labels: '["linux","x64","k3s","ubuntu-latest"]'
       strip-dev-only-paths: true
-      # Delete exclude-paths if this repo has no nightly-channel add-on folder. main is the
-      # sole owner of these 2 files (the nightly-publish pathway writes them directly); a
-      # plain dev->main merge would otherwise regress them to dev's stale copy.
-      exclude-paths: |
-        REPLACE_ME_ADDON_DIR-nightly/config.yaml
-        REPLACE_ME_ADDON_DIR-nightly/CHANGELOG.md
     secrets:
       ci-bot-app-id: ${{ secrets.CI_BOT_APP_ID }}
       ci-bot-app-private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}

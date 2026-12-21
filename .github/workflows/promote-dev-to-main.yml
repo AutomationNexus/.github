@@ -10,8 +10,8 @@ on:
       exclude-paths:
         description: >-
           Newline-separated list of paths that main owns exclusively and that this promote
-          must never overwrite with dev's copy (e.g. a nightly-channel add-on pointer file
-          published straight to main by another workflow). A throwaway branch is based on
+          must never overwrite with dev's copy (e.g. an add-on pointer file published
+          straight to main by a release workflow). A throwaway branch is based on
           main, merges dev's changes, then restores these paths to main's current content.
         required: false
         default: ""

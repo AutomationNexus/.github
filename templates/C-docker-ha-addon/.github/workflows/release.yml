@@ -6,7 +6,7 @@ on:
     tags: ["v*.*.*"]
     # Add-on pointer bumps and doc-only commits to main must not rebuild Docker. Tag
     # pushes are unaffected (GitHub does not evaluate path filters for tags).
-    paths-ignore: ["**.md", "docs/**", "REPLACE_ME_ADDON_DIR/**", "REPLACE_ME_ADDON_DIR-nightly/**"]
+    paths-ignore: ["**.md", "docs/**", "REPLACE_ME_ADDON_DIR/**"]
   workflow_dispatch:
     inputs:
       tag_name:
@@ -32,7 +32,7 @@ jobs:
       image-name: automationnexus/replace-me
       platforms: linux/amd64
       # Layer cache in ghcr (<image>:buildcache). The GitHub Actions cache backend is
-      # slow from the self-hosted runners (one nightly spent 40 of its 43 min pulling it).
+      # slow from the self-hosted runners (one run spent 40 of its 43 min pulling it).
       build-cache: registry
       # Scan reports go to the runners' self-hosted store when it is there; a private
       # repo's Actions artifact storage quota is small.

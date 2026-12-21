@@ -9,7 +9,7 @@ via `automationnexus/.github@v1` reusable workflows.
 ## Conventions
 
 - App package: `src/REPLACE_ME/`. Tests: `tests/`.
-- Add-on folder(s): `REPLACE_ME_ADDON_DIR/` (stable), optionally `REPLACE_ME_ADDON_DIR-nightly/`.
+- Add-on folder: `REPLACE_ME_ADDON_DIR/` (stable).
   Each `config.yaml` defines `options`/`schema`/`version`/`slug` (slug must match the
   folder name); mirror every `options` key in `schema` with the correct HA type.
 - **Never hand-edit `version:` or `CHANGELOG.md` in an add-on folder** once versioning
@@ -77,7 +77,7 @@ once the repo has real scope — this bundle's own `.claude/agents/` is the dual
   to the shared workflow (contribute it to `automationnexus/.github`), never a local
   copy/paste workaround.
 - Never use `GITHUB_TOKEN` or a personal access token for cross-branch or cascade
-  automation (nightly, promote, release) — only the CI-Bot GitHub App.
+  automation (promote, release) — only the CI-Bot GitHub App.
 
 ## Do not
 

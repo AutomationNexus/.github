@@ -70,7 +70,7 @@ StackHull's `.claude/agents/` for the pattern to copy.
   to the shared workflow (contribute it to `automationnexus/.github`), never a local
   copy/paste workaround.
 - Never use `GITHUB_TOKEN` or a personal access token for cross-branch or cascade
-  automation (nightly, promote, release) — only the CI-Bot GitHub App.
+  automation (promote, release) — only the CI-Bot GitHub App.
 
 ## Do not
 
