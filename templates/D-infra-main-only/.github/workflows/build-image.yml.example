@@ -22,9 +22,10 @@ env:
 
 jobs:
   build:
-    # The org's ARC pool. Label matching requires ALL labels, so a bare
-    # `ubuntu-latest` resolves to GitHub's hosted pool instead -- there are no
-    # hosted runners left in this org, public repos included.
+    # The org's ARC pool (private repos). Label matching requires ALL labels, so a bare
+    # `ubuntu-latest` would resolve to GitHub's hosted pool instead.
+    # Public repos run GitHub-hosted: use runs-on: ["ubuntu-24.04"] there (scripts/
+    # bootstrap-repo.sh ... public rewrites it; the ARC group refuses public repos).
     runs-on: ["linux", "x64", "k3s", "ubuntu-latest"]
     timeout-minutes: 30
     steps:

@@ -85,8 +85,11 @@ Then run the bootstrap script.
 1. Create `dev` branch from `main` and set **default branch = dev** (skip for group D / main-only).
 2. Set repo secrets `CI_BOT_APP_ID`, `CI_BOT_APP_PRIVATE_KEY` (reads values from your local env).
 3. For group B: set `PYPI_API_TOKEN`.
-4. Public repo: apply `rulesets/protect-main.json` (+ `protect-dev.json` unless main-only).
-   Private repo: nothing (guards + auto-revert already in the wrappers).
+4. Public repo: rewrite every wrapper copied from the template to GitHub-hosted
+   `["ubuntu-24.04"]` (and switch `auto-revert` off — its job mints a CI-Bot token and
+   stays on ARC), then apply `rulesets/protect-main.json` (+ `protect-dev.json` unless
+   main-only). Private repo: nothing (guards + auto-revert already in the wrappers; the
+   ARC labels in the template are already right).
 5. Print the remaining manual step: install the CI-Bot App on the repo (if not org-wide).
 
 Usage:
