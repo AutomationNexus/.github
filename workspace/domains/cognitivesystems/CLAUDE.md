@@ -18,15 +18,18 @@ cascades up; `.claude/` does not), so the contracts below also bind work done in
 ## Scope
 
 The repos in this domain are `domains:` → `cognitivesystems` in `governance/registry.yml` (the
-registry is authoritative; this table is a convenience copy). All three are private
+registry is authoritative; this table is a convenience copy). Three are private
 digital twins of live systems, `dev`/`main`, version-file-scoped, owning team
-`automationnexus-cognitivesystems`:
+`automationnexus-cognitivesystems`; `Topology` is a derived diagram (main-only,
+no twin of its own), generated from the twins' accepted `main` and never a
+source of facts:
 
 | Repo | Twin of | Private facts live in |
 |---|---|---|
 | `Proxmox_Systems` | The virtualization host(s), their VMs and the runner pool | `Proxmox_Systems/docs/` |
 | `MikroTik_Systems` | The router fleet (hub router plus spokes) | `MikroTik_Systems/docs/access/router-access.md`, `MikroTik_Systems/docs/` |
 | `HomeAssistant` | The Home Assistant installation | `HomeAssistant/docs/` |
+| `Topology` | Derived network/homelab diagram, generated from the three twins | the twins' `docs/` (the diagram is never canonical) |
 
 Paths above are relative to the clones. In the domain layout they sit directly under this
 folder; in the flat transition layout they are siblings of it (`../<Repo>/...`). `Proxmox_Systems`

@@ -79,7 +79,7 @@ class RealRegistryDomainTests(unittest.TestCase):
             set(self.domains["platform"]["repos"]),
             {".github"},
         )
-        self.assertEqual(set(self.domains["cognitivesystems"]["repos"]), {"Proxmox_Systems", "MikroTik_Systems", "HomeAssistant"})
+        self.assertEqual(set(self.domains["cognitivesystems"]["repos"]), {"Proxmox_Systems", "MikroTik_Systems", "HomeAssistant", "Topology"})
         self.assertEqual(set(self.domains["apps"]["repos"]), {"StackHull", "Uploadarr", "Memberarr", "MediaRefinery"})
 
     def test_validator_domain_checks_report_no_errors(self) -> None:
