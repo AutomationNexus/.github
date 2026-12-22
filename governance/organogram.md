@@ -14,7 +14,7 @@ These are the only entities holding real GitHub permissions.
 | `automationnexus-platform` | maintain | Owns the platform domain — `.github` (reusable workflows, starter bundles in `templates/`, scripts, rulesets, this registry) | active |
 | `automationnexus-security` | triage | Security-sensitive paths org-wide — workflows, permissions, secrets hygiene, denylists | active |
 | `automationnexus-release` | write | Promote/release paths — dispatch triggers, release workflows, tag/version policy | active |
-| `automationnexus-cognitivesystems` | write | Owns the cognitivesystems domain — the live-infrastructure digital twins (`Proxmox_Systems`, `MikroTik_Systems`, `HomeAssistant`) | active |
+| `automationnexus-cognitivesystems` | write | Owns the cognitivesystems domain — the live-infrastructure digital twins (`Proxmox_Systems`, `MikroTik_Systems`, `HomeAssistant`) and the derived `Topology` diagram | active |
 | `automationnexus-apps` | write | Owns the apps domain — `StackHull`, `Uploadarr`, `Memberarr` and `MediaRefinery` | active |
 
 The four functional teams (admins, platform, security, release) were created and
@@ -36,7 +36,7 @@ exactly-one rule and that each repo's `owning_team` equals its domain's).
 | Domain | Owning team | Repos | Desk (canonical source) |
 |---|---|---|---|
 | `platform` | `automationnexus-platform` | `.github` (starter bundles live in `templates/`; the 5 live `template-*` repos were removed 2026-12-21) | `workspace/domains/platform/` |
-| `cognitivesystems` | `automationnexus-cognitivesystems` | `Proxmox_Systems`, `MikroTik_Systems`, `HomeAssistant` | `workspace/domains/cognitivesystems/` |
+| `cognitivesystems` | `automationnexus-cognitivesystems` | `Proxmox_Systems`, `MikroTik_Systems`, `HomeAssistant`, `Topology` (derived diagram) | `workspace/domains/cognitivesystems/` |
 | `apps` | `automationnexus-apps` | `StackHull`, `Uploadarr`, `Memberarr`, `MediaRefinery` | `workspace/domains/apps/` |
 
 "CognitiveSystems" is the infrastructure brand and the id of the
@@ -125,6 +125,7 @@ and `.claude/` doesn't cascade). The link is a **handoff brief**, produced by
 | `Proxmox_Systems` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | needs-verification |
 | `MikroTik_Systems` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | active |
 | `HomeAssistant` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | active |
+| `Topology` | cognitivesystems | minimal | `main` | minimal | consumer | automationnexus-cognitivesystems | active |
 | `StackHull` | apps | full | `dev` | full-core | consumer | automationnexus-apps | active |
 | `Uploadarr` | apps | full | `dev` | full-core | consumer | automationnexus-apps | active |
 | `Memberarr` | apps | full | `dev` | full-core | consumer | automationnexus-apps | active |
