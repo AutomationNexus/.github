@@ -623,10 +623,11 @@ repositories:
       (x/y, waypoints, colours, editor-only notes/areas) is preserved across syncs by
       stable id. Single trunk main (main-only): no dev branch, no promote/release, and
       no pyproject.toml on purpose -- the diagram is derived and nothing is released
-      from it. Scheduled sync-diagram.yml (every 6 h + workflow_dispatch) opens a PR
-      only when the diagram changed; auto-merge lands it once ci.yml and semgrep.yml
-      are green. Needs its own CI_BOT_APP_ID / CI_BOT_APP_PRIVATE_KEY repo secrets
-      (set 2026-12-22). Private Free-plan repo, so no rulesets: CI guards only.
+      from it. Scheduled sync-diagram.yml (every 30 min + twin-updated dispatch +
+      workflow_dispatch) opens a PR only when the diagram changed; auto-merge lands
+      it once ci.yml and semgrep.yml are green. Requires its own CI_BOT_APP_ID /
+      CI_BOT_APP_PRIVATE_KEY repo secrets (owner-set). Private Free-plan repo, so no
+      rulesets: CI guards only.
 
 
 # -----------------------------------------------------------------------------

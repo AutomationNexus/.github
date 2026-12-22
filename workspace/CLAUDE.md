@@ -65,7 +65,7 @@ the canonical list (with owning team and repos) is `domains:` in
 | Domain | Owning team | Repos |
 |--------|-------------|-------|
 | `platform` | `automationnexus-platform` | `.github` (starter bundles live in its `templates/`) |
-| `cognitivesystems` | `automationnexus-cognitivesystems` | `Proxmox_Systems`, `MikroTik_Systems`, `HomeAssistant` |
+| `cognitivesystems` | `automationnexus-cognitivesystems` | `Proxmox_Systems`, `MikroTik_Systems`, `HomeAssistant`, `Topology` |
 | `apps` | `automationnexus-apps` | `StackHull`, `Uploadarr`, `Memberarr`, `MediaRefinery` |
 
 "CognitiveSystems" is the infrastructure **brand** and the id of the
