@@ -175,7 +175,8 @@ by PR and re-vendor; never patch a vendored copy or add a second widget library 
 **MediaRefinery is the one app exempt from the shared tokens** (exception `mediarefinery-tailwind`, a Tailwind
 frontend): do not "fix" it toward the shared tokens without a registry change first. Memberarr keeps the
 shared tokens but has a registered palette override (exception `memberarr-premiere-palette`, colour and
-typefaces only).
+typefaces only), and so does Uploadarr (exception `uploadarr-colour-themes`, nine user-selectable themes
+and a heading typeface).
 
 ### Pack contract
 
