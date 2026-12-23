@@ -723,6 +723,23 @@ exceptions:
       cannot express without porting.
 
 
+  - id: stackhull-colour-themes
+    description: >
+      Palette override (governance/design-system.md section 2): StackHull's dashboard
+      ships nine user-selectable colour themes, one of which is Glacier, with Skyway as
+      the default, and Archivo Variable as its interface and display typeface instead of
+      Inter (operator decision 2026-12-23). It covers colour, the typeface, and the depth
+      and motion styling built from them. design/tokens.shared.css stays vendored
+      unchanged; the themes live in one separate palette file loaded after it, each in
+      dark and light. Status colours mean the same in every theme. Fonts stay
+      self-hosted. The native-first/Radix rule, the Content-Security-Policy and the
+      WCAG 2.1 AA axe gate (both themes, 1440/1024/390) all still apply.
+    owner: automationnexus-apps
+    review_trigger: >
+      Another app asks for one of these themes (then it moves into the shared token
+      layer), the shared token layer gains brand palettes, or any theme stops passing
+      the axe gate in dark or light.
+
   - id: memberarr-premiere-palette
     description: >
       Palette override (governance/design-system.md section 1): Memberarr's member portal
