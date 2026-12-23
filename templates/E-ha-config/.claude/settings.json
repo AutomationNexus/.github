@@ -32,11 +32,19 @@
       "Bash(git push origin HEAD:master*)",
       "Bash(cat .env:*)",
       "Bash(type .env:*)",
-      "Bash(Get-Content .env:*)"
+      "Bash(Get-Content .env:*)",
+      "PowerShell(git reset --hard:*)",
+      "PowerShell(git clean:*)",
+      "PowerShell(git push origin dev:*)",
+      "PowerShell(git push origin main:*)",
+      "PowerShell(git push origin master:*)",
+      "PowerShell(git push origin HEAD:dev*)",
+      "PowerShell(git push origin HEAD:main*)",
+      "PowerShell(git push origin HEAD:master*)",
+      "PowerShell(cat .env:*)",
+      "PowerShell(type .env:*)",
+      "PowerShell(Get-Content .env:*)"
     ],
-    "ask": [
-      "Bash(ssh:*)",
-      "Bash(scp:*)"
-    ]
+    "ask": []
   }
 }

@@ -93,9 +93,8 @@ before any push, PR operation, dispatch or merge:
 
 ## The desk is read-only
 
-- **No raw `ssh` or `scp`.** They are under `ask` in this desk's `.claude/settings.json` so a
-  prompt appears if anyone tries, but desk agents do not use them, and never open a login with
-  any key. A raw shell on a live system is a repo-operator decision made by the human.
+- **No raw `ssh` or `scp`.** No prompt enforces this (owner's decision 2026-12-23), so the
+  rule itself is the guard: desk agents do not use them, and never open a login with any key. A raw shell on a live system is a repo-operator decision made by the human.
 - **Inspect only through each twin's read-only wrappers** (the tools its `CLAUDE.md` "Tools" table
   marks as not writing) and through the twins' CI reports (`gh run list`, the issues the report-only
   monitors open). If a wrapper's description says it also writes (to the device, or to the working

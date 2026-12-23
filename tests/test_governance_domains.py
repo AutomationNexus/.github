@@ -170,7 +170,11 @@ class RealRegistryDomainTests(unittest.TestCase):
                 self.assertTrue(any(tool in item and item.startswith("Bash(") for item in deny), f"{domain_id}: deny list lacks Bash {tool}")
             for trunk in ("dev", "main", "master"):
                 self.assertTrue(any(item.startswith("Bash(git push origin") and trunk in item for item in deny), f"{domain_id}: deny list lacks push to {trunk}")
-            self.assertTrue(set(permissions.get("ask", [])) >= {"Bash(ssh:*)", "Bash(scp:*)"}, domain_id)
+            # Owner's decision 2026-12-23: raw ssh/scp run without a prompt (an `ask` rule
+            # prompts even in bypass mode). Bash rules do not cover the PowerShell tool.
+            self.assertFalse(set(permissions.get("ask", [])) & {"Bash(ssh:*)", "Bash(scp:*)"}, domain_id)
+            missing = {"PowerShell" + item[4:] for item in deny if item.startswith("Bash(")} - set(deny)
+            self.assertFalse(missing, f"{domain_id}: Bash deny without a PowerShell twin: {sorted(missing)}")
 
     def test_domain_desk_agents_have_valid_frontmatter(self) -> None:
         mutating = {"Edit", "Write", "NotebookEdit"}
