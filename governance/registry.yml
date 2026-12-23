@@ -706,6 +706,22 @@ exceptions:
       cannot express without porting.
 
 
+  - id: memberarr-premiere-palette
+    description: >
+      Palette override (governance/design-system.md section 1): Memberarr's member portal
+      and admin dashboard use their own "premiere" brand palette and display typefaces
+      instead of Glacier and the Inter-only type scale (operator decision 2026-12-23).
+      It covers colour and typefaces only. design/tokens.shared.css stays vendored
+      byte-identical; the override lives in one separate palette file loaded after it,
+      in dark (default) and light. Fonts stay self-hosted. The native-first/Radix rule,
+      the Content-Security-Policy and the WCAG 2.1 AA axe gate (both themes,
+      1440/1024/390) all still apply.
+    owner: automationnexus-apps
+    review_trigger: >
+      Another app asks for the same palette (then it moves into the shared token layer),
+      the shared token layer gains brand palettes, or the premiere palette stops passing
+      the axe gate in either theme.
+
   - id: public-repo-ci-github-hosted
     description: >
       Org runner rule (2026-12-21): every PUBLIC repo (.github, MediaRefinery,

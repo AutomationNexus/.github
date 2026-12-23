@@ -135,7 +135,8 @@ themes, 1440/1024/390.
   locally; a shared token is never redefined in a consumer.
 - One palette: **Glacier**, dark default plus light. A repo needing another
   palette records an `exceptions:` entry in `governance/registry.yml` — never a
-  silent fork. Only `mediarefinery-tailwind` is registered today.
+  silent fork. Registered today: `mediarefinery-tailwind` and
+  `memberarr-premiere-palette` (colour and typefaces only).
 - Adopted (`active`): StackHull (reference implementation) and
   Uploadarr (tokens, fonts, Radix boundary, and the CI axe gate at zero
   violations — `.github` #83; its native-first migration is complete: dialogs,
