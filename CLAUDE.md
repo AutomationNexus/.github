@@ -159,8 +159,13 @@ Uncommitted work is never removed — it is reported and kept. A worktree that m
 lock file, a `logs/HEAD` entry younger than 24 hours, or a state that cannot be read) is `active`
 and kept; one that holds a link to a folder is `protected` and the link is named (`git worktree remove`
 can empty the folder behind a junction; the script never removes the link itself). Both are looked at
-again right before a removal. The names of ignored secret files (never their contents) are the last
-field of an `@@ITEM` row, for the approval table. `--prune` is the legacy
+again right before a removal, activity last. A worktree at another commit than at the scan is kept, and a
+branch is deleted only while it still points at the commit of the scan. An approval cannot remove what the
+scan keeps. An edit hidden by `skip-worktree` or `assume-unchanged` counts as uncommitted work. An item ID
+that occurs twice, in the scan or in the decisions file, is refused (exit 3). The script never runs
+`git worktree prune`: it would erase the git data of a worktree that was moved by hand. The names of
+ignored secret files (never their contents) are the last field of an `@@ITEM` row, for the approval
+table; `--prune` keeps such a worktree and names them. `--prune` is the legacy
 merged-only path (tip is an ancestor of `origin/dev`/`main`/`master`, or `gh` reports a
 MERGED PR for the branch). `/clean-workspace` (platform-desk command) is the only sanctioned path and
 runs one read-only consult per repo reading that repo's own `CLAUDE.md`/agents before the

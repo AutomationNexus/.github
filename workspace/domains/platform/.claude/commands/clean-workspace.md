@@ -70,6 +70,10 @@ Steps, always in this order:
    Copy the ID as it is too: when two worktrees of one clone have the same folder name, it holds
    the path (`wt:<repo>:_worktrees/<name>`). An ID that occurs twice is refused.
 
+   Exit 3 means the decisions file was refused as a whole and nothing was removed: the scan is
+   too old, a header line is missing, or a row has an unknown, protected or repeated ID or no
+   fingerprint. The error names the reason. Go back to step 2; never edit the file until it passes.
+
 7. **Apply** — `bash platform/.github/scripts/clean-workspace.sh --apply --decisions
    "$TMP/decisions.tsv" --report "$TMP/apply.tsv"`. Exit 4 means the state changed since
    the scan: discard the decisions file and restart at step 2. Exit 5 means an action was

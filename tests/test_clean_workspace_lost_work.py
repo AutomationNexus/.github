@@ -288,5 +288,28 @@ class LeftoverFolderChangeTests(WorkCase):
         self.assertIn("changed after the scan", res.stdout)
 
 
+@unittest.skipUnless(layout.BASH and layout.GIT, "requires bash and git")
+class OnlyALinkTests(WorkCase):
+    def test_a_folder_that_holds_only_a_link_is_not_called_empty(self) -> None:
+        target = layout.write(self.ws / "apps" / "shared-packages" / "keep.txt").parent
+        orphan, remnant = self.ws / "old-scratch", self.repo / ".claude" / "worktrees" / "gone"
+        for folder in (orphan, remnant):
+            (folder / "sub").mkdir(parents=True)
+            self.link(folder / "sub" / "packages", target)
+        (self.ws / "really-empty").mkdir()
+        items = self.items()
+        for item in ("od:old-scratch", "sw:Uploadarr:.claude/worktrees/gone"):
+            self.assertEqual(("protected", "keep"), (items[item]["state"], items[item]["action"]), items[item])
+            self.assertIn("only a link", items[item]["note"])
+            self.assertEqual(3, self.apply(item).returncode)
+        self.assertEqual(("approve", "empty directory remnant"),
+                         (items["od:really-empty"]["action"], items["od:really-empty"]["note"]))
+
+    def test_the_command_file_explains_every_exit_code_of_apply(self) -> None:
+        text = guards.COMMAND_FILE.read_text(encoding="utf-8")
+        for code in (3, 4, 5):
+            self.assertIn(f"Exit {code} means", " ".join(text.split()))
+
+
 if __name__ == "__main__":
     unittest.main()

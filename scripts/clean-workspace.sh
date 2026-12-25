@@ -1074,6 +1074,11 @@ scan_link_entry() { # id repo path: a symlink/junction met while looking for lef
   return 0
 }
 
+ONLY_LINKS_NOTE="holds no files, only a link (symlink/junction), so it is not empty; reported only -- remove the link by hand if nobody needs it"
+only_links() { # dir -> 0 when it holds no file but at least one link
+  [ -z "$(find "$1" ! -type d ! -type l -print -quit 2>/dev/null)" ] && [ -n "$(find "$1" -type l -print -quit 2>/dev/null)" ]
+}
+
 scan_stray_dirs() { # repo path: unregistered dirs under <repo>/.claude/worktrees/
   local repo="$1" rn p npath name sz mt nested lnk wtbase secrets sens
   rn="$(basename "$repo")"
@@ -1117,6 +1122,12 @@ scan_stray_dirs() { # repo path: unregistered dirs under <repo>/.claude/worktree
       continue
     fi
     sz="$(du -sk "$p" 2>/dev/null | cut -f1 || echo 0)"
+    if only_links "$p"; then
+      emit "sw:${rn}:.claude/worktrees/${name}" stray "$rn" "$rn" "$npath" protected keep \
+        "" "" "?" "no" "" "" "link" "0" "no" "${sz:-0}" "$mt" "exists|only-links|${mt}" \
+        "$ONLY_LINKS_NOTE"
+      continue
+    fi
     secrets="$(folder_secrets "$p")"; sens="no"
     if [ -n "$secrets" ]; then sens="yes"; fi
     emit "sw:${rn}:.claude/worktrees/${name}" stray "$rn" "$rn" "$npath" stray approve \
@@ -1162,9 +1173,15 @@ scan_orphan_entry() { # path id-name in_worktrees(0|1): classify one leftover en
         "contains ${gits} git checkout(s) or bare repo(s) below its top level, so it is not a plain scratch folder; reported only, may hold unpushed work -- move or remove it by hand"
       return 0
     fi
+    if only_links "$p"; then
+      emit "od:${idname}" orphan "$sugg" "$sugg" "$npath" protected keep \
+        "" "" "?" "no" "" "" "link" "0" "no" "0" "$mt" "exists|only-links|${mt}" \
+        "$ONLY_LINKS_NOTE"
+      return 0
+    fi
     kind="dir"
     sz="$(du -sk "$p" 2>/dev/null | cut -f1 || echo 0)"
-    files="$(find "$p" -type f 2>/dev/null | wc -l | tr -d ' ')"
+    files="$(find "$p" ! -type d 2>/dev/null | wc -l | tr -d ' ')"
   else
     kind="file"; sz="$(du -k "$p" 2>/dev/null | cut -f1 || echo 0)"; files=1
   fi
