@@ -64,7 +64,9 @@ remote() { git --git-dir "${ORIGIN}" "$@"; }
 case "$1 $2" in
   "api repos/o/r/compare/main...dev") echo 1 ;;
   "api repos/o/.github/dispatches") ;;
-  "api repos/o/r/actions/runs") echo '[{"path":".github/workflows/ci.yml","status":"completed","conclusion":"success"}]' ;;
+  "api repos/o/r/actions/runs")
+    status=completed; [ "$(grep -c actions/runs calls)" -ge "${CI_GREEN_AT}" ] || status=in_progress
+    echo '[{"path":".github/workflows/ci.yml","status":"'$status'","conclusion":"success"}]' ;;
   "pr create")
     n=$(( $(ls | grep -c '^[0-9]*$') + 1 ))
     echo "OPEN $(arg --head "$@")" > "$n" ;;
@@ -129,7 +131,7 @@ class PromoteScriptTests(WorkflowScriptCase):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", path)
 
-    def promote(self, *plan: str, token_age: int = 0, **inputs: str) -> tuple[int, str]:
+    def promote(self, *plan: str, token_age: int = 0, ci_green_at: int = 1, **inputs: str) -> tuple[int, str]:
         (self.state / "merge_plan").write_text("".join(f"{p}\n" for p in plan), encoding="utf-8", newline="\n")
         runner_temp = self.tmp / "runner_temp"
         runner_temp.mkdir()
@@ -158,6 +160,7 @@ class PromoteScriptTests(WorkflowScriptCase):
                 RUNNER_TEMP=runner_temp.as_posix(),
                 GH_STATE=self.state.as_posix(),
                 ORIGIN=self.origin.as_posix(),
+                CI_GREEN_AT=str(ci_green_at),
                 **{k: render(str(v)) for k, v in (item.get("env") or {}).items()},
             )
             log += text
@@ -203,6 +206,26 @@ class PromoteScriptTests(WorkflowScriptCase):
         self.assertIn("::error::main moved, start a new promote.", log)
         self.assertEqual([state for state, _ in self.pull_requests()], ["CLOSED"])
         self.assertEqual(self.branches(), ["dev", "main", "moved"])
+
+    def test_wait_for_the_ci_ends_before_the_token_does(self) -> None:
+        # The false sleep takes no time, so the false clock adds what was slept.
+        sleeps = (self.tmp / "sleeps").as_posix()
+        real = Path(shutil.which("date", path=self.env["PATH"]) or "date").as_posix()
+        self.shim(
+            "date",
+            f'now=$("{real}" "$@"); [ "$1" = +%s ] || {{ echo "$now"; exit; }}\n'
+            f'while read -r s; do now=$((now + s)); done < <(cat "{sleeps}" 2>/dev/null); echo "$now"',
+        )
+        rc, log = self.promote(token_age=45 * 60, ci_green_at=999)
+        self.assertEqual(rc, 1, log)
+        self.assertIn("When that CI is green, merge #1 by hand, or start a new promote.", log)
+        self.assertAlmostEqual(len(self.sleeps()), 10 * 2, delta=2)  # 10 minutes, one try every 30 seconds
+        self.assertEqual(self.calls("pr merge"), 0)
+
+    def test_waits_until_the_ci_is_green(self) -> None:
+        rc, log = self.promote(ci_green_at=3)
+        self.assertEqual(rc, 0, log)
+        self.assertEqual(self.sleeps(), ["30", "30"])
 
     def test_three_rounds_at_most_and_nothing_is_left_open(self) -> None:
         rc, log = self.promote("conflict", "conflict", "conflict")

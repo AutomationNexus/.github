@@ -72,7 +72,7 @@ jobs:
     name: Promote dev to main
     runs-on: ${{ fromJSON(inputs.runner-labels) }}
     # Must exceed the wait for dev's CI (dev-ci-wait-minutes, up to 60 min) and the
-    # promotion-PR CI wait below (120 attempts x 30s = 60 min) plus setup/merge
+    # promotion-PR CI wait below (until the token is 55 min old) plus setup/merge
     # overhead, or the job is killed before the loop can report its own timeout.
     # Expressions cannot add numbers, so this is a fixed number. At 30 this cap was
     # half a single wait cycle, so the
@@ -138,7 +138,8 @@ jobs:
           # Needed as soon as a promote brings a changed workflow file to main.
           permission-workflows: write
 
-      # The token lives one hour; the script below asks how old it is before a new round.
+      # The token lives one hour; the script below asks how old it is before a new round
+      # and while it waits for the promotion PR's CI.
       - name: Note the age of the token
         id: token-age
         run: echo "minted_at=$(date +%s)" >> "$GITHUB_OUTPUT"
@@ -266,8 +267,8 @@ jobs:
           # the resulting PR already contains main as an ancestor. If main moves while the PR
           # is being validated or merged, rebuild the whole branch from fresh refs and retry.
           #
-          # The CI wait below is nested inside this loop, so its 60-minute budget is
-          # per-attempt, not total.
+          # The CI wait below ends when the token is 55 minutes old, in whatever round that
+          # is: after an hour every call is refused, and the merge still needs some minutes.
           for RETRY in 1 2 3; do
             HEAD_BRANCH="dev"
 
@@ -327,7 +328,9 @@ jobs:
 
             head_sha=$(gh pr view "${pr}" --repo "${REPO}" --json headRefOid --jq '.headRefOid')
             echo "Waiting for CI on promotion PR #${pr} (head ${head_sha})..."
-            for attempt in $(seq 1 120); do
+            attempt=0
+            while true; do
+              attempt=$((attempt + 1))
               runs_json=$(gh api "repos/${REPO}/actions/runs" \
                 --method GET \
                 --field event=pull_request \
@@ -344,8 +347,8 @@ jobs:
               if [ "${failing}" -gt 0 ]; then
                 echo "::error::Promotion PR #${pr} CI failed."; exit 1
               fi
-              if [ "${attempt}" -eq 120 ]; then
-                echo "::error::Timed out waiting for promotion PR #${pr} CI."; exit 1
+              if [ "$(( $(date +%s) - TOKEN_MINTED_AT ))" -ge 3300 ]; then
+                echo "::error::The CI of promotion PR #${pr} is not done, and the token of this run ends soon. When that CI is green, merge #${pr} by hand, or start a new promote."; exit 1
               fi
               sleep 30
             done
