@@ -806,8 +806,8 @@ jobs:
           pkgs="ruff"
           [ -z "${{ inputs.ruff-version }}" ] || pkgs="ruff==${{ inputs.ruff-version }}"
           [ -z "${{ inputs.pyright-version }}" ] || pkgs="$pkgs pyright==${{ inputs.pyright-version }}"
-          ${{ inputs.has-yaml-lint }} && pkgs="$pkgs yamllint"
-          ${{ inputs.has-shellcheck }} && pkgs="$pkgs shellcheck-py"
+          ${{ inputs.has-yaml-lint }} && pkgs="$pkgs yamllint==1.38.0"
+          ${{ inputs.has-shellcheck }} && pkgs="$pkgs shellcheck-py==0.12.0.1"
           pip install $pkgs
           ruff --version
           [ -z "${{ inputs.pyright-version }}" ] || python -m pyright --version
@@ -1771,8 +1771,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ inputs.python-version }}
-      - run: pip install bandit pip-audit
-      - run: bandit -r ${{ inputs.security-paths }} -ll -f json -o bandit-report.json
+      # Fixed versions (as for yamllint and shellcheck): a new release of a tool must not
+      # turn every repo red at once. Raise them here, by pull request.
+      - run: pip install bandit==1.9.4 pip-audit==2.10.1
+      # The report goes to the artifact; the second run prints the findings and decides.
+      - name: bandit
+        run: |
+          bandit -r ${{ inputs.security-paths }} -ll -f json -o bandit-report.json --exit-zero
+          bandit -r ${{ inputs.security-paths }} -ll
       # --cache-dir everywhere: platformdirs refuses the default ~/.cache on hosted runners
       # ("/home/runner, writable by another user"), which crashes pip-audit before it audits.
       - run: pip-audit --cache-dir "$RUNNER_TEMP/pip-audit-cache" --format json --output pip-audit.json || true
@@ -1901,7 +1907,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ inputs.python-version }}
-      - run: pip install yamllint
+      - run: pip install yamllint==1.38.0
       - run: yamllint .
       - name: HA config check
         run: |

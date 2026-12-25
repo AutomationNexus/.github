@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import unittest
 
-from workflow_script import TOOLS, WorkflowScriptCase, load, step
+from workflow_script import TOOLS, WORKFLOWS, WorkflowScriptCase, load, step
 
 
 def inputs(workflow: str) -> dict:
@@ -110,6 +111,33 @@ class Semgrep(WorkflowScriptCase):
         for strict, expected in (("false", 0), ("true", 1)):
             code, _, log = self.run_script(script, self.tmp, FAIL_ON_ERROR=strict)
             self.assertEqual(code, expected, log)
+
+
+@unittest.skipUnless(TOOLS, "needs bash, git and jq")
+class Security(WorkflowScriptCase):
+    def bandit(self, findings: bool) -> tuple[int, str]:
+        self.shim(
+            "bandit",
+            'case "$*" in *"-o bandit-report.json"*) echo report > bandit-report.json;; *) echo "a.py:3 finding";; esac\n'
+            f'case "$*" in *--exit-zero*) exit 0;; *) exit {int(findings)};; esac',
+        )
+        script = step("ci.yml", "security", "bandit")["run"]
+        code, _, log = self.run_script(script.replace("${{ inputs.security-paths }}", "src"), self.tmp)
+        self.assertTrue((self.tmp / "bandit-report.json").exists())
+        return code, log
+
+    def test_bandit_findings_fail_the_job_and_are_in_the_log(self) -> None:
+        code, log = self.bandit(findings=True)
+        self.assertEqual(code, 1, log)
+        self.assertIn("a.py:3 finding", log)
+        self.assertEqual(self.bandit(findings=False)[0], 0)
+
+    def test_tools_have_a_fixed_version(self) -> None:
+        for name in ("ci.yml", "docs.yml", "semgrep.yml"):
+            text = (WORKFLOWS / name).read_text(encoding="utf-8")
+            for tool in ("yamllint", "shellcheck-py", "bandit", "pip-audit", "mkdocs-material", "semgrep"):
+                for found in re.findall(rf"(?:pip.? install|pkgs=).*?[ \"]{tool}(?![-\w])(.{{2}})", text):
+                    self.assertEqual(found, "==", f"{name}: {tool}")
 
 
 if __name__ == "__main__":
