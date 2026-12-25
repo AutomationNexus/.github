@@ -33,7 +33,7 @@ LEAN:**
 |-------|----------|-------|
 | Custom fields + Status stages | `scripts/bootstrap-org-project.sh` | Field creation is idempotent; the Status *options* step is create-only (fresh boards only) — see the script's own comments |
 | Item intake (issues only) | `.github/workflows/add-to-project.yml` | Reusable workflow every repo calls; gated to `issues` events — see "Per-repo intake" below |
-| Status (derived from linked PRs/branches) + Area/Type auto-fill | `.github/workflows/org-project-sync.yml` | Runs hourly (cron `:17`) as the safety net, plus a `repository_dispatch` fast path and manual dispatch — see "Fast path (repository_dispatch)" below |
+| Status (derived from linked PRs/branches) + Area/Type auto-fill | `.github/workflows/org-project-sync.yml` | Set to every hour (cron `:17`), in practice every 5 to 9 hours, as the safety net, plus a `repository_dispatch` fast path and manual dispatch — see "Fast path (repository_dispatch)" below |
 | Saved views, native **Iteration** field | Humans, in the UI | The GitHub API cannot create these |
 
 ## Fields
@@ -157,7 +157,7 @@ of the lean default set.)
   `is:issue,pr`), matching `add-to-project.yml`'s own `issues`-only gate (see
   below) — otherwise this UI-only path can still add stray PR cards that no
   code path will ever classify.
-- **Item added → Status: Backlog** — *(optional; the hourly sync now defaults
+- **Item added → Status: Backlog** — *(optional; the scheduled sync now defaults
   any status-less item to Backlog)* enable in the UI too if you want it to
   happen instantly rather than on the next sync.
 - **Item closed → Status: Done/Released** is intentionally **not** enabled:
@@ -203,7 +203,7 @@ Before it will run:
    `.github`'s `repository_dispatch` REST endpoint (`POST
    repos/AutomationNexus/.github/dispatches`) — see "Fast path
    (repository_dispatch)" below. Until this grant exists, every fast-path
-   dispatch attempt fails closed to a `::warning::` and the hourly cron
+   dispatch attempt fails closed to a `::warning::` and the scheduled sweep
    remains the only path that actually reconciles Status.
 3. Store `CI_BOT_APP_ID` and `CI_BOT_APP_PRIVATE_KEY` as repo secrets on `.github` (or as
    selected organization secrets reachable from it). `org-project-sync.yml` reads them
@@ -212,7 +212,7 @@ Before it will run:
    involved here (that only applies to `add-to-project.yml`'s reusable-workflow `secrets:`
    input names — see "Per-repo intake" below).
 4. Run **Org Project Sync** manually with `dry_run: true` first. Manual dry runs never
-   mutate Project items; set `dry_run: false` only after reviewing the summary. The hourly
+   mutate Project items; set `dry_run: false` only after reviewing the summary. The
    schedule event, and every `repository_dispatch` fast-path run, runs in mutation mode
    automatically (`dry_run` only applies to `workflow_dispatch`). The summary reports issues
    scanned, non-issue (legacy PR) items, linked PRs resolved, would-update/actual-updated/
@@ -224,7 +224,8 @@ Before it will run:
 
 ## Fast path (repository_dispatch)
 
-Waiting up to an hour for the `:17` cron to notice a merge is too slow for
+The `:17` cron is set to every hour, but GitHub starts scheduled runs late and drops
+many of them: in practice the sweep runs every 5 to 9 hours. That is too slow for
 day-to-day use, so several consumer-facing workflows fire a best-effort
 `repository_dispatch` at `automationnexus/.github` right after the event that
 would move an issue's Status, instead of (or ahead of) waiting for the next
@@ -252,11 +253,15 @@ single-issue GraphQL fetch + classify (an `issue_number` payload) or
 
 This is a **latency optimization, not a new source of truth**: every
 dispatch is best-effort (`set -uo pipefail`, no `-e`) and a failed dispatch
-becomes a `::warning::`, never a step/job failure — the hourly cron sweep is
+becomes a `::warning::`, never a step/job failure — the scheduled sweep is
 still what actually guarantees eventual consistency. A missing or misfiring
 dispatch (e.g. before the `Contents: write` grant above exists) just means an
-issue's Status is stale for up to an hour, exactly like before this fast path
-existed.
+issue's Status is stale until the next sweep, in practice up to 5 to 9 hours. To
+start a sweep at once:
+
+```
+gh workflow run org-project-sync.yml --repo AutomationNexus/.github -f dry_run=false -f write_probe=false
+```
 
 Note on bursts: `org-project-sync.yml`'s `concurrency: cancel-in-progress:
 false` protects the *currently running* sweep from being cancelled, but
@@ -264,18 +269,18 @@ GitHub still cancels a queued (not-yet-started) run in the same group when a
 newer one is queued. A PR closing several issues fires one dispatch per
 issue number — if several land while a cron sweep or another dispatch is
 already running, only the last queued one actually runs; earlier ones in
-that burst are silently superseded. Fail-open by design (the hourly cron
+that burst are silently superseded. Fail-open by design (the scheduled sweep
 still catches whatever was dropped), so not incorrect — just means
 near-instant isn't guaranteed for *every* issue in a multi-issue merge
-burst, only eventually-within-the-hour.
+burst, only with the next sweep.
 
 A manual `write_probe: true` dispatch runs only a self-contained write test — it creates
 a temporary draft item, sets and verifies its Status, then deletes it — and skips the
 reconciliation sweep entirely; use it to confirm write access before a real run. The
 probe always mutates (its whole point is a write test), so it overrides `dry_run`.
 
-The `schedule:` block is active: the sweep runs hourly (`cron: "17 * * * *"`) in mutation
-mode as the reconciliation safety net. `repository_dispatch` (see "Fast path
+The `schedule:` block is active: the sweep is set to every hour (`cron: "17 * * * *"`), in practice
+every 5 to 9 hours, and runs in mutation mode as the reconciliation safety net. `repository_dispatch` (see "Fast path
 (repository_dispatch)" above) is the near-instant path for the common case. `workflow_dispatch`
 remains for manual dry-runs, write probes, and troubleshooting.
 

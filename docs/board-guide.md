@@ -44,8 +44,9 @@ closed→`Done`, are all automated** — computed from each issue's linked
 branch/pull request(s) and, on a merge/PR/intake event, pushed through
 near-instantly via a `repository_dispatch` fast path (see
 [`org-project.md`](org-project.md)'s "Fast path (repository_dispatch)"
-section); the `org-project-sync.yml` hourly cron sweep remains the safety net
-that catches anything the fast path missed. See
+section); the scheduled `org-project-sync.yml` sweep remains the safety net
+that catches anything the fast path missed. It is set to every hour, in practice
+it runs every 5 to 9 hours. See
 [`org-project.md`](org-project.md) for exactly how a linked branch/PR's state
 maps to a stage. The card of a closed issue only moves
 forward. The card of an open issue can go back to `Backlog`, `In Progress` or
@@ -69,7 +70,7 @@ doesn't create one; use `gh issue develop --checkout` or the issue page's
   board on open (PRs are intentionally not added as separate cards).
 - New issue defaults to **Backlog** if it has no Status yet.
 - The Status pipeline transitions above, derived from linked branches/PRs, on
-  a near-instant `repository_dispatch` fast path with the hourly cron as the
+  a near-instant `repository_dispatch` fast path with the scheduled sweep as the
   safety net.
 - **Area/Type** filled from the issue's labels (`bug`→bug,
   `enhancement`→feature, `documentation`→docs, `security`→security,

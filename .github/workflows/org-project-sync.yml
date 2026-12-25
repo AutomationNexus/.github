@@ -646,7 +646,7 @@ jobs:
               # dispatch-project-sync/action.yml and
               # promote-dev-to-main.yml's dispatch_project_sync_full_sweep().
               # Otherwise fetch and classify the one named issue. Status
-              # only, no Area/Type -- that stays an hourly-only enhancement,
+              # only, no Area/Type -- that stays an enhancement of the full sweep,
               # keeping this path small.
               if payload.get("full_sweep"):
                   reconcile()
@@ -723,7 +723,7 @@ jobs:
                   write_summary([
                       "### Org Project Sync (targeted)",
                       f"- GraphQL lookup failed for {repo}#{issue_number}: {exc} -- skipped "
-                      f"(best-effort fast path; the hourly cron sweep remains the safety net).",
+                      f"(best-effort fast path; the scheduled sweep remains the safety net).",
                   ])
                   return
 
@@ -744,7 +744,7 @@ jobs:
                   write_summary([
                       "### Org Project Sync (targeted)",
                       f"- Issue {repo}#{issue_number} is not (yet) on Project {OWNER}#{NUMBER} -- skipped "
-                      f"(intake may not have run yet; the hourly sweep will pick it up once it has).",
+                      f"(intake may not have run yet; the scheduled sweep will pick it up once it has).",
                   ])
                   return
 
