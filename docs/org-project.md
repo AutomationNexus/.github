@@ -153,9 +153,10 @@ of the lean default set.)
 `org-project-sync.yml` reads issues (and their linked PRs) with a scoped
 CI-Bot App token and writes org-Project fields; `GITHUB_TOKEN` is retained
 with `contents: read` but cannot write org Projects. The App token is
-restricted to `MediaRefinery`, `Uploadarr`,
-`HomeAssistant`, with pull-requests read, issues read,
-contents read, and organization-projects write.
+restricted to the repos in the workflow's `REPOS` list, with pull-requests read,
+issues read, contents read, and organization-projects write. That list holds every
+active repo of `governance/registry.yml`; `tests/test_repo_lists.py` fails when one
+is missing.
 
 The sweep is issue-driven: for every Project item that is an **Issue**, it
 resolves the issue's linked pull request(s) and derives Status per the table
@@ -311,11 +312,9 @@ the board has no Area/Type field, the pass is skipped entirely and the rest
 of the sync still runs normally. Legacy PR-content items are out of scope for
 this pass too, same as for Status.
 
-Coverage note: issues in **private** repos (e.g. HomeAssistant) are only
-reachable once the **CI-Bot App is granted `Issues: read`** (it currently is
-not), so until then those items are left for manual triage. Granting that
-permission is the only step needed — the workflow already requests
-`permission-issues: read` on its token.
+Coverage note: this covers the issues of private repos too. The CI-Bot App has the
+`Issues` permission it needs, and the workflow asks for `permission-issues: read`
+on its token.
 
 ## Weekly digest
 

@@ -32,7 +32,8 @@ concurrency:
 env:
   PROJECT_NUMBER: "1"
   OWNER: AutomationNexus
-  REPOS: "MediaRefinery Uploadarr HomeAssistant"
+  # Every active repo of governance/registry.yml; tests/test_repo_lists.py compares them.
+  REPOS: ".github,StackHull,MediaRefinery,Uploadarr,Memberarr,HomeAssistant,MikroTik_Systems,Proxmox_Systems,Topology"
 
 jobs:
   sync:
@@ -46,9 +47,9 @@ jobs:
           app-id: ${{ secrets.CI_BOT_APP_ID }}
           private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: MediaRefinery,Uploadarr,HomeAssistant
+          repositories: ${{ env.REPOS }}
           permission-pull-requests: read
-          permission-issues: read  # for Area/Type on private-repo issues; no-op until the CI-Bot App is granted Issues:read
+          permission-issues: read
           permission-contents: read
           permission-organization-projects: write
 
@@ -68,7 +69,7 @@ jobs:
 
           OWNER = os.environ["OWNER"]
           NUMBER = int(os.environ["PROJECT_NUMBER"])
-          REPOS = os.environ["REPOS"].split()
+          REPOS = os.environ["REPOS"].split(",")
           DRY_RUN = os.environ["DRY_RUN"].lower() == "true"
           WRITE_PROBE = os.environ["WRITE_PROBE"].lower() == "true"
 
