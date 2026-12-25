@@ -29,6 +29,8 @@
 #   * uncommitted work is never removed (dirty trees are kept and reported);
 #   * a worktree that a session may be working in is never removed: a git lock file, or an entry
 #     in its logs/HEAD younger than 24 hours. What cannot be read counts as in use;
+#   * a worktree that holds a link to a folder is never removed: `git worktree remove` can go
+#     through a junction and empty the folder behind it. The link is named, never removed here;
 #   * nothing outside the workspace root is ever touched;
 #   * the only thing that authorises a non-merged removal is a decisions file whose
 #     header carries scan_id / approved_by / approved_at and whose remove rows carry the
@@ -468,10 +470,28 @@ worktree_busy() { # worktree path -> why a session may be working in it; empty w
   return 0
 }
 
+folder_links() { # dir -> the links to folders inside it (first five, relative); empty when there are none
+  # A link whose target is missing counts too: nobody can tell what it pointed at. So does a part
+  # that cannot be searched.
+  local d="$1" l out="" n=0 incomplete=0 list="${TMPD}/links.lst"
+  find "$d" -type l -print0 > "$list" 2>/dev/null || incomplete=1
+  while IFS= read -r -d '' l; do
+    if [ -d "$l" ] || [ ! -e "$l" ]; then
+      n=$((n + 1))
+      if [ "$n" -le 5 ]; then out="${out}${out:+, }${l#"$d"/}"; fi
+    fi
+  done < "$list"
+  if [ "$n" -gt 5 ]; then out="${out} and $((n - 5)) more"; fi
+  if [ "$incomplete" -eq 1 ]; then out="${out}${out:+, }(a part of it cannot be searched)"; fi
+  printf '%s' "$out" | tr '\t\r\n' '???'
+}
+
 worktree_blocker() { # path -> why this worktree must not be removed right now; empty when nothing stops it
   local why
   why="$(worktree_busy "$1")"
   if [ -n "$why" ]; then printf 'may be in use: %s' "$why"; return 0; fi
+  why="$(folder_links "$1")"
+  if [ -n "$why" ]; then printf 'holds a link to a folder: %s' "$why"; fi
   return 0
 }
 
@@ -725,6 +745,13 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked prunab
       "contains ${nested} nested git checkout(s)/worktree(s) (ignored content that git does not count as changes); removing it would delete them, so it is reported only -- remove or move the nested ones first"
     return 0
   fi
+  local links; links="$(folder_links "$wt")"
+  if [ -n "$links" ]; then
+    emit "wt:${rn}:${name}" worktree "$rn" "$rn" "$npath" protected keep "$branch" "$tip" \
+      "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "${fp}|links" \
+      "holds a link to a folder: ${links}; removing the worktree could empty the folder behind it -- remove only the link by hand (Windows: rmdir without /S), then scan again"
+    return 0
+  fi
   if [ "$branch" = "DETACHED" ]; then
     if contained_in_base "$repo" "$tip" >/dev/null; then
       state="merged"; action="remove"
@@ -861,7 +888,7 @@ scan_repo() { # repo path
          [ "$(nested_work_below "$wt_path" 2)" -gt 0 ]; then
         wt_nested=1
       fi
-      # whatever else keeps the worktree (it may be in use, ...) keeps its branch too
+      # whatever else keeps the worktree (it may be in use, it holds a link to a folder, ...) keeps its branch too
       wt_kept="$(awk -F "$TAB" -v r="$rn" -v b="$br" '$2=="worktree" && $3==r && $8==b && $7=="keep" {print $6; exit}' "$ITEMS_FILE")"
     fi
     remote="$(on_remote "$repo" "$tip")"

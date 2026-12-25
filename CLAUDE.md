@@ -157,7 +157,9 @@ force-retried); `--verify` asserts the base holds only clones (flat or under a d
 + `_worktrees/` + `.claude` + `CLAUDE.md`.
 Uncommitted work is never removed — it is reported and kept. A worktree that may be in use (a git
 lock file, a `logs/HEAD` entry younger than 24 hours, or a state that cannot be read) is `active`
-and kept, and is looked at again right before a removal. `--prune` is the legacy
+and kept; one that holds a link to a folder is `protected` and the link is named (`git worktree remove`
+can empty the folder behind a junction; the script never removes the link itself). Both are looked at
+again right before a removal. `--prune` is the legacy
 merged-only path (tip is an ancestor of `origin/dev`/`main`/`master`, or `gh` reports a
 MERGED PR for the branch). `/clean-workspace` (platform-desk command) is the only sanctioned path and
 runs one read-only consult per repo reading that repo's own `CLAUDE.md`/agents before the

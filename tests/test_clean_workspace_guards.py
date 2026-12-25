@@ -160,3 +160,59 @@ class LateChangeTests(GuardCase):
     def test_a_session_that_starts_after_the_scan_keeps_its_worktree(self) -> None:
         self.late_path = self.git_dir(self.merged_worktree("late")) / "index.lock"
         self.check_both_ways(f': > "{self.late_path.as_posix()}"', "may be in use")
+
+    def test_a_link_that_appears_after_the_scan_keeps_the_worktree(self) -> None:
+        self.late_path = self.merged_worktree("late") / "vendor" / "shared"
+        self.late_path.parent.mkdir()
+        target = layout.write(self.ws / "apps" / "shared-packages" / "keep.txt").parent
+        if os.name == "nt":
+            late = (f'MSYS2_ARG_CONV_EXCL="*" cmd /c mklink /J "$(cygpath -w "{self.late_path.as_posix()}")"'
+                    f' "$(cygpath -w "{target.as_posix()}")" >/dev/null')
+        else:
+            late = f'ln -s "{target.as_posix()}" "{self.late_path.as_posix()}"'
+        self._links.append(self.late_path)
+        self.undo_late_change = lambda: layout.remove_dir_link(self.late_path)  # type: ignore[method-assign]
+        self.check_both_ways(late, "holds a link to a folder: vendor/shared")
+        self.assertTrue((target / "keep.txt").is_file())
+
+
+@unittest.skipUnless(layout.BASH and layout.GIT, "requires bash and git")
+class LinkInsideWorktreeTests(GuardCase):
+    """`git worktree remove` of some Git for Windows versions goes through a junction and deletes
+    what is in the folder behind it (a node_modules shared with a living clone)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.wt, self.plain = self.merged_worktree("linked"), self.merged_worktree("plain")
+        self.target = layout.write(self.ws / "apps" / "shared-packages" / "keep.txt").parent
+        self.inside = self.wt / "vendor" / "deep"      # vendor/ is ignored, so git calls it clean
+        self.inside.mkdir(parents=True)
+
+    def test_the_link_is_named_and_the_folder_behind_it_survives(self) -> None:
+        self.link(self.inside / "packages", self.target)
+        items = self.items()
+        self.assert_kept(items, "linked", "protected")
+        self.assertIn("vendor/deep/packages", items["wt:Uploadarr:Uploadarr-linked"]["note"])
+
+        approved = self.apply("wt:Uploadarr:Uploadarr-linked")
+        self.assertEqual(3, approved.returncode, approved.stdout + approved.stderr)
+        res = self.prune()
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        self.assertTrue((self.target / "keep.txt").is_file(), res.stdout)
+        self.assertTrue((self.inside / "packages").exists(), "the link itself is left alone too")
+        self.assertFalse(self.plain.exists(), res.stdout)
+
+    def test_a_link_with_a_missing_target_is_refused_too(self) -> None:
+        self.link(self.inside / "gone", self.target)
+        (self.target / "keep.txt").unlink()
+        self.target.rmdir()
+        items = self.items()
+        self.assert_kept(items, "linked", "protected")
+        self.assertIn("vendor/deep/gone", items["wt:Uploadarr:Uploadarr-linked"]["note"])
+
+    def test_a_link_to_a_file_does_not_count(self) -> None:
+        try:
+            os.symlink(self.target / "keep.txt", self.inside / "one-file")
+        except OSError:
+            self.skipTest("cannot create a file link on this platform")
+        self.assertEqual("remove", self.items()["wt:Uploadarr:Uploadarr-linked"]["action"])
