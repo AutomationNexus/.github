@@ -140,5 +140,50 @@ class Security(WorkflowScriptCase):
                     self.assertEqual(found, "==", f"{name}: {tool}")
 
 
+@unittest.skipUnless(TOOLS, "needs bash, git and jq")
+class SecretScan(WorkflowScriptCase):
+    NAME = "No secrets in the new commits"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q")
+        self.git("commit", "-q", "--allow-empty", "-m", "base")
+        self.git("update-ref", "refs/remotes/origin/dev", "HEAD")
+        self.git("commit", "-q", "--allow-empty", "-m", "new")
+        self.shim("curl", "exit 0")
+        self.shim("sha256sum", "exit ${BAD_SUM:-0}")
+        # "Unpacks" a gitleaks that notes its arguments and ends as LEAKS says.
+        self.shim("tar", 'printf \'#!/bin/bash\\necho "ran $*"\\nexit ${LEAKS:-0}\\n\' > "$4/gitleaks"; chmod +x "$4/gitleaks"')
+
+    def git(self, *args: str) -> str:
+        run = subprocess.run(["git", *args], cwd=self.repo, env=self.env, check=True, capture_output=True, text=True)
+        return run.stdout.strip()
+
+    def scan(self, base: str = "dev", **env: str) -> tuple[int, str]:
+        script = step("ci.yml", "quick-checks", self.NAME)["run"]
+        env = {"BASE_REF": base, "HEAD_SHA": self.git("rev-parse", "HEAD"), "GITLEAKS_VERSION": "1", **env}
+        code, _, log = self.run_script(script, self.repo, RUNNER_TEMP=self.tmp.as_posix(), GITLEAKS_SHA256="0", **env)
+        return code, log
+
+    def test_off_by_default(self) -> None:
+        self.assertIs(inputs("ci.yml")["secret-scan"]["default"], False)
+        self.assertEqual(step("ci.yml", "quick-checks", self.NAME)["if"], "inputs.secret-scan")
+
+    def test_only_the_new_commits_are_searched_and_masked(self) -> None:
+        code, log = self.scan()
+        self.assertEqual(code, 0, log)
+        self.assertIn("Commits to search: 1", log)
+        self.assertIn(f"--log-opts=origin/dev..{self.git('rev-parse', 'HEAD')}", log)
+        self.assertIn("--redact", log)
+
+    def test_a_finding_a_wrong_checksum_and_an_unknown_base_fail(self) -> None:
+        for base, env in (("dev", {"LEAKS": "1"}), ("dev", {"BAD_SUM": "1"}), ("gone", {})):
+            code, log = self.scan(base, **env)
+            self.assertNotEqual(code, 0, log)
+            self.assertEqual("ran" in log, "LEAKS" in env, log)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -150,6 +150,11 @@ on:
         required: false
         default: ""
         type: string
+      secret-scan:
+        description: "Pull requests: search the new commits for secrets with gitleaks (values are masked in the log). Older history is not searched. Accept a false positive in the caller's .gitleaks.toml or .gitleaksignore, with the reason"
+        required: false
+        default: false
+        type: boolean
       has-ha-validate:
         required: false
         default: false
@@ -779,6 +784,24 @@ jobs:
             echo "::error::Credential files must never be committed: $bad"; exit 1
           fi
           echo "ok — no credential files"
+      - name: No secrets in the new commits
+        if: inputs.secret-scan
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          range="origin/${BASE_REF}..${HEAD_SHA}"
+          # gitleaks ends green on a range git cannot read, so ask git first.
+          count=$(git rev-list --count "$range" --)
+          echo "Commits to search: $count"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/gitleaks.tgz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
+          # It finds the caller's .gitleaks.toml and .gitleaksignore by itself.
+          "$RUNNER_TEMP/gitleaks" git --no-banner --no-color --redact --verbose --log-opts="$range" .
       - name: Main must be clean of dev-only tooling
         if: github.base_ref == 'main'
         run: |
