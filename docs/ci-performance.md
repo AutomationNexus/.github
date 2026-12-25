@@ -103,6 +103,14 @@ privileged-jobs-on-ARC gate (private repos still fail the digest off ARC). Since
 Actions`); ARC jobs carry only the labels the workflow asked for, so the old
 `self-hosted` label test misread every ARC job as off-ARC. It also warns about a repo
 without the workflow that puts its issues on the delivery board.
+
+`queue-check.yml` watches the other failure: own runners that stop taking jobs. It is
+set to every 4 hours, runs GitHub-hosted, and looks at the private repos. It turns red
+and names repo and run when a job waits longer than 1 hour for a runner, or when a job
+was cancelled in the last 24 hours after 10 minutes or more without one. A run that a
+newer push replaced within those 10 minutes does not count. GitHub often starts
+scheduled runs hours late, so the message can come late too.
+
 Policy record:
 `governance/registry.yml` exception `public-repo-ci-github-hosted`. The private
 repos are unaffected; public and private repo variables (`CI_*_RUNNER_LABELS`)
