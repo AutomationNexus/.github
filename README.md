@@ -22,7 +22,7 @@ How a change goes live, and how to take it back:
 1. Open a pull request to `master`. A person reviews and merges it.
 2. Write down the commit `v1` is at: `git fetch origin --tags --force && git rev-parse 'v1^{commit}'`.
 3. Move the tag while no promote or release runs: `git tag -f v1 origin/master && git push -f origin refs/tags/v1`. Every repo uses the new version from its next run on.
-4. Way back for all repos at once: `git tag -f v1 <old commit> && git push -f origin refs/tags/v1`.
+4. Way back for all repos at once. First take every input that the old commit does not know, such as `dev-ci-wait-minutes`, out of the callers: an unknown input makes a caller fail at start. Only then move the tag back: `git tag -f v1 <old commit> && git push -f origin refs/tags/v1`.
 
 ### Action pinning
 
