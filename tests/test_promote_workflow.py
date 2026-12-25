@@ -269,18 +269,17 @@ class PromoteScriptTests(WorkflowScriptCase):
         self.assertEqual(self.branches(), ["dev", "main", "moved"])
 
     def test_wait_for_the_ci_ends_before_the_token_does(self) -> None:
-        # The false sleep takes no time, so the false clock adds what was slept.
-        sleeps = (self.tmp / "sleeps").as_posix()
-        real = Path(shutil.which("date", path=self.env["PATH"]) or "date").as_posix()
+        # The false sleep takes no time, so the false clock stands still and adds what was slept.
+        sleeps = self.tmp / "sleeps"
+        sleeps.touch()
         self.shim(
             "date",
-            f'now=$("{real}" "$@"); [ "$1" = +%s ] || {{ echo "$now"; exit; }}\n'
-            f'while read -r s; do now=$((now + s)); done < <(cat "{sleeps}" 2>/dev/null); echo "$now"',
+            f'now={int(time.time())}; while read -r s; do now=$((now + s)); done < "{sleeps.as_posix()}"; echo "$now"',
         )
         rc, log = self.promote(token_age=45 * 60, ci_green_at=999)
         self.assertEqual(rc, 1, log)
         self.assertIn("When that CI is green, merge #1 by hand, or start a new promote.", log)
-        self.assertAlmostEqual(len(self.sleeps()), 10 * 2, delta=2)  # 10 minutes, one try every 30 seconds
+        self.assertEqual(self.sleeps(), ["30"] * 20)  # the 10 minutes that are left
         self.assertEqual(self.calls("pr merge"), 0)
 
     def test_waits_until_the_ci_is_green(self) -> None:
