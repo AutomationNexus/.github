@@ -13,7 +13,7 @@ Org-wide GitHub Actions reusable workflows, repo templates, and shared config fo
 | `release-pypi.yml` | Tag (from pyproject) → build wheel → PyPI upload (token) → Release | `has-frontend`, `spa-build-in-publish` (build the SPA in the publish job, no artifact), `tag_name` · secret: `pypi-api-token` |
 | `semgrep.yml` | SAST scan | `runner-labels`. Semgrep is pip-installed into a venv (PEP 668) rather than run as a `container:` job — a job-level container buys nothing for a single pip package |
 | `docs.yml` | MkDocs Material → GitHub Pages | none |
-| `add-to-project.yml` | Adds the triggering issue/PR to the org delivery Project (event-driven intake), then fires a best-effort `repository_dispatch` fast-path sync so the new issue's Status doesn't wait for `org-project-sync.yml`'s hourly cron | `project-url` (default `https://github.com/orgs/AutomationNexus/projects/1`), `runner-labels` · secrets: `ci-bot-app-id`, `ci-bot-app-private-key` |
+| `add-to-project.yml` | Adds the triggering issue/PR to the org delivery Project (event-driven intake), then fires a best-effort `repository_dispatch` fast-path sync so the new issue's Status doesn't wait for `org-project-sync.yml`'s scheduled sweep | `project-url` (default `https://github.com/orgs/AutomationNexus/projects/1`), `runner-labels` · secrets: `ci-bot-app-id`, `ci-bot-app-private-key` |
 
 Tag: `@v1` (stable) tracks the current release for this repo's own reusable workflows and composite actions; consumers may instead pin those to a commit SHA for stricter security.
 
@@ -134,7 +134,7 @@ Other changes with no input:
 
 | Action | Purpose | Key inputs / secrets |
 |--------|---------|----------------------|
-| `dispatch-project-sync` | Mints a `.github`-scoped CI-Bot token and fires a best-effort `repository_dispatch` (`project-sync`) at `automationnexus/.github`, triggering `org-project-sync.yml`'s near-instant targeted-sync fast path instead of waiting for its hourly cron. A failed dispatch degrades to a `::warning::`, never a step/job failure. | `repo`, `issue-numbers` (space-separated) or `full-sweep: "true"` · secrets: `ci-bot-app-id`, `ci-bot-app-private-key` |
+| `dispatch-project-sync` | Mints a `.github`-scoped CI-Bot token and fires a best-effort `repository_dispatch` (`project-sync`) at `automationnexus/.github`, triggering `org-project-sync.yml`'s near-instant targeted-sync fast path instead of waiting for its scheduled sweep. A failed dispatch degrades to a `::warning::`, never a step/job failure. | `repo`, `issue-numbers` (space-separated) or `full-sweep: "true"` · secrets: `ci-bot-app-id`, `ci-bot-app-private-key` |
 
 Reference via the full path — composite actions resolve `owner/repo@ref`, unlike reusable *workflow* files, which run in the caller's own context: `uses: automationnexus/.github/.github/actions/dispatch-project-sync@v1`.
 

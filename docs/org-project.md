@@ -14,7 +14,7 @@ LEAN:**
   in the PR body, or a manual link) — the board just reads that existing
   relationship rather than tracking the PR as a second, separate item.
 - **Status is derived, not set by hand (for pipeline stages).** Each issue's
-  `Status` reflects the furthest-progressed linked PR across the whole `dev →
+  `Status` reflects its linked PRs across the whole `dev →
   promote → main → release` pipeline — see "How Status is derived" below.
 - **The field set is lean.** Only `Status`, `Area/Type`, and the built-in
   `Repository` / `Linked pull requests` fields matter now. The earlier
@@ -33,7 +33,7 @@ LEAN:**
 |-------|----------|-------|
 | Custom fields + Status stages | `scripts/bootstrap-org-project.sh` | Field creation is idempotent; the Status *options* step is create-only (fresh boards only) — see the script's own comments |
 | Item intake (issues only) | `.github/workflows/add-to-project.yml` | Reusable workflow every repo calls; gated to `issues` events — see "Per-repo intake" below |
-| Status (derived from linked PRs/branches) + Area/Type auto-fill | `.github/workflows/org-project-sync.yml` | Runs hourly (cron `:17`) as the safety net, plus a `repository_dispatch` fast path and manual dispatch — see "Fast path (repository_dispatch)" below |
+| Status (derived from linked PRs/branches) + Area/Type auto-fill | `.github/workflows/org-project-sync.yml` | Set to every hour (cron `:17`), in practice every 5 to 9 hours, as the safety net, plus a `repository_dispatch` fast path and manual dispatch — see "Fast path (repository_dispatch)" below |
 | Saved views, native **Iteration** field | Humans, in the UI | The GitHub API cannot create these |
 
 ## Fields
@@ -63,38 +63,64 @@ linked from another repo. Each linked PR classifies into at most one stage:
 
 | Linked PR state | Stage |
 |---|---|
-| Open, base `dev` | **In Review** |
 | Open, base `main`, head `sync/publish-main-promote-*` | **Promote Pending** |
+| Open, draft | **In Progress** |
+| Open, any other | **In Review** |
 | Merged to `dev`, merge commit reachable from `main`'s tip | **Released** |
 | Merged to `dev`, merge commit not yet reachable from `main` | **On Dev** |
 | Merged to `main`, head `sync/publish-main-*` | **Released** |
+| `StackHull`, merged either way | **Released** when the merge commit is in the newest `vX.Y.Z` tag, **On Dev** before that |
 | Anything else (closed unmerged; merged to another base; out-of-scope repo) | *(not classifiable)* |
 
-If an issue has more than one linked PR, the **furthest-progressed**
-classifiable stage wins (`Released` > `Promote Pending`/`On Dev`/`In Review`
-by rank — see the rank table below). If **no** linked PR is classifiable:
+`StackHull` is the exception because a person pushes its version tag some time
+after the promote: on `main` is not released yet there.
 
-- a **closed** issue goes to **Done** (a completed deliverable with no
-  versioned release — meta/decision work, a `.github`-only change, wontfix,
-  etc.) — skipped rather than failing if the board doesn't have the `Done`
-  option yet;
-- an **open** issue with an **active linked branch** (via `gh issue develop
-  --checkout` or the issue page's "Create a branch" button — a plain `git
-  checkout -b` never populates this) goes to **In Progress**, resolved via
-  the GraphQL `linkedBranches` connection on the issue;
-- an **open** issue with no status yet and no active linked branch defaults
-  to **Backlog** (existing default; never overrides an existing status).
+For an **open** issue, open PRs decide first: with several, the furthest stage
+wins. Without an open PR the least advanced merged PR decides. When the issue was
+**reopened**, its merged PRs do not count any more, also one that is merged after
+that, until the issue is closed again. If **no** linked PR is classifiable:
 
-Status only ever **advances**, never regresses: `Backlog(0) < In
-Progress(1) < In Review(2) < On Dev(3) < Promote Pending(4) < Done(5) <
-Released(6)`. `Done` deliberately ranks just *below* `Released`, not tied
-with it — an issue already at `Done` can still advance to `Released` if a
-linked PR is later found to have actually shipped (that's a correction, not
-a downgrade), while the same guard stops every ordinary pipeline stage from
-overwriting `Done`, and stops `Done` itself from ever overwriting `Released`.
-`Blocked` and items already at `Released` are treated as manual-only and are
-never touched by the sweep. A digest-tracking issue (the perpetual
-"📊 Delivery digest" issue that `board-digest.yml` maintains) is skipped
+- an **active linked branch** (via `gh issue develop --checkout` or the issue
+  page's "Create a branch" button — a plain `git checkout -b` never populates
+  this) means **In Progress**, resolved via the GraphQL `linkedBranches`
+  connection on the issue;
+- a PR that is merged but says nothing about the stage (such as one merged to
+  `master` in `.github`) leaves the card as it is, except that an open issue
+  does not stay at **Done** (not for a reopened issue, see above);
+- otherwise the issue is **Backlog**, also when somebody set another pipeline
+  stage by hand.
+
+For a **closed** issue only merged PRs count, and the least advanced one decides:
+the card is `Released` when all of them are. An open PR is ignored. Without a
+classifiable merged PR, or when the issue was closed as "not planned" or as a
+duplicate, it is **Done** (a completed deliverable with no versioned release —
+meta/decision work, a `.github`-only change, wontfix, etc.).
+
+The order of the stages is `Backlog(0) < In Progress(1) < In Review(2) < On
+Dev(3) < Promote Pending(4) < Done(5) < Released(6)`.
+
+- The card of a **closed** issue only moves forward. `Done` can still become
+  `Released` when a linked PR turns out to have shipped. `Released` is final.
+- The card of an **open** issue can also go back, but only to `Backlog`, `In
+  Progress` or `In Review`: its PR was closed without a merge, it was opened
+  again, or it has another open PR.
+- A run moves at most **15** cards backward. Above that it prints the list, moves
+  nothing at all and ends red. Look at the list; if it is right, set the cards by
+  hand or raise `MAX_BACKWARD_MOVES`.
+- When one card cannot be written, the run goes on with the others, lists the
+  failed ones at the end of its summary and ends red. The next run tries again.
+- `Blocked` is set and cleared by hand and stays while the issue is open. When
+  the issue is closed, the card gets its final status.
+- The sync never closes or opens an issue.
+
+Two things the sync does not see:
+
+- **A revert.** The merged PR still counts, so the card goes on to `On Dev` and
+  `Released`. Reopen the issue, or open a new one, for the work that is left.
+- **Promote Pending.** The promote PR names no issue, so it is linked to none.
+  Set this stage by hand if you want to use it.
+
+The "📊 Delivery digest" issue that `board-digest.yml` maintains is skipped
 entirely — it is never a real deliverable even if it's ever closed.
 
 Any REST/compare error for a given linked PR fails open to `On Dev` and is
@@ -135,7 +161,7 @@ of the lean default set.)
   `is:issue,pr`), matching `add-to-project.yml`'s own `issues`-only gate (see
   below) — otherwise this UI-only path can still add stray PR cards that no
   code path will ever classify.
-- **Item added → Status: Backlog** — *(optional; the hourly sync now defaults
+- **Item added → Status: Backlog** — *(optional; the scheduled sync now defaults
   any status-less item to Backlog)* enable in the UI too if you want it to
   happen instantly rather than on the next sync.
 - **Item closed → Status: Done/Released** is intentionally **not** enabled:
@@ -153,15 +179,16 @@ of the lean default set.)
 `org-project-sync.yml` reads issues (and their linked PRs) with a scoped
 CI-Bot App token and writes org-Project fields; `GITHUB_TOKEN` is retained
 with `contents: read` but cannot write org Projects. The App token is
-restricted to `MediaRefinery`, `Uploadarr`,
-`HomeAssistant`, with pull-requests read, issues read,
-contents read, and organization-projects write.
+restricted to the repos in the workflow's `REPOS` list, with pull-requests read,
+issues read, contents read, and organization-projects write. That list holds every
+active repo of `governance/registry.yml`; `tests/test_repo_lists.py` fails when one
+is missing.
 
 The sweep is issue-driven: for every Project item that is an **Issue**, it
 resolves the issue's linked pull request(s) and derives Status per the table
 above — see "How Status is derived." `On Dev` vs. `Released` for a PR merged
 to `dev` is resolved by comparing its merge commit against `main`'s current
-tip via the GitHub compare API (reachable-from-tip, not exact ancestry to the
+tip (for `StackHull`: its newest version tag) via the GitHub compare API (reachable-from-tip, not exact ancestry to the
 latest tag — see `#52` in the workflow's own comments for why): a merge
 commit at or behind `main`'s tip is `Released`, otherwise `On Dev`.
 
@@ -180,7 +207,7 @@ Before it will run:
    `.github`'s `repository_dispatch` REST endpoint (`POST
    repos/AutomationNexus/.github/dispatches`) — see "Fast path
    (repository_dispatch)" below. Until this grant exists, every fast-path
-   dispatch attempt fails closed to a `::warning::` and the hourly cron
+   dispatch attempt fails closed to a `::warning::` and the scheduled sweep
    remains the only path that actually reconciles Status.
 3. Store `CI_BOT_APP_ID` and `CI_BOT_APP_PRIVATE_KEY` as repo secrets on `.github` (or as
    selected organization secrets reachable from it). `org-project-sync.yml` reads them
@@ -189,18 +216,20 @@ Before it will run:
    involved here (that only applies to `add-to-project.yml`'s reusable-workflow `secrets:`
    input names — see "Per-repo intake" below).
 4. Run **Org Project Sync** manually with `dry_run: true` first. Manual dry runs never
-   mutate Project items; set `dry_run: false` only after reviewing the summary. The hourly
+   mutate Project items; set `dry_run: false` only after reviewing the summary. The
    schedule event, and every `repository_dispatch` fast-path run, runs in mutation mode
    automatically (`dry_run` only applies to `workflow_dispatch`). The summary reports issues
    scanned, non-issue (legacy PR) items, linked PRs resolved, would-update/actual-updated/
-   already-correct counts, target-stage buckets (including `In Progress` and `Done`), and
-   regressions suppressed. It does not post comments.
+   already-correct counts, target-stage buckets, and regressions suppressed. Before the
+   counts it lists every card it moves (`repo#number: from -> to`), the same list in a dry
+   run and in a real run. It does not post comments.
 5. Rotate or revoke credentials by revoking the old App key, replacing the local secret
    value, and repeating the dry run. Never print or commit secret values.
 
 ## Fast path (repository_dispatch)
 
-Waiting up to an hour for the `:17` cron to notice a merge is too slow for
+The `:17` cron is set to every hour, but GitHub starts scheduled runs late and drops
+many of them: in practice the sweep runs every 5 to 9 hours. That is too slow for
 day-to-day use, so several consumer-facing workflows fire a best-effort
 `repository_dispatch` at `automationnexus/.github` right after the event that
 would move an issue's Status, instead of (or ahead of) waiting for the next
@@ -224,15 +253,20 @@ CI-Bot token and `POST repos/AutomationNexus/.github/dispatches` with
 `org-project-sync.yml`'s `repository_dispatch` trigger picks this up and runs
 `targeted_sync(payload)` instead of the full `reconcile()` sweep — either a
 single-issue GraphQL fetch + classify (an `issue_number` payload) or
-`reconcile()` itself verbatim (a `full_sweep` payload).
+`reconcile()` itself verbatim (a `full_sweep` payload). Neither touches an
+archived card.
 
 This is a **latency optimization, not a new source of truth**: every
 dispatch is best-effort (`set -uo pipefail`, no `-e`) and a failed dispatch
-becomes a `::warning::`, never a step/job failure — the hourly cron sweep is
+becomes a `::warning::`, never a step/job failure — the scheduled sweep is
 still what actually guarantees eventual consistency. A missing or misfiring
 dispatch (e.g. before the `Contents: write` grant above exists) just means an
-issue's Status is stale for up to an hour, exactly like before this fast path
-existed.
+issue's Status is stale until the next sweep, in practice up to 5 to 9 hours. To
+start a sweep at once:
+
+```
+gh workflow run org-project-sync.yml --repo AutomationNexus/.github -f dry_run=false -f write_probe=false
+```
 
 Note on bursts: `org-project-sync.yml`'s `concurrency: cancel-in-progress:
 false` protects the *currently running* sweep from being cancelled, but
@@ -240,18 +274,18 @@ GitHub still cancels a queued (not-yet-started) run in the same group when a
 newer one is queued. A PR closing several issues fires one dispatch per
 issue number — if several land while a cron sweep or another dispatch is
 already running, only the last queued one actually runs; earlier ones in
-that burst are silently superseded. Fail-open by design (the hourly cron
+that burst are silently superseded. Fail-open by design (the scheduled sweep
 still catches whatever was dropped), so not incorrect — just means
 near-instant isn't guaranteed for *every* issue in a multi-issue merge
-burst, only eventually-within-the-hour.
+burst, only with the next sweep.
 
 A manual `write_probe: true` dispatch runs only a self-contained write test — it creates
 a temporary draft item, sets and verifies its Status, then deletes it — and skips the
 reconciliation sweep entirely; use it to confirm write access before a real run. The
 probe always mutates (its whole point is a write test), so it overrides `dry_run`.
 
-The `schedule:` block is active: the sweep runs hourly (`cron: "17 * * * *"`) in mutation
-mode as the reconciliation safety net. `repository_dispatch` (see "Fast path
+The `schedule:` block is active: the sweep is set to every hour (`cron: "17 * * * *"`), in practice
+every 5 to 9 hours, and runs in mutation mode as the reconciliation safety net. `repository_dispatch` (see "Fast path
 (repository_dispatch)" above) is the near-instant path for the common case. `workflow_dispatch`
 remains for manual dry-runs, write probes, and troubleshooting.
 
@@ -311,11 +345,9 @@ the board has no Area/Type field, the pass is skipped entirely and the rest
 of the sync still runs normally. Legacy PR-content items are out of scope for
 this pass too, same as for Status.
 
-Coverage note: issues in **private** repos (e.g. HomeAssistant) are only
-reachable once the **CI-Bot App is granted `Issues: read`** (it currently is
-not), so until then those items are left for manual triage. Granting that
-permission is the only step needed — the workflow already requests
-`permission-issues: read` on its token.
+Coverage note: this covers the issues of private repos too. The CI-Bot App has the
+`Issues` permission it needs, and the workflow asks for `permission-issues: read`
+on its token.
 
 ## Weekly digest
 
