@@ -544,16 +544,14 @@ repositories:
     owning_team: automationnexus-cognitivesystems
     state: active
     notes: >
-      Private live-router digital twin (the CognitiveSystems MikroTik fleet: a CHR hub
-      plus its spokes -- the Essen devices are retired; WireGuard, hotspot,
-      RADIUS/User-Manager) modeled 1:1 on HomeAssistant. Host-level (Proxmox) state is
-      tracked by the sibling Proxmox_Systems twin, not here; only the CHR side stays in
-      this repo. Live routers are canonical; the human local pull/review/PR path is
-      the sole route from live-router data into Git; guarded-apply.ps1 is local-only and
-      human-confirmed and is the only writer; a merge/promote/tag never writes to a
-      router and never pulls live data. CI is report-only: two repo-specific read-only
-      monitors (backup-health.yml, drift-check.yml) run on ARC beside the shared workflow
-      callers -- schedule/dispatch only, issues only, no commit/branch/PR/backup/config/
+      Private live-router digital twin of the MikroTik fleet, modeled 1:1 on
+      HomeAssistant. Host-level (Proxmox) state is tracked by the sibling
+      Proxmox_Systems twin, not here. Live routers are canonical; the human local
+      pull/review/PR path is the sole route from live-router data into Git;
+      guarded-apply.ps1 is local-only and human-confirmed and is the only writer; a
+      merge/promote/tag never writes to a router and never pulls live data. CI is
+      report-only: two repo-specific read-only monitors (backup-health.yml,
+      drift-check.yml) run on ARC beside the shared workflow callers -- schedule/dispatch only, issues only, no commit/branch/PR/backup/config/
       router write, and no age key (live SSH is opt-in via a dedicated read-only key).
       2026-11-14: clean restart -- the repo was deleted and recreated empty under the
       same name from the E (ha-config) starter bundle (no old history, PRs, issues or tags), then

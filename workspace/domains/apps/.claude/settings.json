@@ -36,6 +36,12 @@
       "Bash(cat .env:*)",
       "Bash(type .env:*)",
       "Bash(Get-Content .env:*)",
+      "Bash(*ha-request* -C*)",
+      "Bash(*ha-request* -c*)",
+      "Bash(*mirror-retention* -C*)",
+      "Bash(*mirror-retention* -c*)",
+      "Bash(*mirror-normalize* -C*)",
+      "Bash(*mirror-normalize* -c*)",
       "PowerShell(*guarded-apply*)",
       "PowerShell(*deploy-to-haos*)",
       "PowerShell(*push-dashboard*)",
@@ -49,7 +55,13 @@
       "PowerShell(git clean:*)",
       "PowerShell(cat .env:*)",
       "PowerShell(type .env:*)",
-      "PowerShell(Get-Content .env:*)"
+      "PowerShell(Get-Content .env:*)",
+      "PowerShell(*ha-request* -C*)",
+      "PowerShell(*ha-request* -c*)",
+      "PowerShell(*mirror-retention* -C*)",
+      "PowerShell(*mirror-retention* -c*)",
+      "PowerShell(*mirror-normalize* -C*)",
+      "PowerShell(*mirror-normalize* -c*)"
     ],
     "ask": []
   }
