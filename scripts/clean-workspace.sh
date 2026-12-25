@@ -711,19 +711,22 @@ suggested_repo() {
 }
 
 # ---------- scan ----------
-scan_worktree() { # repo primary_path wt_path head branch detached locked prunable
+scan_worktree() { # repo primary_path wt_path head branch detached locked same_names
   local repo="$1" primary="$2" wt="$3" head="$4" branch="$5" detached="$6" locked="$7"
-  local npath rel rn state action age dirty ign ign_n ign_sens ign_files sz mt name suffix tip
+  local npath rel rn state action age dirty ign ign_n ign_sens ign_files sz mt name suffix tip id
   npath="$(norm_path "$wt")"
   rn="$(basename "$repo")"
+  name="$(basename "$wt")"
+  id="wt:${rn}:${name}"
+  # Two worktrees of one clone may have the same folder name; then the id carries the path.
+  if grep -Fxq -- "$name" <<< "$8"; then id="wt:${rn}:${npath#"${ROOT}"/}"; fi
   is_within "$ROOT" "$npath" || {
-    emit "wt:${rn}:$(basename "$wt")" worktree "$rn" "$rn" "$npath" outside-root keep \
+    emit "$id" worktree "$rn" "$rn" "$npath" outside-root keep \
       "${branch:-DETACHED}" "$head" '?' '?' '' '' 'outside-root' '0' 'no' '' '' \
       "exists|${branch:-DETACHED}|${head}|outside" "registered worktree outside the workspace root"
     return 0
   }
   [ -n "$branch" ] || branch="DETACHED"
-  name="$(basename "$wt")"
   tip="$head"
   age="$(commit_age_days "$wt" "$tip")"
   dirty="$(dirty_state "$wt")"
@@ -740,7 +743,7 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked prunab
   fp="${fp}$(secrets_mark "$ign_files")"
   if [ "$dirty" = "dirty" ]; then
     state="keep-dirty"; action="keep"
-    emit "wt:${rn}:${name}" worktree "$rn" "$rn" "$npath" "$state" "$action" "$branch" "$tip" \
+    emit "$id" worktree "$rn" "$rn" "$npath" "$state" "$action" "$branch" "$tip" \
       "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "$fp" \
       "uncommitted changes inside (${ign_n} ignored${ign_sens:+, sensitive ignored=${ign_sens}})" "$ign_files"
     return 0
@@ -748,7 +751,7 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked prunab
   local busy; busy="$(worktree_busy "$wt")"
   if [ "$locked" = "1" ]; then busy="locked with 'git worktree lock'"; fi
   if [ -n "$busy" ]; then
-    emit "wt:${rn}:${name}" worktree "$rn" "$rn" "$npath" active keep "$branch" "$tip" \
+    emit "$id" worktree "$rn" "$rn" "$npath" active keep "$branch" "$tip" \
       "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "$fp" \
       "may be in use, kept: ${busy}" "$ign_files"
     return 0
@@ -759,14 +762,14 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked prunab
   # is never removable, whatever its own branch state: that nested work would go with it.
   local nested; nested="$(nested_work_below "$wt" 2)"
   if [ "${nested:-0}" -gt 0 ]; then
-    emit "wt:${rn}:${name}" worktree "$rn" "$rn" "$npath" protected keep "$branch" "$tip" \
+    emit "$id" worktree "$rn" "$rn" "$npath" protected keep "$branch" "$tip" \
       "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "${fp}|nested=${nested}" \
       "contains ${nested} nested git checkout(s)/worktree(s) (ignored content that git does not count as changes); removing it would delete them, so it is reported only -- remove or move the nested ones first" "$ign_files"
     return 0
   fi
   local links; links="$(folder_links "$wt")"
   if [ -n "$links" ]; then
-    emit "wt:${rn}:${name}" worktree "$rn" "$rn" "$npath" protected keep "$branch" "$tip" \
+    emit "$id" worktree "$rn" "$rn" "$npath" protected keep "$branch" "$tip" \
       "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "${fp}|links" \
       "holds a link to a folder: ${links}; removing the worktree could empty the folder behind it -- remove only the link by hand (Windows: rmdir without /S), then scan again" "$ign_files"
     return 0
@@ -800,7 +803,7 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked prunab
   fi
   local wnote="worktree removal only; branch remains in the clone"
   [ "$branch" = "DETACHED" ] && wnote="worktree removal only; unique commits are preserved on a rescue branch"
-  emit "wt:${rn}:${name}" worktree "$rn" "$rn" "$npath" "$state" "$action" "$branch" "$tip" \
+  emit "$id" worktree "$rn" "$rn" "$npath" "$state" "$action" "$branch" "$tip" \
     "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "$fp" \
     "$wnote" "$ign_files"
 }
@@ -818,14 +821,16 @@ scan_repo() { # repo path
   if [ "$DO_FETCH" -eq 1 ]; then git -C "$repo" fetch origin --quiet 2>/dev/null || true; fi
   load_prs "$repo"
 
-  local first=1
+  local first=1 same_names
+  same_names="$(git -C "$repo" worktree list --porcelain 2>/dev/null | awk '
+    /^worktree / && n++ { sub(/\r$/, ""); sub(/^worktree /, ""); sub(/^.*[\/\\]/, ""); if (seen[$0]++ == 1) print }')"
   while IFS="$US" read -r wt head br det locked prun; do
     [ -n "$wt" ] || continue
     wt="$(to_posix "$wt")"
     if [ "$first" -eq 1 ]; then first=0; primary="$wt"; printf '%s\n' "$(norm_path "$wt")" >> "$WTS_FILE"; continue; fi
     printf '%s\n' "$(norm_path "$wt")" >> "$WTS_FILE"
     header
-    scan_worktree "$repo" "$primary" "$wt" "$head" "$br" "$det" "$locked"
+    scan_worktree "$repo" "$primary" "$wt" "$head" "$br" "$det" "$locked" "$same_names"
   done < <(git -C "$repo" worktree list --porcelain 2>/dev/null | awk '
     function flush(){ if(path!="") printf "%s\037%s\037%s\037%s\037%s\037%s\n", path, head, branch, det, locked, prunable }
     $1=="worktree" { flush(); path=substr($0,10); head=""; branch=""; det=0; locked=0; prunable=0; next }
@@ -1241,13 +1246,18 @@ lookup_item() { # id -> record line
 
 validate_decisions() { # populates VALID_FILE of item records approved for action
   local id dup rec kind state fp_stored fp_now
-  local seen="${TMPD}/seen.txt"; : > "$seen"
+  # An id must mean one thing: a second row (a keep row too) or a second item with the same id
+  # would let the approval of one item remove the other.
+  dup="$(awk -F "$TAB" '{ sub(/\r$/, "") } /^#/ || $1 == "" { next } seen[$1]++ { print $1; exit }' "$DECISIONS")"
+  if [ -n "$dup" ]; then
+    printf 'ERROR: duplicate item in decisions file: %s\n' "$dup" >&2; exit 3
+  fi
   while IFS= read -r id; do
     [ -n "$id" ] || continue
-    if grep -Fxq -- "$id" "$seen"; then
-      printf 'ERROR: duplicate item in decisions file: %s\n' "$id" >&2; exit 3
+    if [ "$(cut -f1 "$ITEMS_FILE" | grep -Fxc -- "$id")" -gt 1 ]; then
+      printf 'ERROR: more than one item of the scan has this id, so it cannot be approved: %s\n' "$id" >&2
+      exit 3
     fi
-    printf '%s\n' "$id" >> "$seen"
     rec="$(lookup_item "$id")"
     if [ -z "$rec" ]; then
       printf 'ERROR: decisions file names an item that is not in the current scan: %s\n' "$id" >&2

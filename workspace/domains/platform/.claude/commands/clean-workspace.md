@@ -67,6 +67,8 @@ Steps, always in this order:
 
    The columns are separated by tabs. The fingerprint is field 19 of the item's `@@ITEM` row
    in the approved scan, copied as it is; a row without one is refused.
+   Copy the ID as it is too: when two worktrees of one clone have the same folder name, it holds
+   the path (`wt:<repo>:_worktrees/<name>`). An ID that occurs twice is refused.
 
 7. **Apply** — `bash platform/.github/scripts/clean-workspace.sh --apply --decisions
    "$TMP/decisions.tsv" --report "$TMP/apply.tsv"`. Exit 4 means the state changed since
