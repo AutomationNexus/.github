@@ -27,11 +27,13 @@ FALSE_GITHUB = """(() => {
   };
   return { rest: {
     pulls: { async get({ pull_number }) {
+      result.calls.push(`#${pull_number}`);
       const pr = (w.pulls || {})[pull_number];
       if (!pr) throw Object.assign(new Error("HTTP 404"), { status: 404 });
       return answer(pr);
     } },
     repos: { async listPullRequestsAssociatedWithCommit({ commit_sha }) {
+      result.calls.push(commit_sha);
       if ((w.silent || []).includes(commit_sha)) throw Object.assign(new Error("HTTP 502"), { status: 502 });
       return answer(result.waits.length < (w.linkedAfter || 0) ? [] : (w.linked || {})[commit_sha] || []);
     } },
@@ -45,7 +47,9 @@ def pull(base: str, merged_as: str | None = "head") -> dict:
 
 @unittest.skipUnless(NODE, "node is required")
 class AuthorisedPushTests(unittest.TestCase):
-    def check(self, name: str, message: str, actor: str = "person", **world: object) -> dict:
+    def check(
+        self, name: str, message: str, actor: str = "person", commits: tuple[str, ...] = ("head",), **world: object
+    ) -> dict:
         job, branch = CHECKS[name]
         context = {
             "eventName": "push",
@@ -53,7 +57,7 @@ class AuthorisedPushTests(unittest.TestCase):
             "sha": "head",
             "actor": actor,
             "repo": {"owner": "o", "repo": "r"},
-            "payload": {"before": "old", "head_commit": {"message": message}, "commits": [{"id": "head"}]},
+            "payload": {"before": "old", "head_commit": {"message": message}, "commits": [{"id": c} for c in commits]},
         }
         script = step("ci.yml", job, name)["with"]["script"]
         return run_github_script(
@@ -130,6 +134,30 @@ class AuthorisedPushTests(unittest.TestCase):
             with self.subTest(check=name):
                 result = self.check(name, "feat: something (#12)", pulls={"12": pull(branch)}, broken=2)
                 self.assert_allowed(name, result)
+
+    def test_large_push_asks_once_about_each_other_commit(self) -> None:
+        others = [f"c{n}" for n in range(1, 250)]
+        for name, (_, branch) in CHECKS.items():
+            with self.subTest(check=name):
+                result = self.check(name, "feat: something (#12)", commits=(*others, "head"))
+                self.assert_refused(name, result)
+                revert = ["old"] if name.startswith("Check") else []
+                self.assertEqual(result["calls"], ["#12", "head"] * 5 + others + revert)
+                self.assertEqual(result["waits"], [5000] * 4)
+
+                result = self.check(
+                    name, "feat: something", commits=(*others, "head"), linked={"c200": [pull(branch)]}, silent=["c7"]
+                )
+                self.assert_allowed(name, result)
+                self.assertEqual(result["calls"], ["head"] * 5 + others[:200])
+
+    def test_no_answer_about_one_of_many_commits_never_reverts(self) -> None:
+        others = [f"c{n}" for n in range(1, 250)]
+        for name in CHECKS:
+            with self.subTest(check=name):
+                result = self.check(name, "feat: something", commits=(*others, "head"), silent=["c7"])
+                self.assertEqual((result["threw"], result["failed"], result["outputs"]), ("HTTP 502", [], {}))
+                self.assertEqual(result["calls"], ["head"] * 5 + others)
 
     def test_bot_push_is_allowed_without_a_question(self) -> None:
         for name in CHECKS:
