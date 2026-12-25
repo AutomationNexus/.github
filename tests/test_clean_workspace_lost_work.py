@@ -194,5 +194,18 @@ class LateCommitTests(WorkCase):
         self.assertTrue(self.has_branch("rebasing"))
 
 
+@unittest.skipUnless(layout.BASH and layout.GIT, "requires bash and git")
+class KeptByTheScanTests(WorkCase):
+    def test_an_approval_does_not_delete_a_branch_the_scan_keeps(self) -> None:
+        layout.git(self.repo, "switch", "--quiet", "-c", "lonely")
+        self.commit_in(self.repo, "lonely.txt")
+        layout.git(self.repo, "switch", "--quiet", "dev")
+        self.assertEqual("keep", self.items()["br:Uploadarr:lonely"]["action"])
+        res = self.apply("br:Uploadarr:lonely")
+        self.assertTrue(self.has_branch("lonely"), res.stdout + res.stderr)
+        self.assertEqual(5, res.returncode, res.stdout + res.stderr)
+        self.assertIn("the scan keeps it", res.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

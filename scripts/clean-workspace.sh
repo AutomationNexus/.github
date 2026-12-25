@@ -1383,12 +1383,14 @@ apply_record() { # record line
   local rec_us; rec_us="$(printf '%s' "$1" | tr '\t' '\037')"
   IFS="$US" read -r id kind repo sugg path state action branch tip age remote pr_state pr_num dirty ign sens sz mt fp note secret_files <<< "$rec_us"
 
+  # An approval confirms what the scan offers; it cannot turn a "keep" into a removal.
+  if [ "$action" = "keep" ]; then
+    action_marker "$id" refused "the scan keeps it (${state}): ${note}"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+  fi
+
   case "$kind" in
     worktree)
       local repo_dir; repo_dir="$(repo_dir_for "$repo")"
-      if [ "$state" = "active" ] || [ "$state" = "keep-dirty" ] || [ "$state" = "keep-gh" ]; then
-        action_marker "$id" refused "classified ${state}"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
-      fi
       if worktree_blocked "$path" "$branch" "$tip"; then
         action_marker "$id" refused "$BLOCK_REASON"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
       fi
