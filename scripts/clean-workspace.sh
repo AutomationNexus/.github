@@ -595,6 +595,12 @@ secrets_mark() { # names -> fingerprint part: another set of secret files than t
   [ -z "$1" ] || printf '|secrets=%s' "$(printf '%s' "$1" | cksum | cut -d ' ' -f1)"
 }
 
+folder_mark() { # leftover file or folder -> fingerprint part: number of files, newest date of anything in it
+  # The date of the folder itself does not change when a file deep inside it is edited.
+  find "$1" -printf '%y %T@\n' 2>/dev/null | awk '
+    $1 != "d" { n++ } $2 + 0 > m { m = $2 + 0; newest = $2 } END { printf "files=%d|newest=%s", n, newest }' || true
+}
+
 folder_secrets() { # leftover file or folder without git -> names of the files in it that look like secrets
   local list
   if [ ! -d "$1" ]; then printf '%s\n' "${1##*/}" | secret_names; return 0; fi
@@ -1114,7 +1120,7 @@ scan_stray_dirs() { # repo path: unregistered dirs under <repo>/.claude/worktree
     secrets="$(folder_secrets "$p")"; sens="no"
     if [ -n "$secrets" ]; then sens="yes"; fi
     emit "sw:${rn}:.claude/worktrees/${name}" stray "$rn" "$rn" "$npath" stray approve \
-      "" "" "?" "no" "" "" "orphan-worktree" "0" "$sens" "$sz" "$mt" "exists|${sz}|${mt}$(secrets_mark "$secrets")" \
+      "" "" "?" "no" "" "" "orphan-worktree" "0" "$sens" "$sz" "$mt" "exists|${sz}|${mt}|$(folder_mark "$p")$(secrets_mark "$secrets")" \
       "unregistered worktree remnant under .claude/worktrees/" "$secrets"
   done
   return 0
@@ -1167,7 +1173,7 @@ scan_orphan_entry() { # path id-name in_worktrees(0|1): classify one leftover en
   secrets="$(folder_secrets "$p")"
   if [ -n "$secrets" ]; then sens="yes"; fi
   emit "od:${idname}" orphan "$sugg" "$sugg" "$npath" orphan approve \
-    "" "" "?" "no" "" "" "$kind" "0" "$sens" "${sz:-0}" "$mt" "exists|${sz:-0}|${mt}$(secrets_mark "$secrets")" \
+    "" "" "?" "no" "" "" "$kind" "0" "$sens" "${sz:-0}" "$mt" "exists|${sz:-0}|${mt}|$(folder_mark "$p")$(secrets_mark "$secrets")" \
     "$note" "$secrets"
   return 0
 }
@@ -1448,6 +1454,10 @@ apply_record() { # record line
       if [ "${stray_nested:-0}" -gt 0 ]; then
         action_marker "$id" refused "contains ${stray_nested} git checkout(s)/repo(s)"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
       fi
+      case "$fp" in
+        *"|$(folder_mark "$path")"*) ;;
+        *) action_marker "$id" refused "something in it changed after the scan"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0 ;;
+      esac
       if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would remove ${path}"; ACT_OK=$((ACT_OK+1)); return 0; fi
       if safe_remove_path "$path"; then
         action_marker "$id" removed "stray worktree directory removed"; ACT_OK=$((ACT_OK+1))
@@ -1495,6 +1505,10 @@ apply_record() { # record line
       if [ "${nested_gits:-0}" -gt 0 ]; then
         action_marker "$id" refused "contains ${nested_gits} git checkout(s) or bare repo(s)"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
       fi
+      case "$fp" in
+        *"|$(folder_mark "$path")"*) ;;
+        *) action_marker "$id" refused "something in it changed after the scan"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0 ;;
+      esac
       if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would remove ${path}"; ACT_OK=$((ACT_OK+1)); return 0; fi
       if safe_remove_path "$path"; then
         action_marker "$id" removed "orphan removed ($([ -n "$TRASH_DIR" ] && echo moved to trash || echo unrecoverable))"; ACT_OK=$((ACT_OK+1))

@@ -264,5 +264,29 @@ class MoreSecretNamesTests(WorkCase):
         self.assertIn("nobody has approved: prod.env", res.stdout)
 
 
+@unittest.skipUnless(layout.BASH and layout.GIT, "requires bash and git")
+class LeftoverFolderChangeTests(WorkCase):
+    """A small edit deep inside changes neither the size in KB nor the date of the folder itself."""
+
+    def test_an_edit_deep_inside_makes_the_approval_void(self) -> None:
+        for item, folder in (("od:old-scratch", self.ws / "old-scratch"),
+                             ("sw:Uploadarr:.claude/worktrees/gone", self.repo / ".claude" / "worktrees" / "gone")):
+            with self.subTest(item=item):
+                notes = layout.write(folder / "a" / "b" / "notes.txt", "one line\n")
+                scan = self.scan()
+                layout.write(notes, "two line\n")
+                res = self.apply(item, scan=scan)
+                self.assertTrue(notes.is_file(), res.stdout + res.stderr)
+                self.assertEqual(4, res.returncode, res.stdout + res.stderr)
+
+    def test_an_edit_after_the_second_scan_is_noticed_too(self) -> None:
+        notes = layout.write(self.ws / "old-scratch" / "a" / "b" / "notes.txt", "one line\n")
+        late = f'echo "two line" > "{notes.as_posix()}"'
+        res = self.run_late("find", '*"old-scratch"*"-name .git"*', late, *self.approval("od:old-scratch"))
+        self.assertTrue(notes.is_file(), res.stdout + res.stderr)
+        self.assertEqual(5, res.returncode, res.stdout + res.stderr)
+        self.assertIn("changed after the scan", res.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
