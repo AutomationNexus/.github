@@ -536,7 +536,7 @@ worktree_blocked() { # path branch tip secret_files [quick] -> 0 and BLOCK_REASO
   BLOCK_REASON=""
   if [ ! -d "$wt" ]; then BLOCK_REASON="the path no longer exists"; return 0; fi
   read_dirty "$wt"
-  if [ "$DIRTY" = "dirty" ]; then BLOCK_REASON="$DIRTY_WHY"; return 0; fi
+  if [ "$DIRTY" = "dirty" ]; then BLOCK_REASON="${DIRTY_WHY/#uncommitted changes/working tree is dirty now}"; return 0; fi
   if [ "$part" = "all" ]; then
     # Git ignores ignored content when it judges a worktree clean, so removing this one would also
     # delete any checkout, bare repo or registered worktree of any clone that sits inside it.
@@ -553,7 +553,7 @@ worktree_blocked() { # path branch tip secret_files [quick] -> 0 and BLOCK_REASO
       BLOCK_REASON="holds ignored sensitive files that nobody has approved: ${names} -- only --apply with a decisions file may remove them"; return 0
     fi
     read_dirty "$wt"
-    if [ "$DIRTY" = "dirty" ]; then BLOCK_REASON="$DIRTY_WHY"; return 0; fi
+    if [ "$DIRTY" = "dirty" ]; then BLOCK_REASON="${DIRTY_WHY/#uncommitted changes/working tree is dirty now}"; return 0; fi
   fi
   BLOCK_REASON="$(worktree_busy "$wt")"
   if [ -n "$BLOCK_REASON" ]; then BLOCK_REASON="may be in use: ${BLOCK_REASON}"; return 0; fi
