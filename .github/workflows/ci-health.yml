@@ -30,7 +30,8 @@ concurrency:
 
 env:
   OWNER: AutomationNexus
-  REPOS: "MediaRefinery StackHull Uploadarr HomeAssistant"
+  # Every active repo of governance/registry.yml; tests/test_repo_lists.py compares them.
+  REPOS: ".github,StackHull,MediaRefinery,Uploadarr,Memberarr,HomeAssistant,MikroTik_Systems,Proxmox_Systems,Topology"
 
 jobs:
   digest:
@@ -44,13 +45,13 @@ jobs:
           app-id: ${{ secrets.CI_BOT_APP_ID }}
           private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: MediaRefinery,StackHull,Uploadarr,HomeAssistant
+          repositories: ${{ env.REPOS }}
           permission-actions: read
           permission-contents: read
 
       - name: Build digest
         env:
-          # Read-only across the four app repos - runs and jobs only, nothing else.
+          # Read-only: runs, jobs and the list of workflow files.
           BOT_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           python3 - <<'PY'
@@ -62,7 +63,7 @@ jobs:
           import sys
 
           OWNER = os.environ["OWNER"]
-          REPOS = os.environ["REPOS"].split()
+          REPOS = os.environ["REPOS"].split(",")
           TOKEN = os.environ["BOT_TOKEN"]
           WINDOW_DAYS = 7
           RUN_PAGES = 3          # up to 300 runs per repo, newest first
@@ -85,7 +86,7 @@ jobs:
 
           # Public repos run privileged jobs GitHub-hosted (exception
           # public-repo-ci-github-hosted): ARC does not accept them.
-          PUBLIC_REPOS = {"MediaRefinery", "StackHull"}
+          PUBLIC_REPOS = {".github", "MediaRefinery", "StackHull"}
 
           # Jobs that used to run off ARC and are fixed now: (repo, job name) -> the UTC
           # time the fix landed. A non-ARC job from a run created before that time is
@@ -169,9 +170,17 @@ jobs:
               except subprocess.CalledProcessError as exc:
                   fail(f"{repo}: actions/runs call failed ({exc.returncode})")
 
+              # The caller that puts a repo's new issues on the delivery board. In
+              # .github the plain name is the reusable workflow itself.
+              intake = "self-add-to-project.yml" if repo == ".github" else "add-to-project.yml"
+              try:
+                  api(f"repos/{OWNER}/{repo}/contents/.github/workflows/{intake}")
+              except subprocess.CalledProcessError:
+                  warnings.append(f"{repo}: could not find {intake}; without it new issues do not reach the board")
+
               pr_runs = [
                   r for r in runs
-                  if (r.get("path") or "").endswith("/ci.yml")
+                  if os.path.basename(r.get("path") or "") in {"ci.yml", "self-ci.yml"}
                   and r.get("event") in {"pull_request", "pull_request_target"}
                   and r.get("status") == "completed"
               ]

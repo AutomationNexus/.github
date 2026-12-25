@@ -384,9 +384,8 @@ re-organisation:
 - **Template bundle text** — `templates/B-python-pypi/CLAUDE.md` and `README.md` now
   name `StackHull` instead of the old repo name `CognitiveSystems` (the bundle is
   canonical; the live `template-python-pypi` repo was removed 2026-12-21).
-- **`ci-health.yml`** hard-codes a short repo list (`MediaRefinery`, `StackHull`,
-  `Uploadarr`, `HomeAssistant`; StackHull added 2026-12-21); Memberarr and the twins
-  are not swept. Since 2026-12-21 it tells ARC from GitHub-hosted by the job's runner
+- **`ci-health.yml`** sweeps every active repo; `tests/test_repo_lists.py` compares its
+  list with `registry.yml`. Since 2026-12-21 it tells ARC from GitHub-hosted by the job's runner
   group (`default` = ARC, `GitHub Actions` = hosted), because the jobs API does not add
   an implicit `self-hosted` label to ARC jobs; it gates the caller `release.yml` as
   well as the shared release workflows, skips jobs that never got a runner, and reports
