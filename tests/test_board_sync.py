@@ -1,0 +1,218 @@
+"""org-project-sync.yml: which Status an issue card gets, forwards and backwards."""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import unittest
+
+from workflow_python import run_step
+
+OWNER = "AutomationNexus"
+STATUSES = ["Backlog", "In Progress", "In Review", "On Dev", "Promote Pending", "Released", "Blocked", "Done"]
+STEP = "Sync org project (reconcile or write probe)"
+
+
+def pr(state: str, base: str = "dev", head: str = "feature", repo: str = "Uploadarr", oid: str = "new", draft=False):
+    return {
+        "number": 1,
+        "state": state,
+        "isDraft": draft,
+        "baseRefName": base,
+        "headRefName": head,
+        "mergeCommit": {"oid": oid} if state == "MERGED" else None,
+        "repository": {"name": repo, "owner": {"login": OWNER}},
+    }
+
+
+def card(number: int, status: str | None, *prs: dict, state="OPEN", reason=None, repo="Uploadarr", branch=False, title="t"):
+    return {
+        "id": f"item-{number}",
+        "content": {
+            "__typename": "Issue",
+            "url": f"https://example.invalid/{repo}/{number}",
+            "number": number,
+            "state": state,
+            "stateReason": reason,
+            "title": title,
+            "repository": {"name": repo, "owner": {"login": OWNER}},
+            "labels": {"nodes": []},
+            "closedByPullRequestsReferences": {"nodes": list(prs)},
+            "linkedBranches": {"nodes": [{"ref": {"name": "b"}}] if branch else []},
+        },
+        "fieldValues": {"nodes": [{}, {"field": {"id": "status"}, "name": status}] if status else [{}]},
+    }
+
+
+class FakeBoard:
+    """A board with its repos. `on` says which commits a ref holds."""
+
+    def __init__(self, *cards: dict, on: dict[str, set[str]] | None = None, tags: list[str] | None = None):
+        self.cards = {c["id"]: c for c in cards}
+        self.on = {"main": {"old"}, **(on or {})}
+        self.tags = tags or []
+        self.moved: dict[str, str] = {}
+        self.unexpected: list[list[str]] = []
+
+    def __call__(self, args: list[str]) -> object:
+        if args[:2] == ["api", "graphql"]:
+            values = dict(a.split("=", 1) for a in args[2:] if "=" in a)
+            return {"data": self.graphql(values.pop("query"), values, args)}
+        path = args[-1]
+        if path.endswith("/git/matching-refs/tags/v"):
+            return [{"ref": f"refs/tags/{t}"} for t in self.tags]
+        compare = re.fullmatch(rf"repos/{OWNER}/[^/]+/compare/([^/]+)\.\.\.([^/]+)", path)
+        if compare:
+            ref, commit = compare.groups()
+            if commit == "broken":
+                raise subprocess.CalledProcessError(1, "gh")
+            return {"status": "behind" if commit in self.on.get(ref, set()) | set(self.tags) else "diverged"}
+        self.unexpected.append(args)
+        raise AssertionError(args)
+
+    def graphql(self, query: str, values: dict[str, str], args: list[str]) -> dict:
+        if "updateProjectV2ItemFieldValue" in query:
+            self.moved[values["item"]] = values["option"]
+            return {}
+        if "mutation" in query:
+            self.unexpected.append(args)
+            raise AssertionError(args)
+        if "items(first:100" in query:
+            page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": list(self.cards.values())}
+            return {"organization": {"projectV2": {"items": page}}}
+        if "issue(number:$number)" in query:
+            item = self.cards.get(f"item-{values['number']}")
+            if not item:
+                return {"repository": {"issue": None}}
+            on_board = {"id": item["id"], "project": {"number": 1}, "fieldValues": item["fieldValues"]}
+            return {"repository": {"issue": {**item["content"], "projectItems": {"nodes": [on_board]}}}}
+        options = [{"id": name, "name": name} for name in STATUSES]
+        return {"organization": {"projectV2": {"id": "p", "status": {"id": "status", "options": options}}}}
+
+
+class BoardSync(unittest.TestCase):
+    def sync(self, board: FakeBoard, dry_run=False, payload: dict | None = None):
+        env = {
+            "DRY_RUN": str(dry_run).lower(),
+            "WRITE_PROBE": "false",
+            "DISPATCH_PAYLOAD": json.dumps(payload) if payload else "",
+        }
+        result = run_step("org-project-sync.yml", STEP, board, **env)
+        self.assertEqual([], board.unexpected)
+        return result
+
+    def assert_status(self, expected: str | None, item: dict, **board) -> None:
+        """`expected` is the Status written to the card, None when it must stay as it is."""
+        fake = FakeBoard(item, **board)
+        result = self.sync(fake)
+        self.assertEqual(0, result.code, result.log)
+        self.assertEqual({item["id"]: expected} if expected else {}, fake.moved)
+
+    def test_forward(self):
+        merged = pr("MERGED")
+        self.assert_status("Backlog", card(1, None))
+        self.assert_status("In Progress", card(1, "Backlog", branch=True))
+        self.assert_status("In Progress", card(1, "Backlog", pr("OPEN", draft=True)))
+        self.assert_status("In Review", card(1, "Backlog", pr("OPEN")))
+        self.assert_status("In Review", card(1, "Backlog", pr("OPEN", base="master", repo=".github"), repo=".github"))
+        self.assert_status("On Dev", card(1, "In Review", merged, state="CLOSED"))
+        self.assert_status("Released", card(1, "On Dev", pr("MERGED", oid="old"), state="CLOSED"))
+        self.assert_status("Done", card(1, None, state="CLOSED"))
+        self.assert_status("Done", card(1, None, pr("MERGED", base="master", repo=".github"), state="CLOSED", repo=".github"))
+        self.assert_status("Done", card(1, "In Review", pr("CLOSED"), state="CLOSED"))
+        promote = pr("OPEN", base="main", head="sync/publish-main-promote-1")
+        self.assert_status("Promote Pending", card(1, "On Dev", promote))
+
+    def test_open_card_goes_back(self):
+        released = pr("MERGED", oid="old")
+        self.assert_status("Backlog", card(1, "In Review", pr("CLOSED")))
+        self.assert_status("In Progress", card(1, "In Review", pr("CLOSED"), branch=True))
+        self.assert_status("In Progress", card(1, "In Review", pr("OPEN", draft=True)))
+        self.assert_status("In Review", card(1, "Released", released, pr("OPEN")))
+        self.assert_status("Backlog", card(1, "Done"))
+        self.assert_status(
+            "Backlog", card(1, "Done", pr("MERGED", base="master", repo=".github"), repo=".github", reason="REOPENED")
+        )
+
+    def test_open_card_stays(self):
+        self.assert_status(None, card(1, "Released", pr("MERGED", oid="old")))
+        # A failed lookup counts as "On Dev"; that must not pull a card back.
+        self.assert_status(None, card(1, "Released", pr("MERGED", oid="broken")))
+        self.assert_status(None, card(1, "Promote Pending", pr("MERGED")))
+        self.assert_status(None, card(1, "In Review", pr("MERGED", base="master", repo=".github"), repo=".github"))
+
+    def test_closed_card_never_goes_back(self):
+        for status in ("Released", "Done"):
+            for prs in ([], [pr("OPEN")], [pr("CLOSED")], [pr("OPEN", draft=True)], [pr("MERGED")]):
+                if status == "Done" or prs:
+                    with self.subTest(status=status, prs=prs):
+                        self.assert_status(None, card(1, status, *prs, state="CLOSED"))
+
+    def test_not_planned_is_done_not_released(self):
+        merged = pr("MERGED", oid="old")
+        self.assert_status("Done", card(1, "On Dev", merged, state="CLOSED", reason="NOT_PLANNED"))
+        self.assert_status("Released", card(1, "On Dev", merged, state="CLOSED", reason="COMPLETED"))
+
+    def test_blocked_stays_while_the_issue_is_open(self):
+        for prs in ([], [pr("OPEN")], [pr("MERGED", oid="old")]):
+            self.assert_status(None, card(1, "Blocked", *prs))
+        self.assert_status("Done", card(1, "Blocked", state="CLOSED"))
+
+    def test_unknown_status_and_digest_issue_stay(self):
+        self.assert_status(None, card(1, "Parked", pr("OPEN")))
+        self.assert_status(None, card(1, None, repo=".github", title="\U0001f4ca Delivery digest"))
+
+    def test_stackhull_is_released_by_its_tag(self):
+        def item(**kw):
+            return card(1, "On Dev", pr("MERGED", repo="StackHull", **kw), state="CLOSED", repo="StackHull")
+
+        on = {"main": {"old", "new"}, "v2.0.0": {"old"}, "v1.9.0": {"old"}}
+        tags = ["v1.9.0", "v2.0.0", "v2.0.0-rc1"]
+        self.assert_status(None, item(oid="new"), on=on, tags=tags)
+        self.assert_status("Released", item(oid="old"), on=on, tags=tags)
+        self.assert_status(None, item(oid="old"), on=on)  # no tag yet
+        promote = {"base": "main", "head": "sync/publish-main-promote-1"}
+        self.assert_status(None, item(oid="new", **promote), on=on, tags=tags)
+        self.assert_status("Released", item(oid="old", **promote), on=on, tags=tags)
+
+    def test_dry_run_prints_the_same_list_and_writes_nothing(self):
+        cards = [card(1, "In Review"), card(2, "Backlog", pr("OPEN"), title="secret title")]
+        real, dry = FakeBoard(*cards), FakeBoard(*cards)
+        real_run, dry_run = self.sync(real), self.sync(dry, dry_run=True)
+
+        def moves(result):
+            return result.summary.split("### Org Project Sync")[0]
+
+        self.assertEqual(moves(real_run), moves(dry_run))
+        self.assertIn("- Uploadarr#1: In Review -> Backlog (backward)", dry_run.summary)
+        self.assertIn("- Uploadarr#2: Backlog -> In Review\n", dry_run.summary)
+        self.assertNotIn("secret title", real_run.log + dry_run.log)
+        self.assertEqual({}, dry.moved)
+        self.assertEqual({"item-1": "Backlog", "item-2": "In Review"}, real.moved)
+
+    def test_too_many_backward_moves_move_nothing(self):
+        forward = card(99, "Backlog", pr("OPEN"))
+        allowed = FakeBoard(forward, *(card(n, "In Review") for n in range(15)))
+        self.assertEqual(0, self.sync(allowed).code)
+        self.assertEqual(16, len(allowed.moved))
+        for dry_run in (False, True):
+            over = FakeBoard(forward, *(card(n, "In Review") for n in range(16)))
+            result = self.sync(over, dry_run=dry_run)
+            self.assertEqual(1, result.code)
+            self.assertEqual({}, over.moved)
+            self.assertIn("16 cards would move backward, the limit is 15. Nothing was moved.", result.summary)
+            self.assertIn("- Uploadarr#3: In Review -> Backlog (backward)", result.summary)
+
+    def test_one_issue_by_dispatch(self):
+        board = FakeBoard(card(1, "In Review"), card(2, "In Review"))
+        result = self.sync(board, payload={"owner": OWNER, "repo": "Uploadarr", "issue_number": "2"})
+        self.assertEqual(0, result.code, result.log)
+        self.assertEqual({"item-2": "Backlog"}, board.moved)
+        other = FakeBoard(card(1, "In Review"))
+        self.assertIn("not in the known REPOS set", self.sync(other, payload={"repo": "x", "issue_number": "1"}).summary)
+        self.assertEqual({}, other.moved)
+
+
+if __name__ == "__main__":
+    unittest.main()

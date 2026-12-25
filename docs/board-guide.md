@@ -23,21 +23,21 @@ plus `Done` (a closed issue with no versioned release — e.g. a decision, a
 docs-only fix, wontfix) and a manual-only `Blocked` state that sits outside
 the forward flow.
 
-- **Backlog** — not started / open with no classifiable linked PR yet.
+- **Backlog** — not started, or open again with no open or merged PR.
 - **In Progress** — the issue has an active **linked branch** (via `gh issue
   develop --checkout` or the issue page's "Create a branch" button — a plain
-  `git checkout -b` doesn't count) but no PR yet.
-- **In Review** — the issue has an open PR against `dev` (or `main`, for
-  repos with no `dev`).
+  `git checkout -b` doesn't count) but no PR yet, or its PR is a draft.
+- **In Review** — the issue has an open PR that is not a draft.
 - **On Dev** — the issue's PR merged to `dev`, not yet released to `main`.
 - **Promote Pending** — a dev→main promote PR is open for the issue's repo.
+  In practice set by hand: a promote PR names no issue, so the sync cannot link it.
 - **Released** — the issue's linked PR's merge commit is reachable from
-  `main`'s current tip (or `main` HEAD directly, for repos with no version
-  tags/no `dev`).
+  `main`'s current tip. For StackHull it must be in the newest version tag.
 - **Done** — the issue is closed and none of its linked PRs reached a
   shippable stage (or it has no linked PR at all) — a completed deliverable
   that isn't a versioned release.
-- **Blocked** — manual only; never set or cleared automatically.
+- **Blocked** — set and cleared by hand. The sync leaves it alone while the issue
+  is open; a closed issue gets its final status.
 
 **`In Progress → In Review → On Dev → Promote Pending → Released`, and
 closed→`Done`, are all automated** — computed from each issue's linked
@@ -47,11 +47,11 @@ near-instantly via a `repository_dispatch` fast path (see
 section); the `org-project-sync.yml` hourly cron sweep remains the safety net
 that catches anything the fast path missed. See
 [`org-project.md`](org-project.md) for exactly how a linked branch/PR's state
-maps to a stage. Status only ever **advances**, never regresses, and never
-touches `Blocked` or an item already at `Released`. `Done` can still advance
-to `Released` later (that's a correction, e.g. a PR merges after the issue
-was already closed as `Done`), but nothing downgrades a `Done` back down the
-ordinary pipeline.
+maps to a stage. The card of a closed issue only moves
+forward. The card of an open issue can go back to `Backlog`, `In Progress` or
+`In Review`, for example when its PR is closed without a merge or the issue is
+opened again. A stage set by hand that does not fit is corrected the same way.
+After a revert, open a new issue: the merged PR still counts for the old one.
 
 If an issue's Status isn't moving the way you expect, check that its PR is
 actually **linked** to it (a closing keyword like `Fixes #123` in the PR

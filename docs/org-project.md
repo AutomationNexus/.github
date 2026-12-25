@@ -14,7 +14,7 @@ LEAN:**
   in the PR body, or a manual link) — the board just reads that existing
   relationship rather than tracking the PR as a second, separate item.
 - **Status is derived, not set by hand (for pipeline stages).** Each issue's
-  `Status` reflects the furthest-progressed linked PR across the whole `dev →
+  `Status` reflects its linked PRs across the whole `dev →
   promote → main → release` pipeline — see "How Status is derived" below.
 - **The field set is lean.** Only `Status`, `Area/Type`, and the built-in
   `Repository` / `Linked pull requests` fields matter now. The earlier
@@ -63,38 +63,60 @@ linked from another repo. Each linked PR classifies into at most one stage:
 
 | Linked PR state | Stage |
 |---|---|
-| Open, base `dev` | **In Review** |
 | Open, base `main`, head `sync/publish-main-promote-*` | **Promote Pending** |
+| Open, draft | **In Progress** |
+| Open, any other | **In Review** |
 | Merged to `dev`, merge commit reachable from `main`'s tip | **Released** |
 | Merged to `dev`, merge commit not yet reachable from `main` | **On Dev** |
 | Merged to `main`, head `sync/publish-main-*` | **Released** |
+| `StackHull`, merged either way | **Released** when the merge commit is in the newest `vX.Y.Z` tag, **On Dev** before that |
 | Anything else (closed unmerged; merged to another base; out-of-scope repo) | *(not classifiable)* |
 
-If an issue has more than one linked PR, the **furthest-progressed**
-classifiable stage wins (`Released` > `Promote Pending`/`On Dev`/`In Review`
-by rank — see the rank table below). If **no** linked PR is classifiable:
+`StackHull` is the exception because a person pushes its version tag some time
+after the promote: on `main` is not released yet there.
 
-- a **closed** issue goes to **Done** (a completed deliverable with no
-  versioned release — meta/decision work, a `.github`-only change, wontfix,
-  etc.) — skipped rather than failing if the board doesn't have the `Done`
-  option yet;
-- an **open** issue with an **active linked branch** (via `gh issue develop
-  --checkout` or the issue page's "Create a branch" button — a plain `git
-  checkout -b` never populates this) goes to **In Progress**, resolved via
-  the GraphQL `linkedBranches` connection on the issue;
-- an **open** issue with no status yet and no active linked branch defaults
-  to **Backlog** (existing default; never overrides an existing status).
+For an **open** issue, open PRs decide first: with several, the furthest stage
+wins. Without an open PR the furthest merged PR decides. If **no** linked PR is
+classifiable:
 
-Status only ever **advances**, never regresses: `Backlog(0) < In
-Progress(1) < In Review(2) < On Dev(3) < Promote Pending(4) < Done(5) <
-Released(6)`. `Done` deliberately ranks just *below* `Released`, not tied
-with it — an issue already at `Done` can still advance to `Released` if a
-linked PR is later found to have actually shipped (that's a correction, not
-a downgrade), while the same guard stops every ordinary pipeline stage from
-overwriting `Done`, and stops `Done` itself from ever overwriting `Released`.
-`Blocked` and items already at `Released` are treated as manual-only and are
-never touched by the sweep. A digest-tracking issue (the perpetual
-"📊 Delivery digest" issue that `board-digest.yml` maintains) is skipped
+- an **active linked branch** (via `gh issue develop --checkout` or the issue
+  page's "Create a branch" button — a plain `git checkout -b` never populates
+  this) means **In Progress**, resolved via the GraphQL `linkedBranches`
+  connection on the issue;
+- a PR that is merged but says nothing about the stage (such as one merged to
+  `master` in `.github`) leaves the card as it is, except that an open issue
+  does not stay at **Done**;
+- otherwise the issue is **Backlog**, also when somebody set another pipeline
+  stage by hand.
+
+For a **closed** issue the furthest stage of all linked PRs wins. Without a
+classifiable PR, or when it was closed as "not planned" or as a duplicate, it is
+**Done** (a completed deliverable with no versioned release — meta/decision
+work, a `.github`-only change, wontfix, etc.).
+
+The order of the stages is `Backlog(0) < In Progress(1) < In Review(2) < On
+Dev(3) < Promote Pending(4) < Done(5) < Released(6)`.
+
+- The card of a **closed** issue only moves forward. `Done` can still become
+  `Released` when a linked PR turns out to have shipped. `Released` is final.
+- The card of an **open** issue can also go back, but only to `Backlog`, `In
+  Progress` or `In Review`: its PR was closed without a merge, it was opened
+  again, or it has another open PR.
+- A run moves at most **15** cards backward. Above that it prints the list, moves
+  nothing at all and ends red. Look at the list; if it is right, set the cards by
+  hand or raise `MAX_BACKWARD_MOVES`.
+- `Blocked` is set and cleared by hand and stays while the issue is open. When
+  the issue is closed, the card gets its final status.
+- The sync never closes or opens an issue.
+
+Two things the sync does not see:
+
+- **A revert.** The merged PR still counts, so the card goes on to `On Dev` and
+  `Released`. Open a new issue for the work that is left.
+- **Promote Pending.** The promote PR names no issue, so it is linked to none.
+  Set this stage by hand if you want to use it.
+
+The "📊 Delivery digest" issue that `board-digest.yml` maintains is skipped
 entirely — it is never a real deliverable even if it's ever closed.
 
 Any REST/compare error for a given linked PR fails open to `On Dev` and is
@@ -162,7 +184,7 @@ The sweep is issue-driven: for every Project item that is an **Issue**, it
 resolves the issue's linked pull request(s) and derives Status per the table
 above — see "How Status is derived." `On Dev` vs. `Released` for a PR merged
 to `dev` is resolved by comparing its merge commit against `main`'s current
-tip via the GitHub compare API (reachable-from-tip, not exact ancestry to the
+tip (for `StackHull`: its newest version tag) via the GitHub compare API (reachable-from-tip, not exact ancestry to the
 latest tag — see `#52` in the workflow's own comments for why): a merge
 commit at or behind `main`'s tip is `Released`, otherwise `On Dev`.
 
@@ -194,8 +216,9 @@ Before it will run:
    schedule event, and every `repository_dispatch` fast-path run, runs in mutation mode
    automatically (`dry_run` only applies to `workflow_dispatch`). The summary reports issues
    scanned, non-issue (legacy PR) items, linked PRs resolved, would-update/actual-updated/
-   already-correct counts, target-stage buckets (including `In Progress` and `Done`), and
-   regressions suppressed. It does not post comments.
+   already-correct counts, target-stage buckets, and regressions suppressed. Before the
+   counts it lists every card it moves (`repo#number: from -> to`), the same list in a dry
+   run and in a real run. It does not post comments.
 5. Rotate or revoke credentials by revoking the old App key, replacing the local secret
    value, and repeating the dry run. Never print or commit secret values.
 
