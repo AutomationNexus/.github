@@ -425,13 +425,25 @@ emit() {
 }
 
 # ---------- git facts ----------
+hidden_edits() { # path -> 0 when a file that git was told not to look at differs or is missing
+  # `git update-index --skip-worktree` and `--assume-unchanged` hide a change from `git status`.
+  # A flagged file that cannot be compared counts as changed.
+  local flagged want have
+  flagged="$(git -C "$1" -c core.quotePath=false ls-files -v -s 2>/dev/null | grep -E '^(S|[a-z]) ' || true)"
+  [ -n "$flagged" ] || return 1
+  want="$(cut -d ' ' -f3 <<< "$flagged")"
+  have="$(cut -f2- <<< "$flagged" | git -C "$1" hash-object --stdin-paths 2>/dev/null)" || return 0
+  [ "$want" != "$have" ]
+}
+
 dirty_state() { # path -> clean|crlf|dirty
   local p="$1" st
   st="$(git -C "$p" status --porcelain=v1 --untracked-files=all 2>/dev/null || true)"
-  if [ -z "$st" ]; then printf 'clean'; return 0; fi
   case "$st" in
     *'??'*) printf 'dirty'; return 0 ;;
   esac
+  if hidden_edits "$p"; then printf 'dirty'; return 0; fi
+  if [ -z "$st" ]; then printf 'clean'; return 0; fi
   if git -C "$p" diff --ignore-cr-at-eol --quiet 2>/dev/null \
      && git -C "$p" diff --cached --ignore-cr-at-eol --quiet 2>/dev/null; then
     printf 'crlf'
@@ -818,9 +830,11 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked same_n
   fp="${fp}$(secrets_mark "$ign_files")"
   if [ "$dirty" = "dirty" ]; then
     state="keep-dirty"; action="keep"
+    local hidden=""
+    if hidden_edits "$wt"; then hidden="; git status does not show all of them (skip-worktree or assume-unchanged, see git ls-files -v)"; fi
     emit "$id" worktree "$rn" "$rn" "$npath" "$state" "$action" "$branch" "$tip" \
       "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "$fp" \
-      "uncommitted changes inside (${ign_n} ignored${ign_sens:+, sensitive ignored=${ign_sens}})" "$ign_files"
+      "uncommitted changes inside (${ign_n} ignored${ign_sens:+, sensitive ignored=${ign_sens}})${hidden}" "$ign_files"
     return 0
   fi
   local busy; busy="$(worktree_busy "$wt")"

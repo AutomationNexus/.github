@@ -207,5 +207,30 @@ class KeptByTheScanTests(WorkCase):
         self.assertIn("the scan keeps it", res.stdout)
 
 
+@unittest.skipUnless(layout.BASH and layout.GIT, "requires bash and git")
+class HiddenEditTests(WorkCase):
+    """Two flags of the git index hide a change from `git status`."""
+
+    def test_an_edit_that_git_status_does_not_show_keeps_the_worktree(self) -> None:
+        for name, flag in (("skipped", "--skip-worktree"), ("assumed", "--assume-unchanged"),
+                           ("missing", "--skip-worktree"), ("same", "--skip-worktree")):
+            wt = self.merged_worktree(name)
+            layout.git(wt, "update-index", flag, "file.txt")
+            if name == "missing":
+                (wt / "file.txt").unlink()
+            elif name != "same":
+                layout.write(wt / "file.txt", "my local work\n")
+        items = self.items()
+        for name in ("skipped", "assumed", "missing"):
+            self.assert_kept(items, name, "keep-dirty")
+        self.assertIn("skip-worktree", items["wt:Uploadarr:Uploadarr-skipped"]["note"])
+        self.assertEqual("remove", items["wt:Uploadarr:Uploadarr-same"]["action"])   # nothing is lost
+
+        res = self.prune()
+        for name in ("skipped", "assumed"):
+            self.assertEqual("my local work\n", (self.ws / "_worktrees" / f"Uploadarr-{name}" / "file.txt").read_text(),
+                             res.stdout + res.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
