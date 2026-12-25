@@ -216,3 +216,30 @@ class LinkInsideWorktreeTests(GuardCase):
         except OSError:
             self.skipTest("cannot create a file link on this platform")
         self.assertEqual("remove", self.items()["wt:Uploadarr:Uploadarr-linked"]["action"])
+
+
+@unittest.skipUnless(layout.BASH and layout.GIT, "requires bash and git")
+class BranchNamePrefixTests(GuardCase):
+    """fix/notes is not in use because a worktree has fix/notes-ui checked out."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        layout.git(self.repo, "worktree", "add", "--quiet", "-b", "fix/notes-ui",
+                   str(self.ws / "_worktrees" / "Uploadarr-notes-ui"), "origin/dev")
+
+    def test_a_merged_branch_with_a_longer_twin_is_deleted(self) -> None:
+        layout.git(self.repo, "branch", "fix/notes", "origin/dev")
+        res = self.apply("br:Uploadarr:fix/notes")
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        self.assertFalse(self.has_branch("fix/notes"))
+        self.assertTrue(self.has_branch("fix/notes-ui"))
+
+    def test_an_unmerged_branch_with_a_longer_twin_is_still_listed(self) -> None:
+        layout.git(self.repo, "switch", "--quiet", "-c", "fix/notes")
+        layout.write(self.repo / "notes.txt")
+        layout.git(self.repo, "add", "-A")
+        self.factory.commit(self.repo, "notes")
+        layout.git(self.repo, "switch", "--quiet", "dev")
+        items = self.items()
+        self.assertIn("br:Uploadarr:fix/notes", items)
+        self.assertEqual("keep", items["br:Uploadarr:fix/notes"]["action"])

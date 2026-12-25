@@ -873,7 +873,8 @@ scan_repo() { # repo path
     # the branch checked out in the primary clone is handled as a co: checkout item
     [ -n "$cur_branch" ] && [ "$br" = "$cur_branch" ] && continue
     local checked_out=0 merged=0 wt_path="" wt_dirty=0 wt_nested=0 wt_kept=""
-    printf '%s\n' "$wt_text" | grep -Fq "branch refs/heads/${br}" && checked_out=1
+    # the whole line: fix/notes is not checked out because fix/notes-ui is
+    grep -Fxq -- "branch refs/heads/${br}" <<< "$wt_text" && checked_out=1
     is_merged_ref "$repo" "$br" "$tip" && merged=1
     if [ "$checked_out" -eq 1 ] && [ "$merged" -eq 0 ]; then continue; fi
     if [ "$checked_out" -eq 1 ]; then
@@ -1365,7 +1366,8 @@ apply_record() { # record line
       ;;
     branch)
       local repo_dir; repo_dir="$(repo_dir_for "$repo")"
-      if git -C "$repo_dir" worktree list --porcelain 2>/dev/null | grep -Fq "branch refs/heads/${branch}"; then
+      local wt_now; wt_now="$(git -C "$repo_dir" worktree list --porcelain 2>/dev/null || true)"
+      if grep -Fxq -- "branch refs/heads/${branch}" <<< "$wt_now"; then
         action_marker "$id" refused "branch is checked out in a worktree"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
       fi
       if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would delete branch ${branch}"; ACT_OK=$((ACT_OK+1)); return 0; fi
