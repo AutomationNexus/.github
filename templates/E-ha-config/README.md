@@ -49,14 +49,15 @@ secrets, creates `dev` as default, and (public only) applies the rulesets.
 ## 4. Edit config, then PR into `dev`
 
 Feature branch → PR to `dev` (auto-merge on green). Promote dev→main with the
-**Promote dev to main** workflow.
+**Promote dev to main** workflow. It raises the version in `VERSION` (and creates that file the
+first time); `release.yml` then makes the `vX.Y.Z` tag and the GitHub Release.
 
 ## Notes
 
 - CI runs HA config check (`has-ha-validate: true`) and yamllint (`has-yaml-lint: true`).
 - Usually private on Free → protection is CI guards + `auto-revert: true` (already set).
   If public, the bootstrap applies rulesets instead.
-- No release (config repo).
+- A release is a tag with a GitHub Release; nothing is built or published.
 
 ## Out of the box
 

@@ -111,6 +111,42 @@ class SharedWorkflowCallers(unittest.TestCase):
         self.assertGreater(callers, 0, "no shared-workflow callers found in templates/")
 
 
+class BundleSettings(unittest.TestCase):
+    """What a new repo needs from its first day on."""
+
+    @staticmethod
+    def workflow(bundle: str, name: str) -> dict:
+        return load_yaml(TEMPLATES / bundle / ".github" / "workflows" / name)
+
+    def test_the_guards_are_on(self) -> None:
+        for bundle in (*PYTHON_BUNDLES, "E-ha-config"):
+            with self.subTest(bundle=bundle):
+                ci = bundle_ci_inputs(bundle)
+                self.assertNotIn("main-source-require-dev", ci)
+                self.assertEqual(ci["main-source-allow-glob"], "sync/publish-main-*")
+                self.assertIs(ci["auto-revert"], True)
+
+    def test_an_automatic_promote_takes_no_new_version(self) -> None:
+        # The release it would start changes the add-on folder, which starts a promote again.
+        started = [
+            path for path in TEMPLATES.glob("*/.github/workflows/promote-dev-to-main.yml")
+            if "push" in triggers(load_yaml(path))
+        ]
+        self.assertEqual([p.parents[2].name for p in started], ["C-docker-ha-addon"])
+        job = load_yaml(started[0])["jobs"]["promote"]
+        self.assertEqual(
+            job["with"]["bump-type"], "${{ github.event_name == 'push' && 'none' || inputs.bump-type }}"
+        )
+
+    def test_the_config_bundle_releases_from_its_version_file(self) -> None:
+        promote = self.workflow("E-ha-config", "promote-dev-to-main.yml")["jobs"]["promote"]["with"]
+        release = self.workflow("E-ha-config", "release.yml")
+        self.assertEqual(promote["version-file"], release["jobs"]["release-tag"]["with"]["version-file"])
+        # Not at the first commit of a new repo, which has no version file yet.
+        self.assertEqual(triggers(release)["push"]["paths"], [promote["version-file"]])
+        self.assertFalse((TEMPLATES / "E-ha-config" / promote["version-file"]).exists())
+
+
 class PythonBundles(unittest.TestCase):
     def test_ruff_clean_with_the_pinned_version(self) -> None:
         pin = ruff_version_pin()

@@ -49,12 +49,9 @@ convenience summary; the registry is authoritative if they ever disagree.
   removed on 2026-12-21. `scripts/compose-template.sh` composes a bundle
   (`templates/_shared/` + `templates/<group>/`) and `scripts/bootstrap-repo.sh`
   scaffolds a new empty repo with it. `tests/test_templates.py` checks the
-  bundles on every `.github` PR. Only the first two groups (Python app groups)
-  carry `bump-type` (auto-versioning scope). `pyproject.toml` presence is broader
-  than that: group C (docker-ha-addon) also ships one, for its own build/test
-  tooling — its `promote-dev-to-main.yml` passes no `bump-type` input, so it
-  stays outside auto-versioning scope despite the file's presence. Don't conflate
-  "has a `pyproject.toml`" with "is in bump-type scope."
+  bundles on every `.github` PR. Groups A, B, C and E carry `bump-type`: A, B and C
+  raise the version in `pyproject.toml`, E in `VERSION`. In group C a promote that
+  an add-on change starts by itself passes `none`, so it makes no release.
 
 ## Domains
 
@@ -182,7 +179,7 @@ the bump). **Never hand-edit a version in `pyproject.toml` or `VERSION`** —
 both are fully automated now.
 
 Scope: MediaRefinery, Uploadarr, Memberarr, StackHull (all pyproject-scoped).
-The starter bundles for groups A and B carry the same wrappers for new repos.
+The starter bundles for groups A, B, C and E carry the same wrappers for new repos.
 HomeAssistant, MikroTik_Systems
 and Proxmox_Systems are version-file-scoped (tracked via issue #68): each
 `promote-dev-to-main.yml` wrapper sets `version-file: VERSION` and a

@@ -18,13 +18,11 @@ jobs:
     uses: automationnexus/.github/.github/workflows/ci.yml@v1
     with:
       branch-model: main-dev
-      # The starter bundle ships this false so it passes Guard Main Source Branch before
-      # it has a live 'dev' branch. A repo bootstrapped from this bundle (bootstrap-repo.sh)
-      # gets a real 'dev' branch and should flip this back to true (or omit it) once
-      # bootstrapped.
-      main-source-require-dev: false
-      # Private repo? set true and rely on guards (no rulesets on Free plan).
-      auto-revert: false
+      # A pull request into main comes from dev, or from the promote workflow's own branch.
+      main-source-allow-glob: 'sync/publish-main-*'
+      # Private repo: no rulesets on the Free plan, so a direct push is reverted. The
+      # bootstrap sets this to false in a public repo, which has rulesets.
+      auto-revert: true
       runner-labels: '["linux","x64","k3s","ubuntu-latest"]'
       python-version: "3.11"
       node-version: "24"

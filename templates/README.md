@@ -17,7 +17,7 @@ private repo uses. A **public** repo runs on GitHub-hosted runners instead — s
 | **B — python-pypi** | Python package published to PyPI | main-dev | `release-pypi` | `["linux","x64","k3s","ubuntu-latest"]` |
 | **C — docker-ha-addon** | Docker app + in-repo HA add-on folder(s) (proven pattern: a Docker app shipping its own HA add-on) | main-dev | `release-docker` + in-repo add-on pin sync (no separate add-on release) | `["linux","x64","k3s","ubuntu-latest"]` |
 | **D — infra-main-only** | Image/infra builder, single branch | main-only | custom build | `["linux","x64","k3s","ubuntu-latest"]` |
-| **E — ha-config** | Home Assistant config repo | main-dev | none | `["linux","x64","k3s","ubuntu-latest"]` |
+| **E — ha-config** | Home Assistant config repo | main-dev | `release-tag` (tag + GitHub Release from `VERSION`) | `["linux","x64","k3s","ubuntu-latest"]` |
 
 ## Secrets every repo needs
 - `CI_BOT_APP_ID`, `CI_BOT_APP_PRIVATE_KEY` — the AutomationNexus CI Bot GitHub App (install the App on the repo first).
@@ -27,7 +27,7 @@ private repo uses. A **public** repo runs on GitHub-hosted runners instead — s
 - Docker/GHCR push uses the built-in `GITHUB_TOKEN` — no extra secret.
 
 ## Private repos (GitHub Free, no rulesets)
-Set `auto-revert: true` in `ci.yml` and rely on the CI guards. Public repos instead get
+Groups A, B, C and E ship `auto-revert: true` in `ci.yml` and rely on the CI guards. Public repos instead get
 rulesets (`protect-dev`/`protect-main`) with the CI-Bot App as bypass actor — see
 `../rulesets/`.
 
@@ -46,7 +46,8 @@ The org rule is visibility-based (governance exception `public-repo-ci-github-ho
   `runs-on: ["ubuntu-24.04"]` or `runs-on: ubuntu-24.04` instead.
 
 `scripts/bootstrap-repo.sh <owner/repo> <group> public` does the public rewrite for you
-before `dev` is created (every wrapper file, plus `auto-revert: false` — the
+before `dev` is created (every wrapper file, the `pull_request_target` trigger that GitHub
+blocks in public repos is taken out of `auto-merge.yml`, plus `auto-revert: false` — the
 auto-revert job mints a CI-Bot token and stays on ARC, so public repos rely on the
 rulesets instead). For a repo that already exists, make the same edit by PR.
 

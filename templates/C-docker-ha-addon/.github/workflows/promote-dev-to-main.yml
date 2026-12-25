@@ -2,6 +2,12 @@ name: Promote dev to main
 
 on:
   workflow_dispatch:
+    inputs:
+      bump-type:
+        description: Version bump to apply on promote
+        type: choice
+        options: [patch, minor, major]
+        default: patch
   # Fires automatically when a REPLACE_ME_ADDON_DIR/ change lands on dev — most commonly
   # the sync-addon-stable PR (part of release.yml) syncing the stable pin after a release.
   # There is no version-bump job here: stable add-on version is always exactly the parent
@@ -30,6 +36,9 @@ jobs:
     with:
       runner-labels: '["linux","x64","k3s","ubuntu-latest"]'
       strip-dev-only-paths: true
+      # An automatic promote (add-on folder changed) takes no new version. With one, it
+      # would start a release, whose pin sync changes the add-on folder again, and so on.
+      bump-type: ${{ github.event_name == 'push' && 'none' || inputs.bump-type }}
     secrets:
       ci-bot-app-id: ${{ secrets.CI_BOT_APP_ID }}
       ci-bot-app-private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
