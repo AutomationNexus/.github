@@ -132,6 +132,11 @@ jobs:
           # unchanged -- this only narrows which repo the token reaches.
           repositories: ${{ github.event.repository.name }}
 
+      # The token lives one hour; the script below asks how old it is before a new round.
+      - name: Note the age of the token
+        id: token-age
+        run: echo "minted_at=$(date +%s)" >> "$GITHUB_OUTPUT"
+
       - name: Mint .github dispatch token
         id: github-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -170,10 +175,15 @@ jobs:
           fetch-depth: 1
           token: ${{ steps.github-token.outputs.token }}
           # This checkout only ever reads workflow tooling (never commits
-          # here) and the whole directory is rm -rf'd before this job's own
-          # git add -A -- persisting the .github-scoped token into
+          # here) and the whole directory leaves the work folder before this
+          # job's own git add -A -- persisting the .github-scoped token into
           # .git/config anyway would be an unnecessary residual credential.
           persist-credentials: false
+
+      # actions/checkout can only write inside the work folder. The helper is workflow
+      # tooling, never promotion content, and every round of the script needs it.
+      - name: Move the helper out of the work folder
+        run: mv ".promotion-workflow-tools-${GITHUB_RUN_ID}" "${RUNNER_TEMP}/promotion-workflow-tools"
 
       - name: Promote dev to main via PR (CI-Bot)
         env:
@@ -184,7 +194,8 @@ jobs:
           STRIP_DEV_ONLY_PATHS: ${{ inputs.strip-dev-only-paths }}
           BUMP_TYPE: ${{ inputs.bump-type }}
           VERSION_FILE: ${{ inputs.version-file }}
-          PROMOTION_TOOLS_DIR: .promotion-workflow-tools-${{ github.run_id }}
+          PROMOTION_TOOLS_DIR: ${{ runner.temp }}/promotion-workflow-tools
+          TOKEN_MINTED_AT: ${{ steps.token-age.outputs.minted_at }}
         run: |
           set -euo pipefail
           ahead=$(gh api "repos/${REPO}/compare/main...dev" --jq '.ahead_by')
@@ -232,6 +243,18 @@ jobs:
             fi
           }
 
+          # main moved while this promote ran: close its pull request, then let the caller
+          # start the next round, or stop when the rounds or the token's hour run out.
+          new_round_or_stop() {
+            echo "Closing #${pr}, it was built from an older main..."
+            gh pr close "${pr}" --repo "${REPO}" --delete-branch \
+              || echo "::warning::Could not close #${pr}; close it by hand."
+            if [ "${RETRY}" -ge 3 ] || [ "$(( $(date +%s) - TOKEN_MINTED_AT ))" -ge 1200 ]; then
+              echo "::error::main moved, start a new promote."; exit 1
+            fi
+            sleep 5
+          }
+
           # A reconciliation branch starts from a fresh main snapshot, then merges dev. This
           # handles historical dev/main divergence (not just a main update during this run):
           # the resulting PR already contains main as an ancestor. If main moves while the PR
@@ -247,7 +270,7 @@ jobs:
               git config user.name "github-actions[bot]"
               git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
               git fetch origin main dev
-              TEMP_BRANCH="sync/publish-main-promote-${{ github.run_id }}-${RETRY}"
+              TEMP_BRANCH="sync/publish-main-promote-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${RETRY}"
               git checkout -B "${TEMP_BRANCH}" origin/main
               NEW_VERSION=$(python3 "${PROMOTION_TOOLS_DIR}/scripts/promote-reconcile.py" \
                 --main-ref origin/main \
@@ -260,8 +283,6 @@ jobs:
                 echo "Bumping version to ${NEW_VERSION}"
               fi
 
-              # The helper checkout is workflow tooling, never promotion content.
-              rm -rf "${PROMOTION_TOOLS_DIR}"
               git add -A
               if git diff --cached --quiet; then
                 echo "No changes needed after reconciling dev onto main."
@@ -326,34 +347,48 @@ jobs:
             mergeable=$(gh pr view "${pr}" --repo "${REPO}" --json mergeable --jq '.mergeable')
             if [ "${mergeable}" = "CONFLICTING" ]; then
               echo "::warning::Promotion PR #${pr} has merge conflicts (main moved during the snapshot window)."
-              if [ -n "${NEEDS_TEMP_BRANCH}" ] && [ "${RETRY}" -lt 3 ]; then
-                echo "Closing #${pr} and retrying from a fresh main snapshot..."
-                gh pr close "${pr}" --repo "${REPO}" --delete-branch
-                sleep 5
+              if [ -n "${NEEDS_TEMP_BRANCH}" ]; then
+                new_round_or_stop
                 continue
               fi
-              echo "::error::Promotion PR #${pr} still conflicts after retries."; exit 1
+              echo "::error::Promotion PR #${pr} has merge conflicts."; exit 1
             fi
 
             echo "Merging promotion PR #${pr} (CI-Bot)..."
-            set +e
+            merge_args=(--merge)
             if [ "${HEAD_BRANCH}" != "dev" ]; then
-              merge_out=$(gh pr merge "${pr}" --repo "${REPO}" --merge --delete-branch 2>&1)
-            else
-              merge_out=$(gh pr merge "${pr}" --repo "${REPO}" --merge 2>&1)
+              merge_args+=(--delete-branch)
             fi
-            merge_rc=$?
-            set -e
-            echo "${merge_out}"
-            if [ "${merge_rc}" -eq 0 ]; then
+            outcome=""
+            for merge_try in 1 2 3; do
+              if merge_out=$(gh pr merge "${pr}" --repo "${REPO}" "${merge_args[@]}" 2>&1); then
+                echo "${merge_out}"
+                outcome=merged; break
+              fi
+              echo "${merge_out}"
+              # The merge can have gone through although the answer was an error.
+              pr_state=$(gh pr view "${pr}" --repo "${REPO}" --json state,mergeable \
+                --jq '.state + " " + .mergeable') || pr_state="UNKNOWN UNKNOWN"
+              case "${pr_state}" in
+                MERGED*) outcome=merged; break ;;
+                CLOSED*) outcome=closed; break ;;
+                *CONFLICTING) outcome=conflict; break ;;
+              esac
+              if grep -qiE "conflict|cannot be cleanly created" <<<"${merge_out}"; then
+                outcome=conflict; break
+              fi
+              if [ "${merge_try}" -lt 3 ]; then
+                echo "::warning::Merge try ${merge_try}/3 of promotion PR #${pr} failed; trying again in 20 seconds."
+                sleep 20
+              fi
+            done
+            if [ "${outcome}" = "merged" ]; then
               echo "Merged promotion PR #${pr}."
               dispatch_project_sync_full_sweep  # Released
               break
             fi
-            if echo "${merge_out}" | grep -qi "conflict" && [ -n "${NEEDS_TEMP_BRANCH}" ] && [ "${RETRY}" -lt 3 ]; then
-              echo "::warning::Merge failed on a conflict; retrying from a fresh main snapshot..."
-              gh pr close "${pr}" --repo "${REPO}" --delete-branch || true
-              sleep 5
+            if [ "${outcome}" = "conflict" ] && [ -n "${NEEDS_TEMP_BRANCH}" ]; then
+              new_round_or_stop
               continue
             fi
             echo "::error::Failed to merge promotion PR #${pr}."; exit 1
