@@ -122,37 +122,76 @@ class AuthorisedPushTests(unittest.TestCase):
                 self.assert_allowed(name, self.check(name, "x", actor="automationnexus-ci-bot[bot]", broken=99))
 
 
+# Holds one branch, in the file `head`. "merge" in `trouble`: a merge lands right before the
+# branch is changed; "errors": the answer is an error in a 200; "broken": no answer at all.
+FALSE_GH = """
+import json, os, re, sys
+from pathlib import Path
+
+sys.stdout.reconfigure(newline="\\n")
+head, trouble, args = Path("head"), os.environ["TROUBLE"], sys.argv[1:]
+fields = dict(a.split("=", 1) for flag, a in zip(args, args[1:]) if flag in ("-f", "-F", "--field"))
+if trouble == "broken":
+    sys.exit("HTTP 502: Server Error")
+changes = "graphql" in args or "PATCH" in args
+if changes and trouble == "merge":
+    head.write_text("later-merge")
+if not changes:
+    print(head.read_text())
+elif "PATCH" in args:
+    head.write_text(fields["sha"])
+else:
+    query = re.sub(r"\\$(\\w+)", lambda m: fields.get(m[1], m[0]), fields["query"].split("{", 1)[1])
+    update = dict(re.findall(r"(\\w+): ([\\w/-]+)", query))
+    assert (update["repositoryId"], update["name"], update["force"]) == ("R_1", "refs/heads/dev", "true"), update
+    if trouble == "errors" or update["beforeOid"] != head.read_text():
+        print(json.dumps({"data": {"updateRefs": None}, "errors": [{"message": "refused"}]}))
+        sys.exit(trouble != "errors")
+    head.write_text(update["afterOid"])
+    print(json.dumps({"data": {"updateRefs": {"clientMutationId": None}}}))
+"""
+
+
 @unittest.skipUnless(TOOLS, "bash, git and jq are required")
 class ForceResetTests(WorkflowScriptCase):
-    def reset(self, head: str) -> tuple[int, str, str]:
-        calls = self.tmp / "calls"
-        calls.write_text("", encoding="utf-8")
-        self.shim("gh", f'echo "$*" >> "{calls.as_posix()}"; case "$*" in *PATCH*) ;; *) {head} ;; esac')
-        script = step("ci.yml", "auto-revert", "Force-reset branch to pre-push SHA")["run"]
+    def reset(self, head: str = "pushed", trouble: str = "") -> tuple[int, str, str]:
+        """Exit code, log, and the commit the branch is at afterwards."""
+        (self.tmp / "head").write_text(head, encoding="utf-8")
+        (self.tmp / "false_gh.py").write_text(FALSE_GH, encoding="utf-8")
+        self.shim("gh", f'exec python3 "{(self.tmp / "false_gh.py").as_posix()}" "$@"')
         rc, _, log = self.run_script(
-            script.replace("${{ github.repository }}", "o/r"),
+            step("ci.yml", "auto-revert", "Force-reset branch to pre-push SHA")["run"],
             self.tmp,
             GITHUB_REPOSITORY="o/r",
             GITHUB_SHA="pushed",
+            REPO_ID="R_1",
             BEFORE="old",
             BRANCH="dev",
             ACTOR="person",
+            TROUBLE=trouble,
         )
-        return rc, log, calls.read_text(encoding="utf-8")
+        return rc, log, (self.tmp / "head").read_text(encoding="utf-8")
+
+    def assert_not_reset(self, result: tuple[int, str, str], head: str) -> None:
+        rc, log, after = result
+        self.assertEqual((rc, after), (1, head), log)
+        self.assertIn("::error::The direct push pushed by person was not taken back", log)
+        self.assertIn("revert it by hand", log)
 
     def test_resets_a_branch_that_is_still_at_the_push(self) -> None:
-        rc, log, calls = self.reset("echo pushed")
-        self.assertEqual(rc, 0, log)
-        self.assertIn("repos/o/r/git/refs/heads/dev --method PATCH --field sha=old --field force=true", calls)
+        rc, log, after = self.reset()
+        self.assertEqual((rc, after), (0, "old"), log)
 
-    def test_never_resets_a_branch_that_moved_or_cannot_be_read(self) -> None:
-        for head in ("echo later-merge", "exit 1"):
-            with self.subTest(head=head):
-                rc, log, calls = self.reset(head)
-                self.assertNotEqual(rc, 0)
-                self.assertNotIn("PATCH", calls)
-                if head != "exit 1":
-                    self.assertIn("has moved to later-merge, revert by hand", log)
+    def test_keeps_a_merge_that_came_before_the_reset(self) -> None:
+        self.assert_not_reset(self.reset(head="later-merge"), "later-merge")
+
+    def test_keeps_a_merge_that_lands_during_the_reset(self) -> None:
+        self.assert_not_reset(self.reset(trouble="merge"), "later-merge")
+
+    def test_an_answer_with_errors_or_no_answer_is_red(self) -> None:
+        for trouble in ("errors", "broken"):
+            with self.subTest(trouble=trouble):
+                self.assert_not_reset(self.reset(trouble=trouble), "pushed")
 
 
 if __name__ == "__main__":
