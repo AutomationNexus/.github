@@ -83,6 +83,9 @@ Steps, always in this order:
    any extras, and every kept item. Kept dirty work is never removed: list path, branch,
    a `git status` summary, and the human's options (normal PR, stash, explicit abandon).
    This command never stashes, resets, cleans, or discards.
+   A worktree whose folder was deleted by hand stays registered in its clone, and its branch
+   stays too; when the folder is really gone and was not just moved, a person can clear the entry
+   with `git -C <clone> worktree remove <old path>`, and the next scan can then judge the branch.
 
 Why this exists: the harness auto-removes an isolation worktree only when it is unchanged,
 so any worktree that did real work leaks after its PR merges; sibling worktrees, artifact

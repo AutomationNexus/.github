@@ -82,6 +82,7 @@
 # sensitive files (.env, keys) to --apply, where a human approves it.
 # `git worktree prune` is never run: the git data of a worktree moved by hand is all that still
 # points at a commit made there on no branch.
+# A check that fails (git, find, awk, grep) never counts as "nothing found": the item is kept or refused.
 #
 # Exit codes: 0 clean/success, 1 verify found extras, 2 usage,
 #             3 decisions invalid/missing approval, 4 state changed since the scan,
@@ -308,22 +309,26 @@ structural_case_variant() { # name -> prints the layout folder it differs from o
   done
   return 1
 }
-count_git_checkouts() { # dir [mindepth] -> git repositories at or below dir, at ANY depth
+count_git_checkouts() { # dir [mindepth] -> git repositories at or below dir, at ANY depth; '?' when it cannot be searched
   # A repository is a clone or worktree (a .git file or directory) or a bare repository (a
   # directory holding HEAD, objects/ and refs/ -- found through its objects/, with .git trees
   # pruned so a clone's own .git/objects is not mistaken for one). MINDEPTH is the shallowest
   # .git that counts: 1 includes dir/.git itself, 2 skips it (a worktree about to be removed
   # legitimately has one; only checkouts INSIDE it matter). No depth limit: a clone buried at
   # backup/a/b/c/Clone is still real work, and du already walks the whole tree.
-  local d="$1" mind="${2:-1}" n o b bare=0
+  local d="$1" mind="${2:-1}" n=0 o b gits objects
   if [ -L "$d" ] || [ ! -d "$d" ]; then printf '0'; return 0; fi
-  n="$({ find "$d" -mindepth "$mind" -name .git -prune -print 2>/dev/null || true; } | wc -l | tr -d ' ')"
+  gits="$(find "$d" -mindepth "$mind" -name .git -prune -print 2>/dev/null)" || { printf '?'; return 0; }
+  objects="$(find "$d" \( -name .git -prune \) -o \( -type d -name objects -print \) 2>/dev/null)" || { printf '?'; return 0; }
+  while IFS= read -r o; do
+    if [ -n "$o" ]; then n=$((n + 1)); fi
+  done <<< "$gits"
   while IFS= read -r o; do
     [ -n "$o" ] || continue
     b="$(dirname -- "$o")"
-    if [ -f "${b}/HEAD" ] && [ -d "${b}/refs" ]; then bare=$((bare + 1)); fi
-  done < <(find "$d" \( -name .git -prune \) -o \( -type d -name objects -print \) 2>/dev/null || true)
-  printf '%s' $((n + bare))
+    if [ -f "${b}/HEAD" ] && [ -d "${b}/refs" ]; then n=$((n + 1)); fi
+  done <<< "$objects"
+  printf '%s' "$n"
 }
 count_registered_below() { # dir -> registered worktrees of any scanned repo strictly below dir
   # ALL_WTS_FILE already holds the paths in lc_path form (collect_registered_worktrees), so this
@@ -339,11 +344,25 @@ count_registered_below() { # dir -> registered worktrees of any scanned repo str
   done < "$ALL_WTS_FILE"
   printf '%s' "$n"
 }
-nested_work_below() { # dir mindepth -> how many checkouts/bare repos/registered worktrees it holds
+WTS_UNKNOWN=""   # clones whose worktrees git cannot list (collect_registered_worktrees)
+nested_work_below() { # dir mindepth -> how many checkouts/bare repos/registered worktrees it holds; '?' when nobody can tell
   local a b
   a="$(count_git_checkouts "$1" "$2")"
   b="$(count_registered_below "$1")"
-  if [ "$a" -ge "$b" ]; then printf '%s' "$a"; else printf '%s' "$b"; fi
+  if [ "$a" = "?" ]; then printf '?'
+  elif [ "$a" -ge "$b" ] && [ "$a" -gt 0 ]; then printf '%s' "$a"
+  elif [ "$b" -gt 0 ]; then printf '%s' "$b"
+  elif [ -n "$WTS_UNKNOWN" ]; then printf '?'
+  else printf '0'; fi
+}
+nested_unknown() { # -> the reason that goes with '?'
+  printf 'could not check for git checkouts inside it (%s)' \
+    "${WTS_UNKNOWN:+git cannot list the worktrees of ${WTS_UNKNOWN}, or }a part of it cannot be searched"
+}
+lacks_line() { # line; stdin -> 0 only when the text was read and does not hold this line
+  local rc=0
+  grep -Fxq -- "$1" || rc=$?
+  [ "$rc" -eq 1 ]
 }
 
 # ---------- gh ----------
@@ -425,31 +444,39 @@ emit() {
 }
 
 # ---------- git facts ----------
-hidden_edits() { # path -> 0 when a file that git was told not to look at differs or is missing
+hidden_edits() { # path -> why a change may be hidden from `git status`; empty when none is
   # `git update-index --skip-worktree` and `--assume-unchanged` hide a change from `git status`.
-  # A flagged file that cannot be compared counts as changed.
-  local flagged want have
-  flagged="$(git -C "$1" -c core.quotePath=false ls-files -v -s 2>/dev/null | grep -E '^(S|[a-z]) ' || true)"
-  [ -n "$flagged" ] || return 1
-  want="$(cut -d ' ' -f3 <<< "$flagged")"
-  have="$(cut -f2- <<< "$flagged" | git -C "$1" hash-object --stdin-paths 2>/dev/null)" || return 0
-  [ "$want" != "$have" ]
+  # A flagged file that cannot be compared counts as changed, and a check that fails as a finding.
+  local list flagged want have rc=0 failed="could not check for hidden edits (skip-worktree or assume-unchanged)"
+  list="$(git -C "$1" -c core.quotePath=false ls-files -v -s 2>/dev/null)" || { printf '%s' "$failed"; return 0; }
+  flagged="$(grep -E '^(S|[a-z]) ' <<< "$list")" || rc=$?
+  if [ "$rc" -gt 1 ]; then printf '%s' "$failed"; return 0; fi
+  [ -n "$flagged" ] || return 0
+  want="$(cut -d ' ' -f3 <<< "$flagged")" || { printf '%s' "$failed"; return 0; }
+  if have="$(cut -f2- <<< "$flagged" | git -C "$1" hash-object --stdin-paths 2>/dev/null)" && [ "$want" = "$have" ]; then return 0; fi
+  if [ "$(git -C "$1" config --type=bool core.sparseCheckout 2>/dev/null || true)" = "true" ]; then
+    printf 'sparse checkout: files that git leaves out cannot be told from hidden edits'
+  else
+    printf 'a file marked skip-worktree or assume-unchanged differs or is missing, which git status does not show (see git ls-files -v)'
+  fi
 }
 
-dirty_state() { # path -> clean|crlf|dirty
+DIRTY=""
+DIRTY_WHY=""
+read_dirty() { # path -> sets DIRTY (clean|crlf|dirty) and, for dirty, DIRTY_WHY. "clean" only when git said so.
   local p="$1" st
-  st="$(git -C "$p" status --porcelain=v1 --untracked-files=all 2>/dev/null || true)"
-  case "$st" in
-    *'??'*) printf 'dirty'; return 0 ;;
-  esac
-  if hidden_edits "$p"; then printf 'dirty'; return 0; fi
-  if [ -z "$st" ]; then printf 'clean'; return 0; fi
-  if git -C "$p" diff --ignore-cr-at-eol --quiet 2>/dev/null \
-     && git -C "$p" diff --cached --ignore-cr-at-eol --quiet 2>/dev/null; then
-    printf 'crlf'
-  else
-    printf 'dirty'
+  DIRTY="dirty"; DIRTY_WHY="uncommitted changes"
+  st="$(git -C "$p" status --porcelain=v1 --untracked-files=all 2>/dev/null)" || {
+    DIRTY_WHY="could not check for uncommitted changes (git status failed)"; return 0
+  }
+  case "$st" in *'??'*) return 0 ;; esac
+  if [ -n "$st" ]; then
+    git -C "$p" diff --ignore-cr-at-eol --quiet 2>/dev/null || return 0
+    git -C "$p" diff --cached --ignore-cr-at-eol --quiet 2>/dev/null || return 0
   fi
+  DIRTY_WHY="$(hidden_edits "$p")" || DIRTY_WHY="could not check for hidden edits"
+  if [ -n "$DIRTY_WHY" ]; then return 0; fi
+  if [ -n "$st" ]; then DIRTY="crlf"; else DIRTY="clean"; fi
 }
 
 BUSY_SECONDS=86400
@@ -502,20 +529,20 @@ folder_links() { # dir -> the links to folders inside it (first five, relative);
 }
 
 BLOCK_REASON=""
-NOW_DIRTY=""
-worktree_blocked() { # path branch tip secret_files [quick] -> 0 and BLOCK_REASON when the worktree must stay; sets NOW_DIRTY
+worktree_blocked() { # path branch tip secret_files [quick] -> 0 and BLOCK_REASON when the worktree must stay; sets DIRTY
   # The search for nested checkouts and links takes long, and a session can commit meanwhile. So it
   # comes first, and what a session changes is looked at last. "quick" is only that last part.
   local wt="$1" branch="$2" tip="$3" approved="$4" part="${5:-all}" n sens names head_now
   BLOCK_REASON=""
   if [ ! -d "$wt" ]; then BLOCK_REASON="the path no longer exists"; return 0; fi
-  NOW_DIRTY="$(dirty_state "$wt")"
-  if [ "$NOW_DIRTY" = "dirty" ]; then BLOCK_REASON="working tree is dirty now"; return 0; fi
+  read_dirty "$wt"
+  if [ "$DIRTY" = "dirty" ]; then BLOCK_REASON="$DIRTY_WHY"; return 0; fi
   if [ "$part" = "all" ]; then
     # Git ignores ignored content when it judges a worktree clean, so removing this one would also
     # delete any checkout, bare repo or registered worktree of any clone that sits inside it.
     n="$(nested_work_below "$wt" 2)"
-    if [ "${n:-0}" -gt 0 ]; then
+    if [ "$n" = "?" ]; then BLOCK_REASON="$(nested_unknown)"; return 0; fi
+    if [ "$n" -gt 0 ]; then
       BLOCK_REASON="contains ${n} nested git checkout(s)/worktree(s); removing it would delete them"; return 0
     fi
     BLOCK_REASON="$(folder_links "$wt")"
@@ -525,16 +552,17 @@ worktree_blocked() { # path branch tip secret_files [quick] -> 0 and BLOCK_REASO
     if [ "$sens" = "yes" ] && [ "$names" != "$approved" ]; then
       BLOCK_REASON="holds ignored sensitive files that nobody has approved: ${names} -- only --apply with a decisions file may remove them"; return 0
     fi
-    NOW_DIRTY="$(dirty_state "$wt")"
-    if [ "$NOW_DIRTY" = "dirty" ]; then BLOCK_REASON="working tree is dirty now"; return 0; fi
+    read_dirty "$wt"
+    if [ "$DIRTY" = "dirty" ]; then BLOCK_REASON="$DIRTY_WHY"; return 0; fi
   fi
   BLOCK_REASON="$(worktree_busy "$wt")"
   if [ -n "$BLOCK_REASON" ]; then BLOCK_REASON="may be in use: ${BLOCK_REASON}"; return 0; fi
-  head_now="$(git -C "$wt" symbolic-ref --quiet HEAD 2>/dev/null)" || head_now="DETACHED"
+  # Exit 1 means "on no branch"; anything else is an error.
+  head_now="$(git -C "$wt" symbolic-ref --quiet HEAD 2>/dev/null)" || { if [ $? -eq 1 ]; then head_now="DETACHED"; else head_now="?"; fi; }
   if [ "${head_now#refs/heads/}" != "$branch" ]; then
     BLOCK_REASON="another branch is checked out than at the scan"; return 0
   fi
-  if [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null || true)" != "$tip" ]; then
+  if [ -z "$tip" ] || [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null || true)" != "$tip" ]; then
     BLOCK_REASON="its HEAD is no longer the commit of the scan"; return 0
   fi
   return 1
@@ -545,27 +573,30 @@ remove_worktree() { # repo_dir path branch tip secret_files -> 0 removed; 1 kept
   # anything else is left for git to refuse.
   local repo_dir="$1" wt="$2" branch="$3" tip="$4" approved="$5" force
   if worktree_blocked "$wt" "$branch" "$tip" "$approved" quick; then return 1; fi
-  force=(); if [ "$NOW_DIRTY" = "crlf" ]; then force=(--force); fi
+  force=(); if [ "$DIRTY" = "crlf" ]; then force=(--force); fi
   if git -C "$repo_dir" worktree remove ${force[@]+"${force[@]}"} "$wt" >/dev/null 2>&1; then return 0; fi
   sleep 2 2>/dev/null || true
   # Two seconds are enough for a new commit, and the first try may have removed a part.
   if worktree_blocked "$wt" "$branch" "$tip" "$approved"; then return 2; fi
-  force=(); if [ "$NOW_DIRTY" = "crlf" ]; then force=(--force); fi
+  force=(); if [ "$DIRTY" = "crlf" ]; then force=(--force); fi
   if git -C "$repo_dir" worktree remove ${force[@]+"${force[@]}"} "$wt" >/dev/null 2>&1; then return 0; fi
   BLOCK_REASON="locked or permission denied"
   return 2
 }
 
-branch_in_use() { # repo_dir branch -> 0 when a worktree has it checked out or a rebase or bisect needs it
-  local common f
-  if grep -Fxq -- "branch refs/heads/$2" <<< "$(git -C "$1" worktree list --porcelain 2>/dev/null || echo "branch refs/heads/$2")"; then return 0; fi
+branch_in_use() { # repo_dir branch -> 0 when a worktree has it checked out, a rebase or bisect needs it, or nobody can tell
+  local common f g list
+  list="$(git -C "$1" worktree list --porcelain 2>/dev/null)" || return 0
+  lacks_line "branch refs/heads/$2" <<< "$list" || return 0
   # During a rebase or bisect the worktree itself is on no branch.
   common="$(git -C "$1" rev-parse --git-common-dir 2>/dev/null)" || return 0
   case "$common" in /*|[A-Za-z]:*) ;; *) common="$1/${common}" ;; esac
   for f in "$common" "$common"/worktrees/*; do
-    if { cat "$f"/rebase-merge/head-name "$f"/rebase-merge/update-refs "$f"/rebase-apply/head-name 2>/dev/null || true; } \
-       | grep -Fxq -- "refs/heads/$2"; then return 0; fi
-    if [ -f "$f/BISECT_START" ] && grep -Fxq -- "$2" "$f/BISECT_START"; then return 0; fi
+    for g in "$f"/rebase-merge/head-name "$f"/rebase-merge/update-refs "$f"/rebase-apply/head-name; do
+      [ -e "$g" ] || continue
+      lacks_line "refs/heads/$2" < "$g" 2>/dev/null || return 0
+    done
+    if [ -e "$f/BISECT_START" ]; then lacks_line "$2" < "$f/BISECT_START" 2>/dev/null || return 0; fi
   done
   return 1
 }
@@ -588,17 +619,41 @@ delete_branch() { # repo_dir branch tip -> 0 deleted; 1 kept (BLOCK_REASON says 
 }
 
 secret_names() { # stdin: file names, one per line -> those that look like secrets or private notes, comma-separated
-  { grep -Ei '(^|/)([^/]*\.env|\.env[^/]*|\.?secrets[^/]*(/.*)?|[^/]*credentials?(\.(json|ya?ml|toml|ini|cfg|conf|txt|csv|xml|db))?|\.(npmrc|pypirc|netrc)|_netrc|CLAUDE\.local\.md|[^/]*\.secret\.ya?ml|[^/]*\.(pem|key|ppk|p12|pfx|agekey)|([^/]*_)?(rsa|ed25519|ecdsa)|config\.db)"?$' || true; } | tr '\t\r' '??' | awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $0 }'
+  local found rc=0
+  found="$(grep -Ei '(^|/)([^/]*\.env|\.env[^/]*|\.?secrets[^/]*(/.*)?|[^/]*credentials?(\.(json|ya?ml|toml|ini|cfg|conf|txt|csv|xml|db))?|\.(npmrc|pypirc|netrc)|_netrc|CLAUDE\.local\.md|[^/]*\.secret\.ya?ml|[^/]*\.(pem|key|ppk|p12|pfx|agekey)|([^/]*_)?(rsa|ed25519|ecdsa)|config\.db)"?$')" || rc=$?
+  if [ "$rc" -gt 1 ]; then printf '(the file names cannot be checked)'; return 0; fi
+  [ -n "$found" ] || return 0
+  tr '\t\r' '??' <<< "$found" | awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $0 }' || printf '(the file names cannot be checked)'
 }
 
+# A fingerprint part that could not be worked out is "=?". It never counts as "unchanged":
+# such an item is refused, even when the approved scan had the same "=?".
 secrets_mark() { # names -> fingerprint part: another set of secret files than the approved one is a changed state
-  [ -z "$1" ] || printf '|secrets=%s' "$(printf '%s' "$1" | cksum | cut -d ' ' -f1)"
+  local sum
+  [ -n "$1" ] || return 0
+  sum="$(printf '%s' "$1" | cksum)" || sum=""
+  sum="${sum%% *}"
+  printf '|secrets=%s' "${sum:-?}"
 }
 
-folder_mark() { # leftover file or folder -> fingerprint part: number of files, newest date of anything in it
+folder_mark() { # leftover file or folder -> fingerprint part: number of files, links among them, newest date of anything in it
   # The date of the folder itself does not change when a file deep inside it is edited.
-  find "$1" -printf '%y %T@\n' 2>/dev/null | awk '
-    $1 != "d" { n++ } $2 + 0 > m { m = $2 + 0; newest = $2 } END { printf "files=%d|newest=%s", n, newest }' || true
+  local mark
+  mark="$(find "$1" -printf '%y %T@\n' 2>/dev/null | awk '
+    $1 != "d" { n++ } $1 == "l" { l++ } $2 + 0 > m { m = $2 + 0; newest = $2 }
+    END { printf "files=%d|links=%d|newest=%s", n, l, newest }')" || mark=""
+  case "$mark" in
+    files=[0-9]*'|links='[0-9]*'|newest='[0-9]*) printf '%s' "$mark" ;;
+    *) printf 'files=?' ;;
+  esac
+}
+
+leftover_changed() { # path fingerprint -> 0 and BLOCK_REASON unless it is provably as at the scan
+  local mark; mark="$(folder_mark "$1")"
+  BLOCK_REASON=""
+  case "$mark" in ''|*'=?'*) BLOCK_REASON="could not check whether something in it changed after the scan"; return 0 ;; esac
+  case "$2" in *"|${mark}"*) return 1 ;; esac
+  BLOCK_REASON="something in it changed after the scan"
 }
 
 folder_secrets() { # leftover file or folder without git -> names of the files in it that look like secrets
@@ -616,7 +671,8 @@ ignored_info() { # path -> "count sensitive names": names of the ignored files t
     printf '0 yes (the ignored files cannot be listed)'; return 0
   }
   if [ -n "$list" ]; then
-    n="$(printf '%s\n' "$list" | wc -l | tr -d ' ')"
+    n="$(printf '%s\n' "$list" | wc -l | tr -d ' ')" || n=""
+    n="${n:-?}"   # never empty: the names are the third word
     names="$(printf '%s\n' "$list" | secret_names)"
     if [ -n "$names" ]; then sens="yes"; fi
   fi
@@ -711,14 +767,14 @@ merged_pr_contains() { # repo tip -> 0 if tip is part of a merged PR's history
   return 1
 }
 
-worktree_path_for_branch() { # repo branch -> path of the worktree that has it checked out
-  git -C "$1" worktree list --porcelain 2>/dev/null | awk -v b="refs/heads/$2" '
+worktree_path_for_branch() { # branch; stdin: worktree list --porcelain -> path of the worktree that has it checked out
+  awk -v b="refs/heads/$1" '
     /^worktree / { p=substr($0,10) }
     /^branch / && $2==b { print p; exit }'
 }
 
 registered_path() { # normalized path -> 0 if registered anywhere
-  grep -Fxq -- "$1" "$WTS_FILE"
+  ! lacks_line "$1" < "$WTS_FILE"
 }
 
 # ---------- repo discovery ----------
@@ -763,7 +819,9 @@ collect_registered_worktrees() { # every registered worktree of every clone, bef
   for f in "$REPOS_FILE" "$DUPS_FILE"; do
     while IFS="$TAB" read -r rn rp; do
       [ -n "$rp" ] || continue
-      wl="$(git -C "$rp" worktree list --porcelain 2>/dev/null || true)"
+      wl="$(git -C "$rp" worktree list --porcelain 2>/dev/null)" || {
+        WTS_UNKNOWN="${WTS_UNKNOWN}${WTS_UNKNOWN:+, }${rn}"; continue
+      }
       while IFS= read -r line; do
         line="${line%$'\r'}"
         case "$line" in
@@ -827,7 +885,7 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked same_n
   [ -n "$branch" ] || branch="DETACHED"
   tip="$head"
   age="$(commit_age_days "$wt" "$tip")"
-  dirty="$(dirty_state "$wt")"
+  read_dirty "$wt"; dirty="$DIRTY"
   read -r ign_n ign_sens ign_files <<< "$(ignored_info "$wt")"
   local remote pr_state pr_num pr_line
   remote="$(on_remote "$repo" "$tip")"
@@ -839,13 +897,12 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked same_n
 
   local fp="exists|${branch}|${tip}|${dirty}"
   fp="${fp}$(secrets_mark "$ign_files")"
-  if [ "$dirty" = "dirty" ]; then
+  # Without its .git file nothing git says is about this worktree; worktree_busy reports that.
+  if [ "$dirty" = "dirty" ] && [ -f "${wt}/.git" ]; then
     state="keep-dirty"; action="keep"
-    local hidden=""
-    if hidden_edits "$wt"; then hidden="; git status does not show all of them (skip-worktree or assume-unchanged, see git ls-files -v)"; fi
     emit "$id" worktree "$rn" "$rn" "$npath" "$state" "$action" "$branch" "$tip" \
       "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "$fp" \
-      "uncommitted changes inside (${ign_n} ignored${ign_sens:+, sensitive ignored=${ign_sens}})${hidden}" "$ign_files"
+      "${DIRTY_WHY} (${ign_n} ignored files${ign_sens:+, sensitive ignored=${ign_sens}})" "$ign_files"
     return 0
   fi
   local busy; busy="$(worktree_busy "$wt")"
@@ -861,7 +918,13 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked same_n
   # holds another checkout -- a registered worktree of any clone, a full clone, a bare repo --
   # is never removable, whatever its own branch state: that nested work would go with it.
   local nested; nested="$(nested_work_below "$wt" 2)"
-  if [ "${nested:-0}" -gt 0 ]; then
+  if [ "$nested" = "?" ]; then
+    emit "$id" worktree "$rn" "$rn" "$npath" protected keep "$branch" "$tip" \
+      "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "${fp}|nested=?" \
+      "$(nested_unknown), kept" "$ign_files"
+    return 0
+  fi
+  if [ "$nested" -gt 0 ]; then
     emit "$id" worktree "$rn" "$rn" "$npath" protected keep "$branch" "$tip" \
       "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "${fp}|nested=${nested}" \
       "contains ${nested} nested git checkout(s)/worktree(s) (ignored content that git does not count as changes); removing it would delete them, so it is reported only -- remove or move the nested ones first" "$ign_files"
@@ -883,7 +946,7 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked same_n
       state="pending-detached"; action="approve"
     elif [ "$remote" = "yes" ]; then
       state="redundant"; action="approve"
-    elif [ "$age" != "?" ] && [ "$age" -le "$ACTIVE_DAYS" ]; then
+    elif [ "$age" = "?" ] || [ "$age" -le "$ACTIVE_DAYS" ]; then
       state="active"; action="keep"
     else
       state="pending-detached"; action="approve"
@@ -896,13 +959,14 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked same_n
     state="crlf"; action="approve"
   elif [ "$remote" = "yes" ]; then
     state="pending"; action="approve"
-  elif [ "$age" != "?" ] && [ "$age" -le "$ACTIVE_DAYS" ]; then
+  elif [ "$age" = "?" ] || [ "$age" -le "$ACTIVE_DAYS" ]; then
     state="active"; action="keep"
   else
     state="stale"; action="approve"
   fi
   local wnote="worktree removal only; branch remains in the clone"
   [ "$branch" = "DETACHED" ] && wnote="worktree removal only; unique commits are preserved on a rescue branch"
+  if [ "$action" = "keep" ] && [ "$age" = "?" ]; then wnote="the date of its last commit cannot be read, kept"; fi
   emit "$id" worktree "$rn" "$rn" "$npath" "$state" "$action" "$branch" "$tip" \
     "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "$fp" \
     "$wnote" "$ign_files"
@@ -919,11 +983,18 @@ scan_repo() { # repo path
     return 0
   }
   if [ "$DO_FETCH" -eq 1 ]; then git -C "$repo" fetch origin --quiet 2>/dev/null || true; fi
+  local wt_text
+  wt_text="$(git -C "$repo" worktree list --porcelain 2>/dev/null)" || {
+    header
+    emit "co:${rn}:?" checkout "$rn" "$rn" "$repo" protected keep "" "" "?" "?" "" "" "?" "0" "no" "" "" \
+      "exists|worktrees=?" "git cannot list the worktrees of this clone, so nothing of it is judged or removed"
+    return 0
+  }
   load_prs "$repo"
 
   local first=1 same_names
-  same_names="$(git -C "$repo" worktree list --porcelain 2>/dev/null | awk '
-    /^worktree / && n++ { sub(/\r$/, ""); sub(/^worktree /, ""); sub(/^.*[\/\\]/, ""); if (seen[$0]++ == 1) print }')"
+  same_names="$(awk '
+    /^worktree / && n++ { sub(/\r$/, ""); sub(/^worktree /, ""); sub(/^.*[\/\\]/, ""); if (seen[$0]++ == 1) print }' <<< "$wt_text")"
   while IFS="$US" read -r wt head br det locked prun; do
     [ -n "$wt" ] || continue
     wt="$(to_posix "$wt")"
@@ -931,7 +1002,7 @@ scan_repo() { # repo path
     printf '%s\n' "$(norm_path "$wt")" >> "$WTS_FILE"
     header
     scan_worktree "$repo" "$primary" "$wt" "$head" "$br" "$det" "$locked" "$same_names"
-  done < <(git -C "$repo" worktree list --porcelain 2>/dev/null | awk '
+  done < <(awk '
     function flush(){ if(path!="") printf "%s\037%s\037%s\037%s\037%s\037%s\n", path, head, branch, det, locked, prunable }
     $1=="worktree" { flush(); path=substr($0,10); head=""; branch=""; det=0; locked=0; prunable=0; next }
     $1=="HEAD" { head=$2 }
@@ -939,14 +1010,16 @@ scan_repo() { # repo path
     $1=="detached" { det=1 }
     $1=="locked" { locked=1 }
     $1=="prunable" { prunable=1 }
-    END { flush() }')
+    END { flush() }' <<< "$wt_text")
 
   # 2) primary checkout: report trunk dirtiness, re-point a parked merged branch
   # A repo with no commit yet makes rev-parse print "HEAD" AND fail: with `|| echo '?'` inside the
   # substitution that was two lines ("HEAD" newline "?") and a malformed co: record. Fail -> '?'.
   cur="$(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null)" || cur='?'
   cur="${cur%%$'\n'*}"
-  dirty="$(dirty_state "$repo")"
+  read_dirty "$repo"; dirty="$DIRTY"
+  local dirty_why="uncommitted changes"   # also for line endings only
+  if [ "$dirty" = "dirty" ]; then dirty_why="$DIRTY_WHY"; fi
   tip="$(git -C "$repo" rev-parse HEAD 2>/dev/null || true)"
   age="$(commit_age_days "$repo" HEAD)"
   remote="$(on_remote "$repo" "$tip")"
@@ -963,7 +1036,7 @@ scan_repo() { # repo path
         header
         emit "co:${rn}:${cur}" checkout "$rn" "$rn" "$repo" keep-dirty keep "$cur" "$tip" \
           "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "0" "no" "" "" "$fp" \
-          "primary clone on ${cur} has uncommitted changes (never removed; needs a human)"
+          "primary clone on ${cur}: ${dirty_why} (never removed; needs a human)"
       fi
       ;;
     *)
@@ -981,15 +1054,14 @@ scan_repo() { # repo path
       header
       emit "co:${rn}:${cur}" checkout "$rn" "$rn" "$repo" "$state" "$action" "$cur" "$tip" \
         "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "0" "no" "" "" "$fp" \
-        "primary clone parked on a non-trunk branch"
+        "primary clone parked on a non-trunk branch$([ "$dirty" != "dirty" ] || printf ': %s' "$dirty_why")"
       ;;
   esac
 
   # 3) local branches (non-protected). A merged branch is always reported so it can be
   # deleted after its worktree is removed (worktrees are applied first); an unmerged
   # branch checked out in a worktree is covered by that worktree's item.
-  local wt_text cur_branch
-  wt_text="$(git -C "$repo" worktree list --porcelain 2>/dev/null || true)"
+  local cur_branch
   cur_branch="$(git -C "$repo" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
   while IFS="$US" read -r br tip; do
     [ -n "$br" ] || continue
@@ -1002,15 +1074,15 @@ scan_repo() { # repo path
     is_merged_ref "$repo" "$br" "$tip" && merged=1
     if [ "$checked_out" -eq 1 ] && [ "$merged" -eq 0 ]; then continue; fi
     if [ "$checked_out" -eq 1 ]; then
-      wt_path="$(worktree_path_for_branch "$repo" "$br")"
-      if [ -n "$wt_path" ] && [ -d "$wt_path" ] &&
-         [ "$(dirty_state "$wt_path")" = "dirty" ]; then
-        wt_dirty=1
+      wt_path="$(worktree_path_for_branch "$br" <<< "$wt_text")"
+      if [ -n "$wt_path" ] && [ -f "${wt_path}/.git" ]; then
+        read_dirty "$wt_path"
+        if [ "$DIRTY" = "dirty" ]; then wt_dirty=1; fi
       fi
       # a worktree holding nested checkouts is never removed (see scan_worktree), so the branch
       # it has checked out cannot be deleted either
       if [ -n "$wt_path" ] && [ -d "$wt_path" ] &&
-         [ "$(nested_work_below "$wt_path" 2)" -gt 0 ]; then
+         [ "$(nested_work_below "$wt_path" 2)" != "0" ]; then
         wt_nested=1
       fi
       # whatever else keeps the worktree (it may be in use, it holds a link to a folder, ...) keeps its branch too
@@ -1047,9 +1119,9 @@ scan_repo() { # repo path
     header
     local br_note="unmerged branches are kept; only merged branches are deleted"
     if [ "$checked_out" -eq 1 ] && [ "$merged" -eq 1 ] && [ "$wt_dirty" -eq 1 ]; then
-      br_note="merged, but checked out in ${wt_path##*/} with uncommitted changes (kept)"
+      br_note="merged, but checked out in ${wt_path##*/}, which is kept: ${DIRTY_WHY}"
     elif [ "$checked_out" -eq 1 ] && [ "$merged" -eq 1 ] && [ "$wt_nested" -eq 1 ]; then
-      br_note="merged, but checked out in ${wt_path##*/}, which holds nested git checkouts and is kept (so is this branch)"
+      br_note="merged, but checked out in ${wt_path##*/}, which holds nested git checkouts, or cannot be searched for them, and is kept (so is this branch)"
     elif [ "$checked_out" -eq 1 ] && [ "$merged" -eq 1 ] && [ -n "$wt_kept" ]; then
       br_note="merged, but checked out in ${wt_path##*/}, which is kept (${wt_kept}; so is this branch)"
     elif [ "$checked_out" -eq 1 ] && [ "$merged" -eq 1 ]; then
@@ -1075,8 +1147,17 @@ scan_link_entry() { # id repo path: a symlink/junction met while looking for lef
 }
 
 ONLY_LINKS_NOTE="holds no files, only a link (symlink/junction), so it is not empty; reported only -- remove the link by hand if nobody needs it"
-only_links() { # dir -> 0 when it holds no file but at least one link
-  [ -z "$(find "$1" ! -type d ! -type l -print -quit 2>/dev/null)" ] && [ -n "$(find "$1" -type l -print -quit 2>/dev/null)" ]
+LEFT_MARK=""
+LEFT_KEEP=""
+read_leftover() { # leftover file or folder -> sets LEFT_MARK and LEFT_KEEP (why it may not be offered; empty when it may)
+  local files links
+  LEFT_MARK="$(folder_mark "$1")"; LEFT_KEEP=""
+  case "$LEFT_MARK" in
+    ''|*'=?'*) LEFT_MARK="files=?"; LEFT_KEEP="cannot be read completely, so a change in it would go unnoticed; reported only"; return 0 ;;
+  esac
+  files="${LEFT_MARK#files=}"; files="${files%%|*}"
+  links="${LEFT_MARK#*|links=}"; links="${links%%|*}"
+  if [ "$files" -gt 0 ] && [ "$files" -eq "$links" ]; then LEFT_KEEP="$ONLY_LINKS_NOTE"; fi
 }
 
 scan_stray_dirs() { # repo path: unregistered dirs under <repo>/.claude/worktrees/
@@ -1115,30 +1196,35 @@ scan_stray_dirs() { # repo path: unregistered dirs under <repo>/.claude/worktree
     # worktree whose registration was lost (dir/.git), or a clone left deeper down
     # (leftover/sub/Clone2/.git), is real work. Reported, never offered for removal.
     nested="$(nested_work_below "$p" 1)"
-    if [ "${nested:-0}" -gt 0 ]; then
+    if [ "$nested" = "?" ]; then
+      emit "sw:${rn}:.claude/worktrees/${name}" stray "$rn" "$rn" "$npath" protected keep \
+        "" "" "?" "no" "" "" "unknown" "0" "no" "0" "$mt" "exists|git-nested=?|${mt}" "$(nested_unknown); reported only"
+      continue
+    fi
+    if [ "$nested" -gt 0 ]; then
       emit "sw:${rn}:.claude/worktrees/${name}" stray "$rn" "$rn" "$npath" protected keep \
         "" "" "?" "no" "" "" "git-nested" "0" "no" "0" "$mt" "exists|git-nested|${nested}|${mt}" \
         "contains ${nested} git checkout(s)/repo(s) (at its top level or deeper), so it is not a plain worktree remnant; reported only, may hold unpushed work -- move or remove it by hand"
       continue
     fi
-    sz="$(du -sk "$p" 2>/dev/null | cut -f1 || echo 0)"
-    if only_links "$p"; then
+    read_leftover "$p"
+    if [ -n "$LEFT_KEEP" ]; then
       emit "sw:${rn}:.claude/worktrees/${name}" stray "$rn" "$rn" "$npath" protected keep \
-        "" "" "?" "no" "" "" "link" "0" "no" "${sz:-0}" "$mt" "exists|only-links|${mt}" \
-        "$ONLY_LINKS_NOTE"
+        "" "" "?" "no" "" "" "kept" "0" "no" "0" "$mt" "exists|kept|${mt}|${LEFT_MARK}" "$LEFT_KEEP"
       continue
     fi
+    sz="$(du -sk "$p" 2>/dev/null | cut -f1)" || sz=0
     secrets="$(folder_secrets "$p")"; sens="no"
     if [ -n "$secrets" ]; then sens="yes"; fi
     emit "sw:${rn}:.claude/worktrees/${name}" stray "$rn" "$rn" "$npath" stray approve \
-      "" "" "?" "no" "" "" "orphan-worktree" "0" "$sens" "$sz" "$mt" "exists|${sz}|${mt}|$(folder_mark "$p")$(secrets_mark "$secrets")" \
+      "" "" "?" "no" "" "" "orphan-worktree" "0" "$sens" "$sz" "$mt" "exists|${sz}|${mt}|${LEFT_MARK}$(secrets_mark "$secrets")" \
       "unregistered worktree remnant under .claude/worktrees/" "$secrets"
   done
   return 0
 }
 
 scan_orphan_entry() { # path id-name in_worktrees(0|1): classify one leftover entry
-  local p="$1" idname="$2" in_wt="$3" npath sugg mt kind sz files note gits secrets sens="no"
+  local p="$1" idname="$2" in_wt="$3" npath sugg mt kind sz note gits secrets sens="no"
   npath="$(norm_path "$p")"
   if registered_path "$npath"; then return 0; fi   # registered worktree (handled per repo)
   sugg="$(suggested_repo "$(basename "$p")")"
@@ -1167,30 +1253,32 @@ scan_orphan_entry() { # path id-name in_worktrees(0|1): classify one leftover en
     # scratch: removing it would destroy clones and any unpushed work in them. Report it,
     # never offer it.
     gits="$(nested_work_below "$p" 1)"
-    if [ "${gits:-0}" -gt 0 ]; then
+    if [ "$gits" = "?" ]; then
+      emit "od:${idname}" orphan "$sugg" "$sugg" "$npath" protected keep \
+        "" "" "?" "no" "" "" "unknown" "0" "no" "0" "$mt" "exists|git-nested=?|${mt}" "$(nested_unknown); reported only"
+      return 0
+    fi
+    if [ "$gits" -gt 0 ]; then
       emit "od:${idname}" orphan "$sugg" "$sugg" "$npath" protected keep \
         "" "" "?" "no" "" "" "git-nested" "0" "no" "0" "$mt" "exists|git-nested|${gits}|${mt}" \
         "contains ${gits} git checkout(s) or bare repo(s) below its top level, so it is not a plain scratch folder; reported only, may hold unpushed work -- move or remove it by hand"
       return 0
     fi
-    if only_links "$p"; then
-      emit "od:${idname}" orphan "$sugg" "$sugg" "$npath" protected keep \
-        "" "" "?" "no" "" "" "link" "0" "no" "0" "$mt" "exists|only-links|${mt}" \
-        "$ONLY_LINKS_NOTE"
-      return 0
-    fi
-    kind="dir"
-    sz="$(du -sk "$p" 2>/dev/null | cut -f1 || echo 0)"
-    files="$(find "$p" ! -type d 2>/dev/null | wc -l | tr -d ' ')"
-  else
-    kind="file"; sz="$(du -k "$p" 2>/dev/null | cut -f1 || echo 0)"; files=1
   fi
+  read_leftover "$p"
+  if [ -n "$LEFT_KEEP" ]; then
+    emit "od:${idname}" orphan "$sugg" "$sugg" "$npath" protected keep \
+      "" "" "?" "no" "" "" "kept" "0" "no" "0" "$mt" "exists|kept|${mt}|${LEFT_MARK}" "$LEFT_KEEP"
+    return 0
+  fi
+  kind="file"; if [ -d "$p" ]; then kind="dir"; fi
+  sz="$(du -sk "$p" 2>/dev/null | cut -f1)" || sz=0
   note="no live git metadata"
-  if [ "${files:-0}" -eq 0 ]; then note="empty directory remnant"; fi
+  case "$LEFT_MARK" in 'files=0|'*) note="empty directory remnant" ;; esac
   secrets="$(folder_secrets "$p")"
   if [ -n "$secrets" ]; then sens="yes"; fi
   emit "od:${idname}" orphan "$sugg" "$sugg" "$npath" orphan approve \
-    "" "" "?" "no" "" "" "$kind" "0" "$sens" "${sz:-0}" "$mt" "exists|${sz:-0}|${mt}|$(folder_mark "$p")$(secrets_mark "$secrets")" \
+    "" "" "?" "no" "" "" "$kind" "0" "$sens" "${sz:-0}" "$mt" "exists|${sz:-0}|${mt}|${LEFT_MARK}$(secrets_mark "$secrets")" \
     "$note" "$secrets"
   return 0
 }
@@ -1362,7 +1450,7 @@ lookup_item() { # id -> record line
 }
 
 validate_decisions() { # populates VALID_FILE of item records approved for action
-  local id dup rec kind state fp_stored fp_now
+  local id dup n rec kind state fp_stored fp_now
   # An id must mean one thing: a second row (a keep row too) or a second item with the same id
   # would let the approval of one item remove the other.
   dup="$(awk -F "$TAB" '{ sub(/\r$/, "") } /^#/ || $1 == "" { next } seen[$1]++ { print $1; exit }' "$DECISIONS")"
@@ -1371,10 +1459,12 @@ validate_decisions() { # populates VALID_FILE of item records approved for actio
   fi
   while IFS= read -r id; do
     [ -n "$id" ] || continue
-    if [ "$(cut -f1 "$ITEMS_FILE" | grep -Fxc -- "$id")" -gt 1 ]; then
-      printf 'ERROR: more than one item of the scan has this id, so it cannot be approved: %s\n' "$id" >&2
-      exit 3
-    fi
+    n="$(cut -f1 "$ITEMS_FILE" | grep -Fxc -- "$id")" || true
+    case "$n" in
+      0|1) ;;
+      '') printf 'ERROR: could not look up %s in the scan\n' "$id" >&2; exit 3 ;;
+      *) printf 'ERROR: more than one item of the scan has this id, so it cannot be approved: %s\n' "$id" >&2; exit 3 ;;
+    esac
     rec="$(lookup_item "$id")"
     if [ -z "$rec" ]; then
       printf 'ERROR: decisions file names an item that is not in the current scan: %s\n' "$id" >&2
@@ -1382,11 +1472,14 @@ validate_decisions() { # populates VALID_FILE of item records approved for actio
     fi
     kind="$(printf '%s' "$rec" | cut -f2)"
     state="$(printf '%s' "$rec" | cut -f6)"
+    fp_now="$(awk -F "$TAB" -v id="$id" 'index($0, id "\t")==1 {print $19; exit}' "$ITEMS_FILE")"
+    case "$fp_now" in
+      ''|*'=?'*) printf 'ERROR: the state of %s cannot be read completely, so it cannot be compared with the approved scan\n' "$id" >&2; exit 4 ;;
+    esac
     case "$kind" in worktree|stray|checkout|branch|orphan) ;; *) printf 'ERROR: item is not removable: %s (%s)\n' "$id" "$kind" >&2; exit 3 ;; esac
     case "$state" in
       protected|outside-root) printf 'ERROR: item is protected: %s\n' "$id" >&2; exit 3 ;;
     esac
-    fp_now="$(awk -F "$TAB" -v id="$id" 'index($0, id "\t")==1 {print $19; exit}' "$ITEMS_FILE")"
     # stored fingerprint lives in the decisions row
     fp_stored="$(awk -F "$TAB" -v id="$id" 'index($0, id "\t")==1 {sub(/\r$/, ""); print $3; exit}' "$DECISIONS")"
     if [ -z "$fp_stored" ]; then
@@ -1418,6 +1511,23 @@ safe_remove_path() { # path -> rm -rf, or mv to trash
   else
     rm -rf -- "$p" 2>/dev/null
   fi
+}
+
+REPOINT_BASE=""
+repoint_checkout() { # repo_dir branch -> 0 switched to REPOINT_BASE; 1 kept, 2 failed (BLOCK_REASON says why)
+  BLOCK_REASON=""
+  read_dirty "$1"
+  if [ "$DIRTY" = "dirty" ]; then BLOCK_REASON="$DIRTY_WHY"; return 1; fi
+  if [ "$(git -C "$1" symbolic-ref --quiet HEAD 2>/dev/null || true)" != "refs/heads/$2" ]; then
+    BLOCK_REASON="another branch is checked out than at the scan"; return 1
+  fi
+  REPOINT_BASE="$(default_base_branch "$1")"
+  if [ "$MODE" = "apply" ] && [ "$DRY_RUN" -eq 1 ]; then return 0; fi
+  if ! git -C "$1" switch "$REPOINT_BASE" >/dev/null 2>&1 \
+     && ! git -C "$1" switch -c "$REPOINT_BASE" --track "origin/${REPOINT_BASE}" >/dev/null 2>&1; then
+    BLOCK_REASON="could not switch to ${REPOINT_BASE}"; return 2
+  fi
+  git -C "$1" merge --ff-only "origin/${REPOINT_BASE}" >/dev/null 2>&1 || true
 }
 
 apply_record() { # record line
@@ -1468,13 +1578,15 @@ apply_record() { # record line
       if [ -e "$path/.git" ]; then action_marker "$id" refused "live git metadata appeared"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
       # Same nested check as for orphans, at any depth: leftover/sub/Clone2/.git is a clone.
       local stray_nested; stray_nested="$(nested_work_below "$path" 1)"
-      if [ "${stray_nested:-0}" -gt 0 ]; then
+      if [ "$stray_nested" = "?" ]; then
+        action_marker "$id" refused "$(nested_unknown)"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+      fi
+      if [ "$stray_nested" -gt 0 ]; then
         action_marker "$id" refused "contains ${stray_nested} git checkout(s)/repo(s)"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
       fi
-      case "$fp" in
-        *"|$(folder_mark "$path")"*) ;;
-        *) action_marker "$id" refused "something in it changed after the scan"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0 ;;
-      esac
+      if leftover_changed "$path" "$fp"; then
+        action_marker "$id" refused "$BLOCK_REASON"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+      fi
       if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would remove ${path}"; ACT_OK=$((ACT_OK+1)); return 0; fi
       if safe_remove_path "$path"; then
         action_marker "$id" removed "stray worktree directory removed"; ACT_OK=$((ACT_OK+1))
@@ -1483,18 +1595,15 @@ apply_record() { # record line
       fi
       ;;
     checkout)
-      local repo_dir base now_dirty
-      repo_dir="$(repo_dir_for "$repo")"
-      now_dirty="$(dirty_state "$repo_dir")"
-      if [ "$now_dirty" = "dirty" ]; then action_marker "$id" refused "checkout is dirty now"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
-      if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would re-point ${branch}"; ACT_OK=$((ACT_OK+1)); return 0; fi
-      base="$(default_base_branch "$repo_dir")"
-      if git -C "$repo_dir" switch "$base" >/dev/null 2>&1 || git -C "$repo_dir" switch -c "$base" --track "origin/$base" >/dev/null 2>&1; then
-        git -C "$repo_dir" merge --ff-only "origin/$base" >/dev/null 2>&1 || true
-        action_marker "$id" removed "checkout re-pointed [${branch}] -> ${base}"; ACT_OK=$((ACT_OK+1))
-      else
-        action_marker "$id" failed "could not switch to ${base}"; ACT_FAILED=$((ACT_FAILED+1))
-      fi
+      local repo_dir rc=0; repo_dir="$(repo_dir_for "$repo")"
+      repoint_checkout "$repo_dir" "$branch" || rc=$?
+      case "$rc" in
+        0) if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would re-point ${branch}"
+           else action_marker "$id" removed "checkout re-pointed [${branch}] -> ${REPOINT_BASE}"; fi
+           ACT_OK=$((ACT_OK+1)) ;;
+        1) action_marker "$id" refused "$BLOCK_REASON"; ACT_REFUSED=$((ACT_REFUSED+1)) ;;
+        *) action_marker "$id" failed "$BLOCK_REASON"; ACT_FAILED=$((ACT_FAILED+1)) ;;
+      esac
       ;;
     branch)
       local repo_dir; repo_dir="$(repo_dir_for "$repo")"
@@ -1519,13 +1628,15 @@ apply_record() { # record line
       # Re-checked at apply time (not only at scan time): a clone moved in since the scan, or a
       # nested one the scan never offered, must stop the removal.
       local nested_gits; nested_gits="$(nested_work_below "$path" 1)"
-      if [ "${nested_gits:-0}" -gt 0 ]; then
+      if [ "$nested_gits" = "?" ]; then
+        action_marker "$id" refused "$(nested_unknown)"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+      fi
+      if [ "$nested_gits" -gt 0 ]; then
         action_marker "$id" refused "contains ${nested_gits} git checkout(s) or bare repo(s)"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
       fi
-      case "$fp" in
-        *"|$(folder_mark "$path")"*) ;;
-        *) action_marker "$id" refused "something in it changed after the scan"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0 ;;
-      esac
+      if leftover_changed "$path" "$fp"; then
+        action_marker "$id" refused "$BLOCK_REASON"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+      fi
       if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would remove ${path}"; ACT_OK=$((ACT_OK+1)); return 0; fi
       if safe_remove_path "$path"; then
         action_marker "$id" removed "orphan removed ($([ -n "$TRASH_DIR" ] && echo moved to trash || echo unrecoverable))"; ACT_OK=$((ACT_OK+1))
@@ -1563,7 +1674,7 @@ run_apply() {
 # ---------- legacy prune (merged-only, same semantics as before) ----------
 run_prune() {
   run_scan
-  local rec id kind repo path branch tip rc repo_dir base
+  local rec id kind repo path branch tip rc
   while IFS= read -r rec; do
     [ -n "$rec" ] || continue
     id="$(printf '%s' "$rec" | cut -f1)"
@@ -1587,11 +1698,12 @@ run_prune() {
         esac
         ;;
       checkout)
-        repo_dir="$(repo_dir_for "$repo")"
-        base="$(default_base_branch "$repo_dir")"
-        git -C "$repo_dir" switch "$base" >/dev/null 2>&1 || git -C "$repo_dir" switch -c "$base" --track "origin/$base" >/dev/null 2>&1 || true
-        git -C "$repo_dir" merge --ff-only "origin/$base" >/dev/null 2>&1 || true
-        note "re-pointed checkout [${branch}] -> ${base}"; ACT_OK=$((ACT_OK+1))
+        rc=0; repoint_checkout "$(repo_dir_for "$repo")" "$branch" || rc=$?
+        case "$rc" in
+          0) note "re-pointed checkout [${branch}] -> ${REPOINT_BASE}"; ACT_OK=$((ACT_OK+1)) ;;
+          1) note "KEPT checkout [${branch}] of ${repo}: ${BLOCK_REASON}"; ACT_REFUSED=$((ACT_REFUSED+1)) ;;
+          *) note "FAILED to re-point checkout [${branch}] of ${repo}: ${BLOCK_REASON}"; ACT_FAILED=$((ACT_FAILED+1)) ;;
+        esac
         ;;
       branch)
         rc=0; delete_branch "$(repo_dir_for "$repo")" "$branch" "$tip" || rc=$?

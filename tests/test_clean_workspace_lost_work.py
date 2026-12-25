@@ -42,18 +42,21 @@ class WorkCase(guards.GuardCase):
         return self.bash(guards.CLEAN_SCRIPT, "--root", str(self.ws), "--apply", "--decisions",
                          str(path), "--no-fetch", "--no-gh")
 
-    def run_late(self, tool: str, when: str, late: str, *args: str) -> subprocess.CompletedProcess[str]:
+    def run_late(self, tool: str, when: str, late: str, *args: str,
+                 always: bool = False) -> subprocess.CompletedProcess[str]:
         """Run the script with a TOOL in front of the real one that runs LATE once: after the scan
-        has ended, at the first call whose arguments match the shell pattern WHEN."""
+        has ended, at the first call whose arguments match the shell pattern WHEN. With ALWAYS it
+        runs at every such call, during the scan too."""
+        after_scan = '[ ! -e "$AN_FIRED" ] && grep -q "@@PLAN" "$AN_REPORT" 2>/dev/null'
         shim_dir, report, fired = self.base / "shim", self.base / "report.txt", self.base / "fired"
         real = Path(layout.GIT or "git").as_posix() if tool == "git" else f"/usr/bin/{tool}"
-        for old in (report, fired, shim_dir / "git", shim_dir / "find"):
+        for old in (report, fired, shim_dir / "git", shim_dir / "find", shim_dir / "awk"):
             old.unlink(missing_ok=True)
         layout.write(
             shim_dir / tool,
             "#!/bin/sh\n"
             f'case "$*" in {when})\n'
-            '  if [ ! -e "$AN_FIRED" ] && grep -q "@@PLAN" "$AN_REPORT" 2>/dev/null; then\n'
+            f"  if {':' if always else after_scan}; then\n"
             '    : > "$AN_FIRED"\n'
             f"    {late}\n"
             "  fi ;;\n"
@@ -309,6 +312,74 @@ class OnlyALinkTests(WorkCase):
         text = guards.COMMAND_FILE.read_text(encoding="utf-8")
         for code in (3, 4, 5):
             self.assertIn(f"Exit {code} means", " ".join(text.split()))
+
+
+@unittest.skipUnless(layout.BASH and layout.GIT, "requires bash and git")
+class FailedCheckTests(WorkCase):
+    """A check that fails has found out nothing. It must never read as "nothing to lose"."""
+
+    def test_prune_keeps_a_worktree_that_it_could_not_check(self) -> None:
+        layout.add_exclude(self.repo, "nested/")
+        hidden, nested = self.merged_worktree("hidden"), self.merged_worktree("nested")
+        layout.git(hidden, "update-index", "--skip-worktree", "file.txt")
+        layout.write(hidden / "file.txt", "my local work\n")
+        layout.git(self.base, "init", "--quiet", str(nested / "nested" / "clone"))
+        for tool, when, reason in (
+            ("git", '*"ls-files -v"*', "could not check for hidden edits"),
+            ("git", '*"status --porcelain"*', "could not check for uncommitted changes"),
+            ("find", '*"-name .git"*', "could not check for git checkouts inside it"),
+            ("git", '*"worktree list"*', "git cannot list the worktrees"),
+        ):
+            with self.subTest(failing=when):
+                res = self.run_late(tool, when, "exit 128", "--prune", always=True)
+                self.assertTrue(hidden.is_dir() and nested.is_dir(), res.stdout + res.stderr)
+                self.assertEqual("my local work\n", (hidden / "file.txt").read_text())
+                self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+                self.assertIn(reason, res.stdout)
+
+    def test_a_check_that_fails_only_after_the_scan_keeps_it_too(self) -> None:
+        wt = self.merged_worktree("late")
+        res = self.run_late("git", '*"Uploadarr-late "*"ls-files -v"*', "exit 128", "--prune")
+        self.assertTrue(wt.is_dir(), res.stdout + res.stderr)
+        self.assertEqual(5, res.returncode, res.stdout + res.stderr)
+        self.assertIn("KEPT worktree Uploadarr-late [late]: could not check for hidden edits", res.stdout)
+
+    def test_a_folder_that_cannot_be_compared_is_not_removed(self) -> None:
+        notes = layout.write(self.ws / "old-scratch" / "a" / "notes.txt", "one line\n")
+        with self.subTest(failing="awk, after the scan"):
+            res = self.run_late("awk", "*newest*", "exit 2", *self.approval("od:old-scratch"))
+            self.assertTrue(notes.is_file(), res.stdout + res.stderr)
+            self.assertEqual(5, res.returncode, res.stdout + res.stderr)
+            self.assertIn("could not check whether something in it changed", res.stdout)
+        layout.write(notes, "one line\n")
+        with self.subTest(failing="find, in both scans"):
+            failing = ("find", '*"%T@"*', "exit 1")
+            scan = self.run_late(*failing, "--check", always=True)
+            fp = layout.parse_items(scan.stdout)["od:old-scratch"]["fp"]
+            layout.write(notes, "two line\n")
+            decisions = self.write_decisions(layout.parse_scan_id(scan.stdout), [("od:old-scratch", fp)])
+            res = self.run_late(*failing, "--apply", "--decisions", str(decisions), always=True)
+            self.assertTrue(notes.is_file(), res.stdout + res.stderr)
+            self.assertEqual(4, res.returncode, res.stdout + res.stderr)
+
+    def test_a_sparse_worktree_is_kept_for_the_true_reason(self) -> None:
+        wt = self.merged_worktree("sparse")
+        layout.git(wt, "sparse-checkout", "set", "--no-cone", "/*", "!/file.txt")
+        self.assertFalse((wt / "file.txt").exists())
+        items = self.items()
+        self.assert_kept(items, "sparse", "keep-dirty")
+        for item in ("wt:Uploadarr:Uploadarr-sparse", "br:Uploadarr:sparse"):
+            self.assertIn("sparse checkout", items[item]["note"])
+            self.assertNotIn("uncommitted", items[item]["note"])
+
+    def test_prune_reports_a_checkout_that_it_could_not_switch(self) -> None:
+        layout.git(self.repo, "switch", "--quiet", "-c", "parked", "origin/dev")
+        layout.git(self.repo, "worktree", "add", "--quiet", str(self.ws / "_worktrees" / "on-dev"), "dev")
+        res = self.prune()   # git refuses: dev is checked out in the worktree
+        self.assertEqual("parked", layout.git(self.repo, "branch", "--show-current").stdout.strip())
+        self.assertIn("FAILED to re-point checkout [parked]", res.stdout)
+        self.assertNotIn("re-pointed checkout", res.stdout)
+        self.assertEqual(5, res.returncode, res.stdout + res.stderr)
 
 
 if __name__ == "__main__":
