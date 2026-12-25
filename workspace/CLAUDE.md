@@ -217,6 +217,9 @@ the same time as you. **Never trust a stale view of a repo's state.**
   you need to work off `dev`/`main` while another branch has dirty state, use
   `git worktree add ../<repo>-<purpose> -b <branch> origin/dev` instead of
   checking out over it.
+- When your pull request is merged, remove the worktree you made in this session
+  with `git worktree remove`, never with `--force`. If git refuses, leave it and
+  report it.
 - A local checkout sitting on an old feature branch usually just means that
   branch's PR already merged — fetch and re-branch off the fresh
   `origin/dev`/`origin/main`, don't assume you need to reuse or clean it up
@@ -280,8 +283,9 @@ another session should be expected to have read.
 
 The workspace base's target end state is **repo clones (grouped in domain folders) +
 `_worktrees/` + `.claude/` + `CLAUDE.md`** — nothing else. Pending work survives as a pushed branch inside its clone, not as a loose worktree,
-artifact directory, or scratch folder. `/clean-workspace` (human-confirmed;
-platform-desk command, `platform-engineer`) is the only path that removes leftovers:
+artifact directory, or scratch folder. Apart from the worktree you made in
+this session (see above), `/clean-workspace` (human-confirmed; platform-desk command,
+`platform-engineer`) is the only path that removes leftovers:
 
 - `scripts/clean-workspace.sh --check` (read-only) inventories clones, registered
   worktrees, parked checkouts, stray worktree dirs, and orphan directories, classifying
