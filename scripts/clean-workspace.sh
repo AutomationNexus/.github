@@ -79,6 +79,8 @@
 # the repo's .claude/worktrees/. --prune re-checks a worktree right before removing it (dirty now:
 # kept; forced only for pure line-ending noise) and leaves one with ignored sensitive files
 # (.env, keys) to --apply, where a human approves it.
+# `git worktree prune` is never run: the git data of a worktree moved by hand is all that still
+# points at a commit made there on no branch.
 #
 # Exit codes: 0 clean/success, 1 verify found extras, 2 usage,
 #             3 decisions invalid/missing approval, 4 state changed since the scan,
@@ -1353,7 +1355,6 @@ apply_record() { # record line
         fi
       fi
       if [ "$ok" -eq 1 ]; then
-        git -C "$repo_dir" worktree prune >/dev/null 2>&1 || true
         action_marker "$id" removed "worktree ${path##*/}; branch/commits preserved (${note})"; ACT_OK=$((ACT_OK+1))
       else
         action_marker "$id" failed "locked or permission denied: ${path}"; ACT_FAILED=$((ACT_FAILED+1))
@@ -1381,7 +1382,6 @@ apply_record() { # record line
       fi
       if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would remove ${path}"; ACT_OK=$((ACT_OK+1)); return 0; fi
       if safe_remove_path "$path"; then
-        git -C "$(repo_dir_for "$repo")" worktree prune >/dev/null 2>&1 || true
         action_marker "$id" removed "stray worktree directory removed"; ACT_OK=$((ACT_OK+1))
       else
         action_marker "$id" failed "could not remove ${path}"; ACT_FAILED=$((ACT_FAILED+1))
@@ -1465,7 +1465,7 @@ run_apply() {
 # ---------- legacy prune (merged-only, same semantics as before) ----------
 run_prune() {
   run_scan
-  local rec id kind repo path branch tip ok repo_dir repo_path nested_here now_dirty blocker
+  local rec id kind repo path branch tip ok repo_dir nested_here now_dirty blocker
   while IFS= read -r rec; do
     [ -n "$rec" ] || continue
     id="$(printf '%s' "$rec" | cut -f1)"
@@ -1535,10 +1535,6 @@ run_prune() {
         ;;
     esac
   done < "$ITEMS_FILE"
-  while IFS= read -r repo_path; do
-    [ -n "$repo_path" ] || continue
-    git -C "$repo_path" worktree prune >/dev/null 2>&1 || true
-  done < <(cut -f2 "$REPOS_FILE")
   marker "@@SUMMARY${TAB}mode=prune${TAB}removed=${ACT_OK}${TAB}failed=${ACT_FAILED}${TAB}refused=${ACT_REFUSED}${TAB}scan_id=${SCAN_ID}"
   log ""
   log "clean-workspace: pruned ${ACT_OK} leftover(s); ${KEEP_N} kept for review."

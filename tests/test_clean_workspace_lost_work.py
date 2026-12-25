@@ -84,5 +84,23 @@ class ItemIdTests(WorkCase):
         self.assertTrue(folder.is_dir())
 
 
+@unittest.skipUnless(layout.BASH and layout.GIT, "requires bash and git")
+class MovedWorktreeTests(WorkCase):
+    """The git data of a worktree that was moved by hand is all that points at its commits."""
+
+    def test_removing_another_item_leaves_its_git_data(self) -> None:
+        wt = self.detached_worktree(self.ws / "_worktrees" / "det")
+        tip = self.commit_in(wt, "unique.txt")
+        moved = wt.rename(wt.with_name("det-moved"))
+        for mode in ("prune", "apply"):
+            with self.subTest(mode=mode):
+                other = self.merged_worktree(mode)
+                res = self.prune() if mode == "prune" else self.apply(f"wt:Uploadarr:Uploadarr-{mode}")
+                self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+                self.assertFalse(other.exists())
+                self.assertTrue((self.repo / ".git" / "worktrees" / "det" / "HEAD").is_file())
+                self.assertEqual(tip, layout.git(moved, "rev-parse", "HEAD").stdout.strip())
+
+
 if __name__ == "__main__":
     unittest.main()
