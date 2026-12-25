@@ -96,6 +96,8 @@ jobs:
           REMEDIATED = {
               # #368 moved the pack job onto the ARC labels (it had a bare ubuntu-latest).
               ("Uploadarr", "attach the StackHull pack"): "2026-12-21T12:24:57Z",
+              # #76 did the same in Memberarr.
+              ("Memberarr", "attach the StackHull pack"): "2026-12-21T13:12:20Z",
           }
 
           # Soft target from the audit: a repo whose green PR CI p90 exceeds this
