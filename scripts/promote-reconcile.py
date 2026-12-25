@@ -146,9 +146,9 @@ def version_from_main(main_ref: str, version_file: str = "") -> tuple[int, int, 
         for tag in tags
         if (match := re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag.strip()))
     ]
-    if versions:
-        return max(versions)
 
+    # The file counts too: a release that has not made its tag yet, or failed before it,
+    # has already used the version that is in main's file.
     if version_file:
         # Bare X.Y.Z file (no pyproject.toml in this repo). Missing file on main is not
         # an error -- git show returns nonzero, stdout is empty, and we fall through to
@@ -161,8 +161,8 @@ def version_from_main(main_ref: str, version_file: str = "") -> tuple[int, int, 
             r'(?m)^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"', result.stdout
         )
     if match:
-        return tuple(int(group) for group in match.groups())
-    return 0, 0, 0
+        versions.append(tuple(int(group) for group in match.groups()))
+    return max(versions, default=(0, 0, 0))
 
 
 def _bump_tuple(version: tuple[int, int, int], bump_type: str) -> tuple[int, int, int]:
