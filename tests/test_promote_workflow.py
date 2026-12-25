@@ -10,6 +10,8 @@ import time
 import unittest
 from pathlib import Path
 
+import yaml
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workflow_script import NODE, ROOT, TOOLS, WorkflowScriptCase, load, run_github_script, step  # noqa: E402
@@ -26,6 +28,19 @@ class PromoteInputTests(unittest.TestCase):
 
     def test_job_holds_both_waits(self) -> None:
         self.assertGreaterEqual(load(WORKFLOW)["jobs"]["promote"]["timeout-minutes"], 60 + 60 + 30)
+
+
+class PromoteCallerTests(unittest.TestCase):
+    def test_two_promotes_of_a_repo_never_run_at_once(self) -> None:
+        # A promote closes the pull requests of earlier ones; a running one must not lose its own.
+        callers = sorted(ROOT.glob("templates/*/.github/workflows/promote-dev-to-main.yml"))
+        self.assertTrue(callers)
+        for path in callers:
+            with self.subTest(caller=path.parts[-4]):
+                self.assertEqual(
+                    yaml.safe_load(path.read_text(encoding="utf-8")).get("concurrency"),
+                    {"group": "promote-dev-to-main", "cancel-in-progress": False},
+                )
 
 
 @unittest.skipUnless(NODE, "node is required")
@@ -54,8 +69,9 @@ class DevCiWaitTests(unittest.TestCase):
         self.assertEqual((result["failed"], len(result["calls"])), ([], 150))
 
 
-# Pull requests live as files <number> = "<state> <head>". Each `pr merge` takes the next
-# line of merge_plan: ok, conflict (main moved), error, error-merged; an empty plan is ok.
+# Pull requests live as files <number> = "<state> <head>", with " fork" at the end for one from
+# a fork. Each `pr merge` takes the next line of merge_plan: ok, conflict (main moved), error,
+# error-merged; an empty plan is ok. The files no-list and no-close-<number> make that call fail.
 FALSE_GH = r"""
 cd "${GH_STATE}"
 echo "$*" >> calls
@@ -72,12 +88,22 @@ case "$1 $2" in
     echo "OPEN $(arg --head "$@")" > "$n" ;;
   "pr list")
     head=$(arg --head "$@")
+    if [ -z "$head" ]; then
+      [ ! -e no-list ] || { echo "HTTP 502: Server Error" >&2; exit 1; }
+      for f in $(ls | grep '^[0-9]*$'); do
+        read -r state name fork < "$f"
+        [ "$state" != OPEN ] || printf '{"number":%s,"headRefName":"%s","isCrossRepository":%s}' \
+          "$f" "$name" "$([ -n "$fork" ] && echo true || echo false)"
+      done | jq -s . | jq -r "$(arg --jq "$@")"
+      exit
+    fi
     for f in $(ls | grep '^[0-9]*$'); do [ "$(cat "$f")" = "OPEN ${head}" ] && echo "$f"; done; true ;;
   "pr view")
     read -r state head < "$3"
     mergeable=MERGEABLE; [ -e "conflict-$3" ] && mergeable=CONFLICTING
     printf '{"state":"%s","mergeable":"%s","headRefOid":"abc"}' "$state" "$mergeable" | jq -r "$(arg --jq "$@")" ;;
   "pr close")
+    [ ! -e "no-close-$3" ] || { echo "HTTP 502: Server Error" >&2; exit 1; }
     read -r state head < "$3"
     echo "CLOSED $head" > "$3"; remote update-ref -d "refs/heads/$head" ;;
   "pr merge")
@@ -190,6 +216,41 @@ class PromoteScriptTests(WorkflowScriptCase):
         self.assertEqual(self.pull_requests(), [("MERGED", "sync/publish-main-promote-77-2-1")])
         self.assertEqual(self.on_main(), ["VERSION", "feature.txt"])
         self.assertEqual(self.git("show", "main:VERSION", cwd=self.origin), "1.2.4\n")
+
+    def left_open(self, *pull_requests: str) -> None:
+        for number, text in enumerate(pull_requests, 1):
+            (self.state / str(number)).write_text(f"OPEN {text}\n", encoding="utf-8", newline="\n")
+            self.git("push", "-q", "origin", f"main:refs/heads/{text.split()[0]}")
+
+    def test_closes_what_an_earlier_promote_left_open(self) -> None:
+        old = "sync/publish-main-promote-55-1-1"
+        others = ("sync/publish-main-promote-66-1-1 fork", "sync/publish-main-addon", "topic")
+        self.left_open(old, *others)
+        rc, log = self.promote()
+        self.assertEqual(rc, 0, log)
+        self.assertEqual(
+            self.pull_requests(),
+            [("CLOSED", old), *(("OPEN", *o.split()) for o in others), ("MERGED", "sync/publish-main-promote-77-2-1")],
+        )
+        calls = (self.state / "calls").read_text(encoding="utf-8")
+        self.assertIn("pr close 1 --repo o/r --delete-branch", calls)
+        self.assertIn("pr list --repo o/r --base main --state open --limit", calls)
+        self.assertNotIn(old, self.branches())
+
+    def test_an_old_pull_request_that_stays_open_does_not_stop_the_promote(self) -> None:
+        for trouble, warning in {
+            "no-close-1": "::warning::Could not close #1; close it by hand.",
+            "no-list": "::warning::Could not look for pull requests an earlier promote left open.",
+        }.items():
+            with self.subTest(trouble=trouble):
+                if trouble == "no-list":
+                    self.setUp()
+                self.left_open("sync/publish-main-promote-55-1-1")
+                (self.state / trouble).touch()
+                rc, log = self.promote()
+                self.assertEqual(rc, 0, log)
+                self.assertIn(warning, log)
+                self.assertEqual([state for state, _ in self.pull_requests()], ["OPEN", "MERGED"])
 
     def test_second_round_after_main_moved(self) -> None:
         rc, log = self.promote("conflict", "ok")

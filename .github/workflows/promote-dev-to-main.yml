@@ -262,6 +262,21 @@ jobs:
             sleep 5
           }
 
+          # An earlier run that failed can have left its pull request open, and nothing else
+          # closes it. The callers' concurrency group keeps two promotes from running at once,
+          # so none of these belongs to a running one.
+          if leftovers=$(gh pr list --repo "${REPO}" --base main --state open --limit 100 \
+              --json number,headRefName,isCrossRepository \
+              --jq '.[] | select((.isCrossRepository | not) and (.headRefName | startswith("sync/publish-main-promote-"))) | .number'); then
+            for old_pr in ${leftovers}; do
+              echo "Closing #${old_pr}, an earlier promote left it open..."
+              gh pr close "${old_pr}" --repo "${REPO}" --delete-branch \
+                || echo "::warning::Could not close #${old_pr}; close it by hand."
+            done
+          else
+            echo "::warning::Could not look for pull requests an earlier promote left open."
+          fi
+
           # A reconciliation branch starts from a fresh main snapshot, then merges dev. This
           # handles historical dev/main divergence (not just a main update during this run):
           # the resulting PR already contains main as an ancestor. If main moves while the PR
