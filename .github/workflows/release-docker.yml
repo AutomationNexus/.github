@@ -154,9 +154,25 @@ jobs:
               echo "::error title=Invalid release tag::Release tag must be non-empty, must not start with '-', and may contain only A-Z a-z 0-9 . _ + - characters."
               exit 1 ;;
           esac
-          if [ "$KIND" = "main_push" ] && ! git rev-parse "$TAG" >/dev/null 2>&1; then
-            git tag -a "$TAG" -m "Release $TAG"
-            git push origin "$TAG"
+          if [ "$KIND" = "main_push" ]; then
+            if TAG_COMMIT=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}"); then
+              # The tag of this very commit is a re-run: go on and complete the release.
+              if [ "$TAG_COMMIT" != "$GITHUB_SHA" ]; then
+                # A push without a new version. Only a promote with `bump-type: none` does
+                # that on purpose: it merges its own commit without a bump, or dev itself.
+                HEAD_SUBJECT=$(git log -1 --format=%s "$GITHUB_SHA")
+                MERGED_SUBJECT=$(git log -1 --format=%s "$GITHUB_SHA^2" 2>/dev/null || true)
+                if [ "$MERGED_SUBJECT" != "chore(promote): reconcile dev onto main" ] \
+                  && [[ ! "$HEAD_SUBJECT" =~ ^Merge\ pull\ request\ #[0-9]+\ from\ [^/]+/dev$ ]]; then
+                  echo "::error title=Version used twice::$TAG is already the release of commit $TAG_COMMIT, so commit $GITHUB_SHA is on main without a release. The next promote takes a higher version and releases it."
+                  exit 1
+                fi
+                echo "::warning title=No new version::$TAG is already the release of commit $TAG_COMMIT; building that tag again, without the changes of this push."
+              fi
+            else
+              git tag -a "$TAG" -m "Release $TAG"
+              git push origin "$TAG"
+            fi
           fi
           echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
           echo "event_kind=$KIND" >> "$GITHUB_OUTPUT"

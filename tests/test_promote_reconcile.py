@@ -190,6 +190,27 @@ class PromoteReconcileTests(unittest.TestCase):
         self.assertFalse((self.repo / ".git/MERGE_HEAD").exists())
 
 
+    def test_higher_of_tag_and_file_on_main_counts(self) -> None:
+        for on_main, expected in (("0.0.9", "0.0.10"), ("0.0.3", "0.0.8")):
+            with self.subTest(on_main=on_main):
+                git(self.repo, "checkout", "main")
+                self.write("pyproject.toml", f'[project]\nname = "fixture"\nversion = "{on_main}"\n')
+                self.commit("main without a tag")
+                self.dev_change({"feature.txt": f"{on_main}\n"})
+                self.assertEqual(self.reconcile().stdout, f"{expected}\n")
+                git(self.repo, "reset", "--hard")
+
+    def test_version_file_on_main_counts_when_its_tag_is_missing(self) -> None:
+        self.write("VERSION", "0.0.8\n")
+        self.commit("main without a tag")
+        self.dev_change({"feature.txt": "new\n"})
+        git(self.repo, "checkout", "-B", "promote", "main")
+        args = "--main-ref main --dev-ref dev --strip-dev-only-paths false --bump-type patch --version-file VERSION"
+        result = subprocess.run(
+            (sys.executable, str(HELPER), *args.split()), cwd=self.repo, text=True, capture_output=True
+        )
+        self.assertEqual(result.stdout, "0.0.9\n", result.stderr)
+
     def test_main_pyproject_fallback_and_patch_rollover(self) -> None:
         git(self.repo, "tag", "-d", "v0.0.7")
         self.write("pyproject.toml", '[project]\nname = "fixture"\nversion = "0.0.99"\n')

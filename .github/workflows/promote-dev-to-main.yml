@@ -29,7 +29,8 @@ on:
       bump-type:
         description: >-
           Version bump to apply to pyproject.toml's [project].version before merging, based on
-          the latest vX.Y.Z tag reachable on main: 'patch' (default) increments Z, wrapping
+          the higher of the latest vX.Y.Z tag reachable on main and the version in main's
+          file: 'patch' (default) increments Z, wrapping
           1-99 into a Y bump when it would exceed 99; 'minor' increments Y and resets Z to 1;
           'major' increments X and resets Y and Z to 1; 'none' skips version bumping entirely
           (e.g. for an add-on-only auto-promote that must not touch the app version). Requires
