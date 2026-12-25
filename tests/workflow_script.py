@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -17,6 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 # Full path: a bare "bash" lets Windows CreateProcess pick System32's WSL bash.
 BASH = shutil.which("bash")
+# A self-hosted runner has no node on the PATH, but it brings its own for the actions.
+NODE = shutil.which("node") or next(
+    (str(p) for p in sorted(Path.home().glob("externals/node*/bin/node"), reverse=True)), None
+)
 TOOLS = bool(BASH and shutil.which("git") and shutil.which("jq"))
 
 
@@ -26,6 +31,34 @@ def load(name: str) -> dict:
 
 def step(workflow: str, job: str, name: str) -> dict:
     return next(s for s in load(workflow)["jobs"][job]["steps"] if s.get("name") == name)
+
+
+def run_github_script(script: str, github: str, cwd: Path, **env: str) -> dict:
+    """Run an actions/github-script body against a false `github` (JavaScript source).
+
+    Waits take no time. Result: `failed` (messages), `outputs`, `waits` (ms), `threw`, `calls`.
+    """
+    program = f"""
+const result = {{ failed: [], outputs: {{}}, waits: [], threw: null, calls: [] }};
+const setTimeout = (done, ms) => {{ result.waits.push(ms); done(); }};
+const core = {{
+  info() {{}}, notice() {{}}, warning() {{}},
+  setFailed(m) {{ result.failed.push(String(m)); }},
+  setOutput(k, v) {{ result.outputs[k] = String(v); }},
+}};
+const context = JSON.parse(process.env.CONTEXT || '{{"repo":{{"owner":"o","repo":"r"}}}}');
+const github = {github};
+(async () => {{
+{script}
+}})().catch((e) => {{ result.threw = String(e.message || e); }})
+  .finally(() => console.log(JSON.stringify(result)));
+"""
+    run = subprocess.run(
+        [NODE, "-"], input=program.encode(), cwd=cwd, env={**os.environ, **env}, capture_output=True, check=False
+    )
+    if run.returncode:
+        raise AssertionError(run.stderr.decode(errors="replace"))
+    return json.loads(run.stdout)
 
 
 class WorkflowScriptCase(unittest.TestCase):
