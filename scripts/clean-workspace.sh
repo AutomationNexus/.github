@@ -503,10 +503,10 @@ folder_links() { # dir -> the links to folders inside it (first five, relative);
 
 BLOCK_REASON=""
 NOW_DIRTY=""
-worktree_blocked() { # path branch tip [quick] -> 0 and BLOCK_REASON when the worktree must stay; sets NOW_DIRTY
+worktree_blocked() { # path branch tip secret_files [quick] -> 0 and BLOCK_REASON when the worktree must stay; sets NOW_DIRTY
   # The search for nested checkouts and links takes long, and a session can commit meanwhile. So it
   # comes first, and what a session changes is looked at last. "quick" is only that last part.
-  local wt="$1" branch="$2" tip="$3" part="${4:-all}" n head_now
+  local wt="$1" branch="$2" tip="$3" approved="$4" part="${5:-all}" n sens names head_now
   BLOCK_REASON=""
   if [ ! -d "$wt" ]; then BLOCK_REASON="the path no longer exists"; return 0; fi
   NOW_DIRTY="$(dirty_state "$wt")"
@@ -520,6 +520,11 @@ worktree_blocked() { # path branch tip [quick] -> 0 and BLOCK_REASON when the wo
     fi
     BLOCK_REASON="$(folder_links "$wt")"
     if [ -n "$BLOCK_REASON" ]; then BLOCK_REASON="holds a link to a folder: ${BLOCK_REASON}"; return 0; fi
+    # Git deletes ignored files without a trace: only those a human has approved by name may go.
+    read -r n sens names <<< "$(ignored_info "$wt")"
+    if [ "$sens" = "yes" ] && [ "$names" != "$approved" ]; then
+      BLOCK_REASON="holds ignored sensitive files that nobody has approved: ${names} -- only --apply with a decisions file may remove them"; return 0
+    fi
     NOW_DIRTY="$(dirty_state "$wt")"
     if [ "$NOW_DIRTY" = "dirty" ]; then BLOCK_REASON="working tree is dirty now"; return 0; fi
   fi
@@ -535,16 +540,16 @@ worktree_blocked() { # path branch tip [quick] -> 0 and BLOCK_REASON when the wo
   return 1
 }
 
-remove_worktree() { # repo_dir path branch tip -> 0 removed; 1 kept (BLOCK_REASON says why); 2 failed
+remove_worktree() { # repo_dir path branch tip secret_files -> 0 removed; 1 kept (BLOCK_REASON says why); 2 failed
   # The caller has just run the full check. Only line-ending noise (crlf) may be forced away;
   # anything else is left for git to refuse.
-  local repo_dir="$1" wt="$2" branch="$3" tip="$4" force
-  if worktree_blocked "$wt" "$branch" "$tip" quick; then return 1; fi
+  local repo_dir="$1" wt="$2" branch="$3" tip="$4" approved="$5" force
+  if worktree_blocked "$wt" "$branch" "$tip" "$approved" quick; then return 1; fi
   force=(); if [ "$NOW_DIRTY" = "crlf" ]; then force=(--force); fi
   if git -C "$repo_dir" worktree remove ${force[@]+"${force[@]}"} "$wt" >/dev/null 2>&1; then return 0; fi
   sleep 2 2>/dev/null || true
   # Two seconds are enough for a new commit, and the first try may have removed a part.
-  if worktree_blocked "$wt" "$branch" "$tip"; then return 2; fi
+  if worktree_blocked "$wt" "$branch" "$tip" "$approved"; then return 2; fi
   force=(); if [ "$NOW_DIRTY" = "crlf" ]; then force=(--force); fi
   if git -C "$repo_dir" worktree remove ${force[@]+"${force[@]}"} "$wt" >/dev/null 2>&1; then return 0; fi
   BLOCK_REASON="locked or permission denied"
@@ -582,8 +587,8 @@ delete_branch() { # repo_dir branch tip -> 0 deleted; 1 kept (BLOCK_REASON says 
   return 2
 }
 
-secret_names() { # stdin: file names, one per line -> those that look like secrets, comma-separated
-  { grep -Ei '(^|/)(\.env[^/]*|secrets[^/]*|[^/]*\.secret\.ya?ml|[^/]*\.(pem|key|ppk|p12|pfx|agekey)|([^/]*_)?(rsa|ed25519|ecdsa)|config\.db)"?$' || true; } | tr '\t\r' '??' | awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $0 }'
+secret_names() { # stdin: file names, one per line -> those that look like secrets or private notes, comma-separated
+  { grep -Ei '(^|/)([^/]*\.env|\.env[^/]*|\.?secrets[^/]*(/.*)?|[^/]*credentials?(\.(json|ya?ml|toml|ini|cfg|conf|txt|csv|xml|db))?|\.(npmrc|pypirc|netrc)|_netrc|CLAUDE\.local\.md|[^/]*\.secret\.ya?ml|[^/]*\.(pem|key|ppk|p12|pfx|agekey)|([^/]*_)?(rsa|ed25519|ecdsa)|config\.db)"?$' || true; } | tr '\t\r' '??' | awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $0 }'
 }
 
 secrets_mark() { # names -> fingerprint part: another set of secret files than the approved one is a changed state
@@ -1405,7 +1410,7 @@ apply_record() { # record line
   case "$kind" in
     worktree)
       local repo_dir; repo_dir="$(repo_dir_for "$repo")"
-      if worktree_blocked "$path" "$branch" "$tip"; then
+      if worktree_blocked "$path" "$branch" "$tip" "$secret_files"; then
         action_marker "$id" refused "$BLOCK_REASON"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
       fi
       if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would remove worktree ${path##*/}"; ACT_OK=$((ACT_OK+1)); return 0; fi
@@ -1416,7 +1421,7 @@ apply_record() { # record line
         fi
         note="$note; rescued as ${rescue}"
       fi
-      local rc=0; remove_worktree "$repo_dir" "$path" "$branch" "$tip" || rc=$?
+      local rc=0; remove_worktree "$repo_dir" "$path" "$branch" "$tip" "$secret_files" || rc=$?
       case "$rc" in
         0) action_marker "$id" removed "worktree ${path##*/}; branch/commits preserved (${note})"; ACT_OK=$((ACT_OK+1)) ;;
         1) action_marker "$id" refused "$BLOCK_REASON"; ACT_REFUSED=$((ACT_REFUSED+1)) ;;
@@ -1539,17 +1544,11 @@ run_prune() {
     case "$(printf '%s' "$rec" | cut -f7)" in remove|repoint) ;; *) continue ;; esac
     case "$kind" in
       worktree)
-        # Ignored files that look like secrets (.env, keys, ...) are exactly what a removal
-        # destroys without a trace: only --apply, with a human's approval, may take them.
-        if [ "$(printf '%s' "$rec" | cut -f16)" = "yes" ]; then
-          note "KEPT worktree ${path##*/} [${branch}]: holds ignored sensitive files (.env, keys, ...); --prune never removes those -- approve it in a decisions file for --apply"
-          ACT_REFUSED=$((ACT_REFUSED+1))
-          continue
-        fi
         # The scan is minutes old by now, so the worktree is looked at again, as --apply does.
+        # No approval here, so no secret file is approved either.
         rc=0
-        if worktree_blocked "$path" "$branch" "$tip"; then rc=1
-        else remove_worktree "$(repo_dir_for "$repo")" "$path" "$branch" "$tip" || rc=$?; fi
+        if worktree_blocked "$path" "$branch" "$tip" ""; then rc=1
+        else remove_worktree "$(repo_dir_for "$repo")" "$path" "$branch" "$tip" "" || rc=$?; fi
         case "$rc" in
           0) note "removed worktree ${path##*/} [${branch}]"; ACT_OK=$((ACT_OK+1)) ;;
           1) note "KEPT worktree ${path##*/} [${branch}]: ${BLOCK_REASON}"; ACT_REFUSED=$((ACT_REFUSED+1)) ;;

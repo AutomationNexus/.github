@@ -232,5 +232,37 @@ class HiddenEditTests(WorkCase):
                              res.stdout + res.stderr)
 
 
+@unittest.skipUnless(layout.BASH and layout.GIT, "requires bash and git")
+class MoreSecretNamesTests(WorkCase):
+    NAMES = ("secrets/token.txt", "credentials.json", "deploy/.git-credentials", "prod.env", ".npmrc", "CLAUDE.local.md")
+
+    def setUp(self) -> None:
+        super().setUp()
+        layout.add_exclude(self.repo, "secrets/", "*credentials*", "*.env", ".npmrc", "CLAUDE.local.md", "lib/")
+
+    def test_each_of_them_is_named_and_stops_prune(self) -> None:
+        wt, plain = self.merged_worktree("noted"), self.merged_worktree("plain")
+        for name in self.NAMES:
+            layout.write(wt / name)
+        layout.write(plain / "lib" / "credentials.py")   # code of an installed package
+        named = next(r[20] for r in self.rows(self.scan()) if r[0] == "wt:Uploadarr:Uploadarr-noted")
+        self.assertEqual(set(self.NAMES), set(named.split(", ")))
+        res = self.prune()
+        self.assertEqual(5, res.returncode, res.stdout + res.stderr)
+        kept = next(line for line in res.stdout.splitlines() if "KEPT worktree Uploadarr-noted" in line)
+        for name in self.NAMES:
+            self.assertTrue((wt / name).is_file())
+            self.assertIn(name, kept)
+        self.assertFalse(plain.exists(), res.stdout)
+
+    def test_one_that_appears_after_the_scan_is_not_covered_by_the_approval(self) -> None:
+        wt = self.merged_worktree("late")
+        late = f'echo x > "{(wt / "prod.env").as_posix()}"'
+        res = self.run_late("find", '*"Uploadarr-late"*"-type l"*', late, *self.approval("wt:Uploadarr:Uploadarr-late"))
+        self.assertTrue((wt / "prod.env").is_file(), res.stdout + res.stderr)
+        self.assertEqual(5, res.returncode, res.stdout + res.stderr)
+        self.assertIn("nobody has approved: prod.env", res.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
