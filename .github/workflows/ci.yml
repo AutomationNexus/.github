@@ -1151,12 +1151,8 @@ jobs:
       - if: always()
         run: docker rm -f "${CI_MOSQUITTO_CONTAINER:-}" 2>/dev/null || true
 
-  # The e2e body, fanned out over the shard matrix. It keeps `needs: [frontend]`
-  # so legacy artifact mode (`spa-build-in-place: false`) still downloads a
-  # completed spa-dist. Dropping that gate needs caller-wrapper permission and
-  # ordering changes (an Actions API wait), so it is deferred to its own
-  # follow-up PR; do not remove the edge here. The aggregate `e2e` job keeps the
-  # check context.
+  # The e2e body, fanned out over the shard matrix. The aggregate `e2e` job keeps
+  # the check context.
   e2e-shard:
     if: inputs.has-e2e && github.event_name == 'pull_request'
     name: e2e-shard

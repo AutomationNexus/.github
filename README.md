@@ -17,6 +17,13 @@ Org-wide GitHub Actions reusable workflows, repo templates, and shared config fo
 
 Tag: `@v1` (stable) tracks the current release for this repo's own reusable workflows and composite actions; consumers may instead pin those to a commit SHA for stricter security.
 
+How a change goes live, and how to take it back:
+
+1. Open a pull request to `master`. A person reviews and merges it.
+2. Write down the commit `v1` is at: `git fetch origin --tags --force && git rev-parse 'v1^{commit}'`.
+3. Move the tag while no promote or release runs: `git tag -f v1 origin/master && git push -f origin refs/tags/v1`. Every repo uses the new version from its next run on.
+4. Way back for all repos at once: `git tag -f v1 <old commit> && git push -f origin refs/tags/v1`.
+
 ### Action pinning
 
 Every third-party action this repo's workflows and composite actions use is pinned to a full
@@ -107,7 +114,6 @@ Every input below defaults to the behaviour that existed before it, unless the t
 Other changes with no input:
 
 - `docker/build-push-action` runs with `DOCKER_BUILD_RECORD_UPLOAD=false`, so it no longer uploads a `*.dockerbuildx` build-record artifact. The build summary still renders.
-- Sharded `e2e` keeps `needs: [frontend]`, so legacy artifact mode (`spa-build-in-place: false`) downloads a completed `spa-dist-<run_id>` exactly as before. Dropping that gate needs caller-wrapper permission and ordering changes (an Actions API wait, which a called workflow cannot authorise itself: every caller grants only `contents`/`pull-requests`), so it is deferred to its own follow-up PR. The check name `ci / e2e` is unchanged, and nothing else in the shared workflow uses `needs: e2e`.
 - Sharded jobs run with `fail-fast: false`, so every shard reports its result; the aggregate jobs (`ci / test`, `ci / e2e`) fail unless every shard succeeded.
 - The `test`, `integration` and `e2e` jobs export `PYTEST_XDIST_AUTO_NUM_WORKERS` from the runner's cgroup CPU quota: `floor(quota/period)`, minimum 1, read from cgroup v2 `cpu.max` with a v1 `cpu.cfs_*` fallback. `pytest -n auto` then matches the pod limit instead of the node's CPUs. Nothing is exported when there is no quota, or when the variable is already set. The step never fails the job.
 - The same jobs then preload `libeatmydata` (input `skip-fsync`, default on) when the runner image has it, which the ARC runner image does. It writes `LD_PRELOAD` to `$GITHUB_ENV` for the rest of the job, so `fsync`/`fdatasync` return at once. Job storage is ephemeral, so nothing durable is lost. On the home runner pool (6-8 ms per fsync), SQLite's commit syncs made Uploadarr's suite 4x slower than on the cloud pool. A job that really needs syncs (for example a durability test) sets `skip-fsync: false`.
