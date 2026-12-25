@@ -42,17 +42,16 @@ they are scaffolded into new repos by `scripts/bootstrap-repo.sh`, not run from 
 
 
 **Runners (org-wide):** every `runner-labels` input defaults to the self-hosted ARC pool
-(`["linux","x64","k3s","ubuntu-latest"]`). Private repos run everything there. **Public
-repos** (`MediaRefinery`, `.github`'s own self-CI, and any repo that registers the same
-exception) run their secret-free CI and Semgrep jobs on GitHub-hosted standard runners
-by passing `["ubuntu-24.04"]` — recorded as the `public-repo-ci-github-hosted` exception
-in `governance/registry.yml`. Release, promote, deploy and any job that mints
-a CI-Bot token stay on ARC in private repos; public repos (where ARC refuses the job)
-run promote and release GitHub-hosted too, and `ci-health.yml` turns red if a private
-repo's privileged job starts off ARC. Label matching requires *all* labels, so a bare
-`runs-on: ubuntu-latest` silently resolves to GitHub's hosted pool (ARC also advertises
-that label, which is why `ubuntu-24.04` is the hosted-only spelling); always use the
-JSON-array form. `release-docker.yml` keeps a separate `publish-runner` input for the
+(`["linux","x64","k3s","ubuntu-latest"]`). **Private repos** run everything there. **Public
+repos** (`MediaRefinery`, `StackHull` and `.github` itself) run everything, promote and release
+included, on GitHub-hosted standard runners, because the ARC runner group does not accept
+public repos. They ask for a pinned version, never `ubuntu-latest`: `.github` and
+`MediaRefinery` pin `["ubuntu-24.04"]`, `StackHull` pins its own version. The rule is recorded
+as the `public-repo-ci-github-hosted` exception in `governance/registry.yml`, and
+`ci-health.yml` turns red if a private repo's privileged job starts off ARC. Label matching
+requires *all* labels, so a bare `runs-on: ubuntu-latest` silently resolves to GitHub's hosted
+pool, although ARC also advertises that label; always use the JSON-array form.
+`release-docker.yml` keeps a separate `publish-runner` input for the
 image build/push job.
 
 **Runtime overrides through the caller's repository variables (`vars`).** `ci.yml`

@@ -28,8 +28,8 @@ do not implement; pack-contract reviews go to `pack-integrator` on this desk.
    a small ARC pool, so **sequence the PRs one at a time** and state the order in the briefs; never
    brief simultaneous PRs across the private repos. A public repo's CI is hosted and does not
    compete for the pool.
-4. **Runner and secret hygiene findings**: a private repo on a hosted label, a bare `ubuntu-latest`,
-   a public repo's secret-bearing job on a hosted label, an app clone far behind `origin/dev`.
+4. **Runner and secret hygiene findings**: a private repo on a hosted label, `ubuntu-latest` in
+   a public repo instead of a pinned version, a public repo's job on the ARC labels, an app clone far behind `origin/dev`.
 
 ## Hard limits
 

@@ -18,7 +18,7 @@ this table is a convenience copy). Owning team `automationnexus-apps`.
 
 | Repo | Visibility | Runners | Branch flow | Notes |
 |---|---|---|---|---|
-| `StackHull` | **public** | GitHub-hosted `ubuntu-24.04` | `dev`/`main` | The product: installs and manages self-hosted apps and defines the pack contract; design-system reference implementation |
+| `StackHull` | **public** | GitHub-hosted, pinned version | `dev`/`main` | The product: installs and manages self-hosted apps and defines the pack contract; design-system reference implementation |
 | `Uploadarr` | private | ARC pools | `dev`/`main` | Ships as a StackHull pack; design-system adopter |
 | `Memberarr` | private | ARC pools | `dev`/`main` | Ships as a StackHull pack; design-system adopter (axe gate re-verification pending) |
 | `MediaRefinery` | **public** | GitHub-hosted `ubuntu-24.04` | `dev`/`main` | Not a pack; registered design-system exception (`mediarefinery-tailwind`) |
@@ -101,7 +101,7 @@ before any push, PR operation, dispatch or merge:
   auto-merge) → `dev` → human-dispatched `promote-dev-to-main.yml` (`bump-type`) → PR → `main` →
   `release.yml`. **Never push `dev` or `main`.** Never hand-edit a version in `pyproject.toml`.
 - Every app calls the org's shared workflows `@v1` (CI, auto-merge, promote, release, docs,
-  Semgrep). The wrappers stay thin; a new CI need is a generic input in `.github`, requested through
+  Semgrep); StackHull only auto-merge and promote (exception `stackhull-own-ci`). The wrappers stay thin; a new CI need is a generic input in `.github`, requested through
   the platform desk.
 - `CLAUDE.md` and `.claude/` are committed on `dev` and stripped from `main`
   (`strip-dev-only-paths: true` plus the repo's `.github/dev-only-paths`).
@@ -228,11 +228,11 @@ guarded-apply operators. Ports, addresses and hostnames for that work stay in th
 
 ### Public versus private runner rules
 
-- **Public repos (StackHull, MediaRefinery):** CI jobs run on GitHub-hosted runners with the label
-  **`ubuntu-24.04`**. Do not use a bare `ubuntu-latest`: the ARC pools advertise it too, so it does
-  not pin the hosted pool. Only **secret-free** jobs go hosted. Anything that mints the CI-Bot token
-  (`auto-revert`), and any release, promote or deploy job, stays on ARC. (StackHull's own
-  `release.yml` is repo-local and hosted.)
+- **Public repos (StackHull, MediaRefinery):** every job, promote and release included, runs on
+  GitHub-hosted runners with a **pinned version**, never `ubuntu-latest`: the ARC pools advertise
+  that label too, so it does not pin the hosted pool. MediaRefinery pins `ubuntu-24.04`; StackHull
+  pins its own version, and a leftover `ubuntu-latest` there is to be replaced, not copied. The ARC
+  runner group refuses public repos, so a job there that asks for the ARC labels never starts.
 - **Private repos (Uploadarr, Memberarr):** ARC pools only. A hosted label on a private repo is a
   finding (a bare `ubuntu-latest` silently lands on a hosted runner).
 - **Verify with `runner_name`** in the job records of a real run
