@@ -57,7 +57,8 @@ Steps, always in this order:
    ```
 
 7. **Apply** — `bash platform/.github/scripts/clean-workspace.sh --apply --decisions
-   "$TMP/decisions.tsv" --report "$TMP/apply.tsv"`. Exit 4 means the state changed since
+   "$TMP/decisions.tsv" --report "$TMP/apply.tsv"`. It re-validates freshness and per-item
+   fingerprints before removing anything. Exit 4 means the state changed since
    the scan: discard the decisions file and restart at step 2. Exit 5 means an action was
    refused or failed: report the exact failures and stop — never retry with force and
    never edit the decisions file to route around a refusal.
@@ -66,6 +67,8 @@ Steps, always in this order:
    a `git status` summary, and the human's options (normal PR, stash, explicit abandon).
    This command never stashes, resets, cleans, or discards.
 
+The legacy `--prune` (merged-only) path still works; it is also human-confirmed.
+
 Why this exists: the harness auto-removes an isolation worktree only when it is unchanged,
 so any worktree that did real work leaks after its PR merges; sibling worktrees, artifact
 and session-scratch directories, and dead worktree remnants accumulate the same way, and a
@@ -73,4 +76,5 @@ clone can be left parked on an outdated branch. Stale local state is a collision
 hazard — another session can misread it as active work — so run this after multi-agent
 sweeps. Each repo's own `CLAUDE.md`/agents decide what in that repo is stale (one consult
 per repo), and only an exact human-approved list is ever removed. `/org-status` surfaces
-the same leftovers read-only; `/clean-workspace` is the only path that removes them.
+the same leftovers read-only; apart from a session removing the worktree it made itself,
+`/clean-workspace` is the only path that removes them.

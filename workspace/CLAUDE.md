@@ -287,19 +287,10 @@ artifact directory, or scratch folder. Apart from the worktree you made in
 this session (see above), `/clean-workspace` (human-confirmed; platform-desk command,
 `platform-engineer`) is the only path that removes leftovers:
 
-- `scripts/clean-workspace.sh --check` (read-only) inventories clones, registered
-  worktrees, parked checkouts, stray worktree dirs, and orphan directories, classifying
-  each as merged / active / pending / stale / keep-dirty / orphan.
-- One read-only consult per repo with leftovers reads that repo's own `CLAUDE.md` +
-  `.claude/agents/*` and live git/`gh` state; its evidence refines the classification but
-  never overrides safety.
-- The human approves the **exact** item list (with per-item consequences); the approved
-  list is written to a `scan_id`-stamped decisions file, and `--apply` re-validates
-  freshness and per-item fingerprints before removing anything.
-- Uncommitted work is never removed — it is reported and kept. `--verify` confirms the
-  base. Exit 4 (state moved since scan) restarts at scan; exit 5 (refused/failed) is
+- It scans, consults each repo read-only, and removes only the **exact** item list a human
+  approved; the steps are in the command's own file.
+- Uncommitted work is never removed — it is reported and kept. A refused or failed removal is
   reported, never force-retried.
-- The legacy `--prune` (merged-only) path still works; it is also human-confirmed.
 
 Repository agents must not run ad-hoc cleanup of another session's state
 (`git worktree remove`, `git clean`, `rm -rf`, force checkout) — escalate to a session opened
@@ -415,22 +406,16 @@ super-repo engineer. Every non-trivial request follows this lifecycle:
    "Concurrent-agent protocol" above and the "Emergency / doubt checklist"
    below. A `cancelled` run is ambiguous until you check for a resulting
    PR/tag; don't assume it did nothing.
-3. **Build the dependency graph.** Shared-workflow/canonical `.github`
-   changes land first; consumers follow; workspace/template propagation
-   (`sync-workspace.sh`/`sync-shared-claude.sh`) only
-   happens after the canonical change merges.
-4. **Delegate bounded work.** Every org-agent assignment names scope, inputs,
-   allowed actions, output format, dependencies, and completion criteria. No
-   agent expands its own scope or performs an outward-facing action that was
-   delegated only as research — see "Unified authority" below.
-5. **Produce repo handoffs.** Repo-tier agents are location-bound and cannot
-   be spawned from the root — `/dispatch` emits a handoff brief per affected
-   repo instead (see "Handoff packet" below).
-6. **Collect handbacks.** Require each repo session to return the handback
-   packet (see below) before treating that repo's slice as done.
-7. **Close out from live evidence.** Re-check PR/check/release state before
-   declaring the cross-repo task complete; record unresolved blockers and
-   `permission-limited` checks explicitly rather than omitting them.
+
+**Delegate bounded work.** Every org-agent assignment names scope, inputs,
+allowed actions, output format, dependencies, and completion criteria. No
+agent expands its own scope or performs an outward-facing action that was
+delegated only as research — see "Unified authority" below.
+
+Work that touches more than one repo goes on with steps 3 to 7 (dependency graph,
+delegation, handoffs, handbacks, close-out). They are in the workspace root's
+`.claude/commands/dispatch.md`: `/dispatch` loads them; without that command, read the
+file before you plan or hand off.
 
 For small mechanical cross-repo edits, the root session may edit files and
 open PRs directly instead of producing a full handoff — allowed, but follow
@@ -466,7 +451,7 @@ Every repo session working from a handoff brief returns:
   required.
 
 The org root reconciles handbacks against the dependency graph from step 3
-before marking the cross-repo task complete.
+(`/dispatch`) before marking the cross-repo task complete.
 
 ### Agent result envelope
 
