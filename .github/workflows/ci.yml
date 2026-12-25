@@ -163,9 +163,20 @@ on:
         default: false
         type: boolean
       has-shellcheck:
+        description: "Run shellcheck over the tracked .sh files and print its findings. Which of them fail the check: shellcheck-severity"
         required: false
         default: false
         type: boolean
+      shellcheck-severity:
+        description: "Lowest shellcheck severity that fails the check: error, warning, info or style. none (default) only prints the findings"
+        required: false
+        default: "none"
+        type: string
+      shellcheck-exclude:
+        description: "Space-separated paths or globs that shellcheck leaves out, e.g. 'legacy/ vendor/*.sh'. Record why next to the input in the caller"
+        required: false
+        default: ""
+        type: string
       # ── Commands / paths ────────────────────────────────────────────────────
       spa-artifact-path:
         description: "Path where the frontend build is written (used for artifact upload/download)"
@@ -809,10 +820,28 @@ jobs:
           python -m pyright
       - if: inputs.has-yaml-lint
         run: yamllint .
-      - if: inputs.has-shellcheck
+      - name: Shell scripts (shellcheck)
+        if: inputs.has-shellcheck
+        env:
+          SEVERITY: ${{ inputs.shellcheck-severity }}
+          EXCLUDE: ${{ inputs.shellcheck-exclude }}
         run: |
-          files=$(git ls-files '*.sh')
-          [ -n "$files" ] && shellcheck $files || echo "No .sh files."
+          case "$SEVERITY" in
+            none|error|warning|info|style) ;;
+            *) echo "::error title=shellcheck-severity::must be none, error, warning, info or style (got '$SEVERITY')."; exit 1 ;;
+          esac
+          set -f  # split the space-separated input on whitespace, never expand a glob
+          paths=('*.sh')
+          for p in $EXCLUDE; do paths+=(":(exclude)$p"); done
+          mapfile -d '' -t files < <(git ls-files -z -- "${paths[@]}")
+          if [ "${#files[@]}" -eq 0 ]; then echo "No .sh files."; exit 0; fi
+          # All findings go to the log; only those from the chosen severity up fail the check.
+          shellcheck -- "${files[@]}" || true
+          if [ "$SEVERITY" = none ]; then exit 0; fi
+          if ! shellcheck --severity="$SEVERITY" -- "${files[@]}" > /dev/null; then
+            echo "::error title=shellcheck::There are findings of severity '$SEVERITY' or higher; see the list above."
+            exit 1
+          fi
       - name: Operator env gates
         run: |
           if [ -f tools/check-operator-env-gates.sh ]; then
