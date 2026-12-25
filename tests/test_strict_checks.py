@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 from workflow_script import TOOLS, WORKFLOWS, WorkflowScriptCase, load, step
 
@@ -152,16 +155,22 @@ class SecretScan(WorkflowScriptCase):
 
     def setUp(self) -> None:
         super().setUp()
-        self.repo = self.tmp / "repo"
-        self.repo.mkdir()
+        self.new_repo()
+        self.shim("curl", "exit 0")
+        self.shim("sha256sum", "exit ${BAD_SUM:-0}")
+        self.gitleaks('echo "ran $*"; exit ${LEAKS:-0}')
+
+    def gitleaks(self, body: str) -> None:
+        """The program that the step "unpacks"."""
+        self.shim("unpacked", body)
+        self.shim("tar", f'cp "{(self.shims / "unpacked").as_posix()}" "$4/gitleaks"')
+
+    def new_repo(self) -> None:
+        self.repo = Path(tempfile.mkdtemp(dir=self.tmp))
         self.git("init", "-q")
         self.git("commit", "-q", "--allow-empty", "-m", "base")
         self.git("update-ref", "refs/remotes/origin/dev", "HEAD")
         self.git("commit", "-q", "--allow-empty", "-m", "new")
-        self.shim("curl", "exit 0")
-        self.shim("sha256sum", "exit ${BAD_SUM:-0}")
-        # "Unpacks" a gitleaks that notes its arguments and ends as LEAKS says.
-        self.shim("tar", 'printf \'#!/bin/bash\\necho "ran $*"\\nexit ${LEAKS:-0}\\n\' > "$4/gitleaks"; chmod +x "$4/gitleaks"')
 
     def git(self, *args: str) -> str:
         run = subprocess.run(["git", *args], cwd=self.repo, env=self.env, check=True, capture_output=True, text=True)
@@ -181,7 +190,7 @@ class SecretScan(WorkflowScriptCase):
         code, log = self.scan()
         self.assertEqual(code, 0, log)
         self.assertIn("Commits to search: 1", log)
-        self.assertIn(f"--log-opts=origin/dev..{self.git('rev-parse', 'HEAD')}", log)
+        self.assertRegex(log, rf"--log-opts=\S+ origin/dev\.\.{self.git('rev-parse', 'HEAD')} ")
         self.assertIn("--redact", log)
 
     def test_a_finding_a_wrong_checksum_and_an_unknown_base_fail(self) -> None:
@@ -189,6 +198,60 @@ class SecretScan(WorkflowScriptCase):
             code, log = self.scan(base, **env)
             self.assertNotEqual(code, 0, log)
             self.assertEqual("ran" in log, "LEAKS" in env, log)
+
+    def test_a_git_that_refuses_the_options_fails(self) -> None:
+        # gitleaks itself ends green then.
+        real = Path(shutil.which("git")).as_posix()
+        self.shim("git", f'case "$*" in *--diff-merges*) echo "unknown option" >&2; exit 129;; esac\nexec "{real}" "$@"')
+        code, log = self.scan()
+        self.assertEqual(code, 129, log)
+        self.assertNotIn("ran", log)
+
+    def merge(self, resolved: str | None) -> None:
+        """Merge dev into the branch: with a conflict resolved to this text, or without one."""
+        file = self.repo / "a.txt"
+        rule = '[[rules]]\nid = "marker"\nregex = "MARKER[0-9]+"\n'
+        (self.repo / ".gitleaks.toml").write_text(rule, encoding="utf-8")
+        file.write_text("base\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "start")
+        self.git("checkout", "-q", "-b", "work")
+        (file if resolved else self.repo / "b.txt").write_text("work\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "work")
+        self.git("checkout", "-q", "-b", "trunk", "HEAD~1")
+        file.write_text("trunk\n", encoding="utf-8")
+        self.git("commit", "-q", "-a", "-m", "trunk")
+        self.git("update-ref", "refs/remotes/origin/dev", "HEAD")
+        self.git("checkout", "-q", "work")
+        if resolved is None:
+            self.git("merge", "-q", "--no-edit", "trunk")
+            return
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.git("merge", "-q", "trunk")
+        file.write_text(resolved, encoding="utf-8")
+        self.git("commit", "-q", "-a", "-m", "merge")
+
+    def check_merges(self) -> None:
+        for resolved, expected in ((None, 0), ("both\n", 0), ("MARKER1\n", 1)):
+            with self.subTest(resolved=resolved):
+                self.new_repo()
+                self.merge(resolved)
+                code, log = self.scan()
+                self.assertEqual(code, expected, log)
+
+    def test_a_secret_typed_in_a_merge_is_found(self) -> None:
+        # Reads the commits as gitleaks does, and like it ends green when git fails.
+        self.gitleaks(
+            'for a in "$@"; do case "$a" in --log-opts=*) opts=${a#*=};; esac; done\n'
+            "if git log -p -U0 $opts | grep '^+.*MARKER'; then exit 1; fi"
+        )
+        self.check_merges()
+
+    @unittest.skipUnless(shutil.which("gitleaks"), "needs gitleaks")
+    def test_the_real_gitleaks_finds_it_too(self) -> None:
+        self.gitleaks(f'exec "{Path(shutil.which("gitleaks")).as_posix()}" "$@"')
+        self.check_merges()
 
 
 @unittest.skipUnless(TOOLS, "needs bash, git and jq")

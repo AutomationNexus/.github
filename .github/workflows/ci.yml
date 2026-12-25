@@ -797,15 +797,18 @@ jobs:
           GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
         run: |
           range="origin/${BASE_REF}..${HEAD_SHA}"
-          # gitleaks ends green on a range git cannot read, so ask git first.
+          # gitleaks ends green when git fails, so run the same git commands first.
           count=$(git rev-list --count "$range" --)
           echo "Commits to search: $count"
+          # Without this option git shows no diff for a merge, and a secret typed
+          # while resolving a conflict would be missed. Needs git 2.35 or newer.
+          git log -p -U0 --diff-merges=remerge "$range" > /dev/null
           curl -sSfL --retry 3 -o "$RUNNER_TEMP/gitleaks.tgz" \
             "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
           echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
           # It finds the caller's .gitleaks.toml and .gitleaksignore by itself.
-          "$RUNNER_TEMP/gitleaks" git --no-banner --no-color --redact --verbose --log-opts="$range" .
+          "$RUNNER_TEMP/gitleaks" git --no-banner --no-color --redact --verbose --log-opts="--diff-merges=remerge $range" .
       - name: Main must be clean of dev-only tooling
         if: github.base_ref == 'main'
         run: |
