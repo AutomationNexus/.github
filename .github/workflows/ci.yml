@@ -647,6 +647,17 @@ jobs:
             core.warning(`Unauthorised direct push by ${context.actor} — will revert to ${before}`);
             core.setOutput("revert", "true");
             core.setOutput("before", before);
+            // After two quick direct pushes the branch goes back to the first of them. Asked
+            // here and not after the reset: the reset is a push too, and the run it starts
+            // can cancel this one.
+            let beforeFromPr = "unknown";
+            try {
+              const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({ owner, repo, commit_sha: before });
+              beforeFromPr = prs.some(pr => pr.merged_at) ? "yes" : "no";
+            } catch (e) {
+              core.warning(`No answer about ${before}: ${e.message}`);
+            }
+            core.setOutput("before-from-pr", beforeFromPr);
 
       - name: Mint CI-Bot token
         if: steps.check.outputs.revert == 'true'
@@ -665,6 +676,7 @@ jobs:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           REPO_ID: ${{ github.event.repository.node_id }}
           BEFORE: ${{ steps.check.outputs.before }}
+          BEFORE_FROM_PR: ${{ steps.check.outputs.before-from-pr }}
           BRANCH: ${{ github.ref_name }}
           ACTOR: ${{ github.actor }}
         run: |
@@ -685,6 +697,13 @@ jobs:
             exit 1
           fi
           echo "Branch ${BRANCH} reset to ${BEFORE}."
+          case "${BEFORE_FROM_PR}" in
+            yes) exit 0 ;;
+            no) why="did not come from a merged pull request either" ;;
+            *) why="could not be checked, GitHub gave no answer" ;;
+          esac
+          echo "::error::The direct push by ${ACTOR} was taken back, but ${BRANCH} is now at ${BEFORE}, and that commit ${why}. Nothing more is reset automatically: look at that commit; if nobody reviewed it, revert it by hand with a pull request."
+          exit 1
 
   # ═══════════════════════════════════════════════════════════════════════════
   # CHECKS — only on pull_request events (avoids duplicate runs on push-to-dev)

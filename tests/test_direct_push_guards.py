@@ -17,7 +17,8 @@ CHECKS = {
     "Check if push is authorised": ("auto-revert", "dev"),
 }
 # `pulls`: number -> pull request; `linked`: commit -> pull requests, known after `linkedAfter`
-# waits; `broken`: every question is answered with a server error for so many waits.
+# waits; `broken`: every question is answered with a server error for so many waits;
+# `silent`: commits about which there is never an answer.
 FALSE_GITHUB = """(() => {
   const w = JSON.parse(process.env.WORLD);
   const answer = (data) => {
@@ -31,6 +32,7 @@ FALSE_GITHUB = """(() => {
       return answer(pr);
     } },
     repos: { async listPullRequestsAssociatedWithCommit({ commit_sha }) {
+      if ((w.silent || []).includes(commit_sha)) throw Object.assign(new Error("HTTP 502"), { status: 502 });
       return answer(result.waits.length < (w.linkedAfter || 0) ? [] : (w.linked || {})[commit_sha] || []);
     } },
   } };
@@ -66,7 +68,7 @@ class AuthorisedPushTests(unittest.TestCase):
     def assert_refused(self, name: str, result: dict) -> None:
         self.assertIsNone(result["threw"])
         if name.startswith("Check"):
-            self.assertEqual(result["outputs"], {"revert": "true", "before": "old"})
+            self.assertEqual(result["outputs"], {"revert": "true", "before": "old", "before-from-pr": "no"})
         else:
             self.assertEqual(len(result["failed"]), 1)
 
@@ -109,6 +111,19 @@ class AuthorisedPushTests(unittest.TestCase):
                 result = self.check(name, "feat: something", broken=99)
                 self.assertEqual((result["threw"], result["outputs"]), ("HTTP 502", {}))
                 self.assertEqual(result["waits"], [5000] * 4)
+
+    def test_revert_says_if_the_commit_before_came_from_a_pull_request(self) -> None:
+        name = "Check if push is authorised"
+        for case, (answer, world) in {
+            "merged": ("yes", {"linked": {"old": [pull("dev")]}}),
+            "direct push": ("no", {}),
+            "pull request still open": ("no", {"linked": {"old": [pull("dev", None)]}}),
+            "no answer": ("unknown", {"silent": ["old"]}),
+        }.items():
+            with self.subTest(case=case):
+                result = self.check(name, "feat: something", **world)
+                self.assertEqual((result["failed"], result["threw"]), ([], None))
+                self.assertEqual(result["outputs"], {"revert": "true", "before": "old", "before-from-pr": answer})
 
     def test_goes_on_after_a_short_server_error(self) -> None:
         for name, (_, branch) in CHECKS.items():
@@ -154,21 +169,27 @@ else:
 
 @unittest.skipUnless(TOOLS, "bash, git and jq are required")
 class ForceResetTests(WorkflowScriptCase):
-    def reset(self, head: str = "pushed", trouble: str = "") -> tuple[int, str, str]:
+    def reset(self, head: str = "pushed", trouble: str = "", before_from_pr: str = "yes") -> tuple[int, str, str]:
         """Exit code, log, and the commit the branch is at afterwards."""
         (self.tmp / "head").write_text(head, encoding="utf-8")
         (self.tmp / "false_gh.py").write_text(FALSE_GH, encoding="utf-8")
         self.shim("gh", f'exec python3 "{(self.tmp / "false_gh.py").as_posix()}" "$@"')
+        values = {
+            "steps.token.outputs.token": "token",
+            "steps.check.outputs.before": "old",
+            "steps.check.outputs.before-from-pr": before_from_pr,
+            "github.event.repository.node_id": "R_1",
+            "github.ref_name": "dev",
+            "github.actor": "person",
+        }
+        item = step("ci.yml", "auto-revert", "Force-reset branch to pre-push SHA")
         rc, _, log = self.run_script(
-            step("ci.yml", "auto-revert", "Force-reset branch to pre-push SHA")["run"],
+            item["run"],
             self.tmp,
             GITHUB_REPOSITORY="o/r",
             GITHUB_SHA="pushed",
-            REPO_ID="R_1",
-            BEFORE="old",
-            BRANCH="dev",
-            ACTOR="person",
             TROUBLE=trouble,
+            **{k: values[v.strip("${ }")] for k, v in item["env"].items()},
         )
         return rc, log, (self.tmp / "head").read_text(encoding="utf-8")
 
@@ -181,6 +202,17 @@ class ForceResetTests(WorkflowScriptCase):
     def test_resets_a_branch_that_is_still_at_the_push(self) -> None:
         rc, log, after = self.reset()
         self.assertEqual((rc, after), (0, "old"), log)
+
+    def test_red_when_the_branch_goes_back_to_an_unreviewed_commit(self) -> None:
+        for answer, why in {
+            "no": "did not come from a merged pull request either",
+            "unknown": "could not be checked",
+            "": "could not be checked",
+        }.items():
+            with self.subTest(answer=answer):
+                rc, log, after = self.reset(before_from_pr=answer)
+                self.assertEqual((rc, after), (1, "old"), log)
+                self.assertIn(f"dev is now at old, and that commit {why}", log)
 
     def test_keeps_a_merge_that_came_before_the_reset(self) -> None:
         self.assert_not_reset(self.reset(head="later-merge"), "later-merge")
