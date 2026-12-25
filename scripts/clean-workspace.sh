@@ -390,7 +390,7 @@ marker() {
 }
 
 # emit: item_id kind repo suggested path state action branch tip age on_remote
-#       pr_state pr_number dirty ignored sensitive size mtime fingerprint note
+#       pr_state pr_number dirty ignored sensitive size mtime fingerprint note [secret_files]
 emit() {
   local line fp
   local id="$1" kind="$2" repo="$3" sugg="$4" path="$5" state="$6" action="$7"
@@ -399,7 +399,7 @@ emit() {
   local size="${17}" mtime="${18}"
   fp="${19}"
   local note="${20}"
-  line="${id}${TAB}${kind}${TAB}${repo}${TAB}${sugg}${TAB}${path}${TAB}${state}${TAB}${action}${TAB}${branch}${TAB}${tip}${TAB}${age}${TAB}${on_remote}${TAB}${pr_state}${TAB}${pr_number}${TAB}${dirty}${TAB}${ignored}${TAB}${sensitive}${TAB}${size}${TAB}${mtime}${TAB}${fp}${TAB}${note}"
+  line="${id}${TAB}${kind}${TAB}${repo}${TAB}${sugg}${TAB}${path}${TAB}${state}${TAB}${action}${TAB}${branch}${TAB}${tip}${TAB}${age}${TAB}${on_remote}${TAB}${pr_state}${TAB}${pr_number}${TAB}${dirty}${TAB}${ignored}${TAB}${sensitive}${TAB}${size}${TAB}${mtime}${TAB}${fp}${TAB}${note}${TAB}${21:-}"
   printf '%s\n' "$line" >> "$ITEMS_FILE"
   case "$action" in
     remove|repoint) REMOVE_N=$((REMOVE_N + 1)) ;;
@@ -495,16 +495,34 @@ worktree_blocker() { # path -> why this worktree must not be removed right now; 
   return 0
 }
 
-ignored_info() { # path -> "count sensitive"
-  local p="$1" list n=0 sens="no"
-  list="$(git -C "$p" ls-files --others --ignored --exclude-standard 2>/dev/null || true)"
+secret_names() { # stdin: file names, one per line -> those that look like secrets, comma-separated
+  { grep -Ei '(^|/)(\.env[^/]*|secrets[^/]*|[^/]*\.secret\.ya?ml|[^/]*\.(pem|key|ppk|p12|pfx|agekey)|([^/]*_)?(rsa|ed25519|ecdsa)|config\.db)"?$' || true; } | tr '\t\r' '??' | awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $0 }'
+}
+
+secrets_mark() { # names -> fingerprint part: another set of secret files than the approved one is a changed state
+  [ -z "$1" ] || printf '|secrets=%s' "$(printf '%s' "$1" | cksum | cut -d ' ' -f1)"
+}
+
+folder_secrets() { # leftover file or folder without git -> names of the files in it that look like secrets
+  local list
+  if [ ! -d "$1" ]; then printf '%s\n' "${1##*/}" | secret_names; return 0; fi
+  list="$(find "$1" -mindepth 1 ! -type d -printf '%P\n' 2>/dev/null)" || printf '(a part of it cannot be searched) '
+  printf '%s\n' "$list" | secret_names
+}
+
+ignored_info() { # path -> "count sensitive names": names of the ignored files that look like secrets
+  # Names only: the files are never opened. quotePath=false, or git would print a name with a
+  # non-ASCII letter in quotes and escapes.
+  local p="$1" list n=0 sens="no" names=""
+  list="$(git -C "$p" -c core.quotePath=false ls-files --others --ignored --exclude-standard 2>/dev/null)" || {
+    printf '0 yes (the ignored files cannot be listed)'; return 0
+  }
   if [ -n "$list" ]; then
     n="$(printf '%s\n' "$list" | wc -l | tr -d ' ')"
-    if printf '%s\n' "$list" | grep -Eq '(^|/)(\.env[^/]*|secrets[^/]*|[^/]*\.pem|[^/]*\.key|master\.key|config\.db)$'; then
-      sens="yes"
-    fi
+    names="$(printf '%s\n' "$list" | secret_names)"
+    if [ -n "$names" ]; then sens="yes"; fi
   fi
-  printf '%s %s' "$n" "$sens"
+  printf '%s %s %s' "$n" "$sens" "$names"
 }
 
 commit_age_days() { # git-dir-or-ref, ref
@@ -695,7 +713,7 @@ suggested_repo() {
 # ---------- scan ----------
 scan_worktree() { # repo primary_path wt_path head branch detached locked prunable
   local repo="$1" primary="$2" wt="$3" head="$4" branch="$5" detached="$6" locked="$7"
-  local npath rel rn state action age dirty ign ign_n ign_sens sz mt name suffix tip
+  local npath rel rn state action age dirty ign ign_n ign_sens ign_files sz mt name suffix tip
   npath="$(norm_path "$wt")"
   rn="$(basename "$repo")"
   is_within "$ROOT" "$npath" || {
@@ -709,7 +727,7 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked prunab
   tip="$head"
   age="$(commit_age_days "$wt" "$tip")"
   dirty="$(dirty_state "$wt")"
-  read -r ign_n ign_sens <<< "$(ignored_info "$wt")"
+  read -r ign_n ign_sens ign_files <<< "$(ignored_info "$wt")"
   local remote pr_state pr_num pr_line
   remote="$(on_remote "$repo" "$tip")"
   pr_state=""; pr_num=""
@@ -719,11 +737,12 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked prunab
   fi
 
   local fp="exists|${branch}|${tip}|${dirty}"
+  fp="${fp}$(secrets_mark "$ign_files")"
   if [ "$dirty" = "dirty" ]; then
     state="keep-dirty"; action="keep"
     emit "wt:${rn}:${name}" worktree "$rn" "$rn" "$npath" "$state" "$action" "$branch" "$tip" \
       "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "$fp" \
-      "uncommitted changes inside (${ign_n} ignored${ign_sens:+, sensitive ignored=${ign_sens}})"
+      "uncommitted changes inside (${ign_n} ignored${ign_sens:+, sensitive ignored=${ign_sens}})" "$ign_files"
     return 0
   fi
   local busy; busy="$(worktree_busy "$wt")"
@@ -731,7 +750,7 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked prunab
   if [ -n "$busy" ]; then
     emit "wt:${rn}:${name}" worktree "$rn" "$rn" "$npath" active keep "$branch" "$tip" \
       "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "$fp" \
-      "may be in use, kept: ${busy}"
+      "may be in use, kept: ${busy}" "$ign_files"
     return 0
   fi
   # Removing a worktree removes everything inside it, and git does not look at IGNORED content
@@ -742,14 +761,14 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked prunab
   if [ "${nested:-0}" -gt 0 ]; then
     emit "wt:${rn}:${name}" worktree "$rn" "$rn" "$npath" protected keep "$branch" "$tip" \
       "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "${fp}|nested=${nested}" \
-      "contains ${nested} nested git checkout(s)/worktree(s) (ignored content that git does not count as changes); removing it would delete them, so it is reported only -- remove or move the nested ones first"
+      "contains ${nested} nested git checkout(s)/worktree(s) (ignored content that git does not count as changes); removing it would delete them, so it is reported only -- remove or move the nested ones first" "$ign_files"
     return 0
   fi
   local links; links="$(folder_links "$wt")"
   if [ -n "$links" ]; then
     emit "wt:${rn}:${name}" worktree "$rn" "$rn" "$npath" protected keep "$branch" "$tip" \
       "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "${fp}|links" \
-      "holds a link to a folder: ${links}; removing the worktree could empty the folder behind it -- remove only the link by hand (Windows: rmdir without /S), then scan again"
+      "holds a link to a folder: ${links}; removing the worktree could empty the folder behind it -- remove only the link by hand (Windows: rmdir without /S), then scan again" "$ign_files"
     return 0
   fi
   if [ "$branch" = "DETACHED" ]; then
@@ -783,7 +802,7 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked prunab
   [ "$branch" = "DETACHED" ] && wnote="worktree removal only; unique commits are preserved on a rescue branch"
   emit "wt:${rn}:${name}" worktree "$rn" "$rn" "$npath" "$state" "$action" "$branch" "$tip" \
     "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "$fp" \
-    "$wnote"
+    "$wnote" "$ign_files"
 }
 
 scan_repo() { # repo path
@@ -951,7 +970,7 @@ scan_link_entry() { # id repo path: a symlink/junction met while looking for lef
 }
 
 scan_stray_dirs() { # repo path: unregistered dirs under <repo>/.claude/worktrees/
-  local repo="$1" rn p npath name sz mt nested lnk wtbase
+  local repo="$1" rn p npath name sz mt nested lnk wtbase secrets sens
   rn="$(basename "$repo")"
   # A link on the way in (<repo>/.claude, <repo>/.claude/worktrees) or as an entry is only a
   # link: norm_path resolves it, so a "remnant" recorded from it would be its TARGET -- any
@@ -993,15 +1012,17 @@ scan_stray_dirs() { # repo path: unregistered dirs under <repo>/.claude/worktree
       continue
     fi
     sz="$(du -sk "$p" 2>/dev/null | cut -f1 || echo 0)"
+    secrets="$(folder_secrets "$p")"; sens="no"
+    if [ -n "$secrets" ]; then sens="yes"; fi
     emit "sw:${rn}:.claude/worktrees/${name}" stray "$rn" "$rn" "$npath" stray approve \
-      "" "" "?" "no" "" "" "orphan-worktree" "0" "no" "$sz" "$mt" "exists|${sz}|${mt}" \
-      "unregistered worktree remnant under .claude/worktrees/"
+      "" "" "?" "no" "" "" "orphan-worktree" "0" "$sens" "$sz" "$mt" "exists|${sz}|${mt}$(secrets_mark "$secrets")" \
+      "unregistered worktree remnant under .claude/worktrees/" "$secrets"
   done
   return 0
 }
 
 scan_orphan_entry() { # path id-name in_worktrees(0|1): classify one leftover entry
-  local p="$1" idname="$2" in_wt="$3" npath sugg mt kind sz files note gits
+  local p="$1" idname="$2" in_wt="$3" npath sugg mt kind sz files note gits secrets sens="no"
   npath="$(norm_path "$p")"
   if registered_path "$npath"; then return 0; fi   # registered worktree (handled per repo)
   sugg="$(suggested_repo "$(basename "$p")")"
@@ -1044,9 +1065,11 @@ scan_orphan_entry() { # path id-name in_worktrees(0|1): classify one leftover en
   fi
   note="no live git metadata"
   if [ "${files:-0}" -eq 0 ]; then note="empty directory remnant"; fi
+  secrets="$(folder_secrets "$p")"
+  if [ -n "$secrets" ]; then sens="yes"; fi
   emit "od:${idname}" orphan "$sugg" "$sugg" "$npath" orphan approve \
-    "" "" "?" "no" "" "" "$kind" "0" "no" "${sz:-0}" "$mt" "exists|${sz:-0}|${mt}" \
-    "$note"
+    "" "" "?" "no" "" "" "$kind" "0" "$sens" "${sz:-0}" "$mt" "exists|${sz:-0}|${mt}$(secrets_mark "$secrets")" \
+    "$note" "$secrets"
   return 0
 }
 
@@ -1267,9 +1290,9 @@ safe_remove_path() { # path -> rm -rf, or mv to trash
 }
 
 apply_record() { # record line
-  local id kind repo sugg path state action branch tip age remote pr_state pr_num dirty ign sens sz mt fp note
+  local id kind repo sugg path state action branch tip age remote pr_state pr_num dirty ign sens sz mt fp note secret_files
   local rec_us; rec_us="$(printf '%s' "$1" | tr '\t' '\037')"
-  IFS="$US" read -r id kind repo sugg path state action branch tip age remote pr_state pr_num dirty ign sens sz mt fp note <<< "$rec_us"
+  IFS="$US" read -r id kind repo sugg path state action branch tip age remote pr_state pr_num dirty ign sens sz mt fp note secret_files <<< "$rec_us"
 
   case "$kind" in
     worktree)

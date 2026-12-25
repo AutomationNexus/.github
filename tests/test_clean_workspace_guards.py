@@ -243,3 +243,81 @@ class BranchNamePrefixTests(GuardCase):
         items = self.items()
         self.assertIn("br:Uploadarr:fix/notes", items)
         self.assertEqual("keep", items["br:Uploadarr:fix/notes"]["action"])
+
+
+@unittest.skipUnless(layout.BASH and layout.GIT, "requires bash and git")
+class IgnoredSecretFilesTests(GuardCase):
+    """Git does not count ignored files as changes, so the person who approves a removal must see
+    which secret files go with it: by name, never by content."""
+
+    ITEM = "wt:Uploadarr:Uploadarr-secret"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.wt = self.merged_worktree("secret")
+        layout.add_exclude(self.repo, ".env", "*.pem", "id_ed25519", "*.log")
+
+    def secret_files(self, out: str) -> str:
+        row = next(line for line in out.splitlines() if line.startswith(f"@@ITEM\t{self.ITEM}\t"))
+        return row.split("\t")[21]
+
+    def test_the_scan_names_the_files_and_never_shows_what_is_in_them(self) -> None:
+        for name in (".env", "backend/server.pem", "\u00fcbung/.env", "id_ed25519"):
+            layout.write(self.wt / name, "do-not-print\n")
+        layout.write(self.wt / "debug.log", "do-not-print\n")
+        res = subprocess.run((layout.BASH, str(CLEAN_SCRIPT), "--root", str(self.ws), "--check",
+                              "--no-fetch", "--no-gh"),
+                             capture_output=True, env=self.env(), check=False)
+        out = res.stdout.decode("utf-8")
+        self.assertEqual({".env", "backend/server.pem", "\u00fcbung/.env", "id_ed25519"},
+                         set(self.secret_files(out).split(", ")))
+        self.assertNotIn("do-not-print", out)
+
+    def test_no_secret_files_is_an_empty_field(self) -> None:
+        layout.write(self.wt / "debug.log")
+        self.assertEqual("", self.secret_files(self.scan().stdout))
+
+    def test_a_secret_file_that_came_after_the_approval_stops_the_removal(self) -> None:
+        scan = self.scan()
+        layout.write(self.wt / ".env")
+        res = self.apply(self.ITEM, scan=scan)
+        self.assertEqual(4, res.returncode, res.stdout + res.stderr)
+        self.assertTrue((self.wt / ".env").is_file())
+
+    def test_the_approval_table_has_the_column(self) -> None:
+        text = " ".join(COMMAND_FILE.read_text(encoding="utf-8").split())
+        self.assertIn("| Class | Ignored secret files | Evidence |", text)
+
+
+@unittest.skipUnless(layout.BASH and layout.GIT, "requires bash and git")
+class LeftoverFolderTests(GuardCase):
+    """Folders without git can be approved for removal too."""
+
+    def test_secret_files_are_named_and_a_new_one_stops_the_removal(self) -> None:
+        orphan, remnant = self.ws / "old-scratch", self.repo / ".claude" / "worktrees" / "gone"
+        for folder in (orphan, remnant):
+            layout.write(folder / "conf" / ".env", "do-not-print\n")
+            layout.write(folder / "readme.txt")
+        layout.write(self.ws / "empty-scratch" / "readme.txt")
+        scan = self.scan()
+        self.assertNotIn("do-not-print", scan.stdout)
+        rows = {row[1]: row for row in (line.split("\t") for line in scan.stdout.splitlines())
+                if row[0] == "@@ITEM"}
+        for item_id in ("od:old-scratch", "sw:Uploadarr:.claude/worktrees/gone"):
+            self.assertEqual(("approve", "yes", "conf/.env"),
+                             (rows[item_id][7], rows[item_id][16], rows[item_id][21]))
+        self.assertEqual(("no", ""), (rows["od:empty-scratch"][16], rows["od:empty-scratch"][21]))
+
+        layout.write(orphan / "conf" / "server.pem")
+        res = self.apply("od:old-scratch", scan=scan)
+        self.assertEqual(4, res.returncode, res.stdout + res.stderr)
+        self.assertTrue((orphan / "conf" / "server.pem").is_file())
+
+    def test_removing_a_folder_leaves_what_is_behind_a_link_in_it(self) -> None:
+        target = layout.write(self.ws / "apps" / "shared-packages" / "keep.txt").parent
+        orphan = layout.write(self.ws / "old-scratch" / "readme.txt").parent
+        self.link(orphan / "packages", target)
+        res = self.apply("od:old-scratch")
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        self.assertFalse(orphan.exists())
+        self.assertTrue((target / "keep.txt").is_file())
