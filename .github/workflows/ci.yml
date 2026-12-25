@@ -860,7 +860,9 @@ jobs:
           set -f  # split the space-separated input on whitespace, never expand a glob
           paths=('*.sh')
           for p in $EXCLUDE; do paths+=(":(exclude)$p"); done
-          mapfile -d '' -t files < <(git ls-files -z -- "${paths[@]}")
+          # A command of its own: `< <(git ...)` would hide an error of git.
+          git ls-files -z -- "${paths[@]}" > "$RUNNER_TEMP/shell-files"
+          mapfile -d '' -t files < "$RUNNER_TEMP/shell-files"
           if [ "${#files[@]}" -eq 0 ]; then echo "No .sh files."; exit 0; fi
           # All findings go to the log; only those from the chosen severity up fail the check.
           shellcheck -- "${files[@]}" || true

@@ -42,7 +42,7 @@ class Shellcheck(WorkflowScriptCase):
             **env,
         }
         script = step("ci.yml", "quick-checks", "Shell scripts (shellcheck)")["run"]
-        code, _, log = self.run_script(script, self.repo, **env)
+        code, _, log = self.run_script(script, self.repo, RUNNER_TEMP=self.tmp.as_posix(), **env)
         return code, log
 
     def test_default_prints_the_findings_and_passes(self) -> None:
@@ -64,6 +64,12 @@ class Shellcheck(WorkflowScriptCase):
         code, log = self.check(files, SEVERITY="error", EXCLUDE="legacy/ other/*.sh")
         self.assertEqual(code, 0, log)
         self.assertNotIn("old.sh", log)
+
+    def test_an_exclude_that_git_refuses_fails(self) -> None:
+        for exclude in ("/legacy/", "../x"):
+            code, log = self.check({"a.sh": "ERR\n"}, SEVERITY="error", EXCLUDE=exclude)
+            self.assertNotEqual(code, 0, log)
+            self.assertNotIn("No .sh files.", log)
 
     def test_no_scripts_passes_and_a_wrong_severity_fails(self) -> None:
         code, log = self.check({"a.txt": "ERR\n"}, SEVERITY="error")
