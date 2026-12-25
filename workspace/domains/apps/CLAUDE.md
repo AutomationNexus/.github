@@ -239,16 +239,19 @@ guarded-apply operators. Ports, addresses and hostnames for that work stay in th
   (`gh api repos/AutomationNexus/<repo>/actions/runs/<id>/jobs --jq '.jobs[] | {name, runner_name}'`),
   not with green checks: a job can pass on the wrong runner.
 
-### The ARC deadlock rule
+### Runner capacity
 
-The private ARC pool is small (the failure was learned on a pool of two runners). Each auto-merge
-run **holds a runner while it waits** for its PR's checks, so two or more PRs open at the same time
-can occupy every runner and starve all org CI, including the checks the waiters wait for. Therefore:
+The private repos of the whole org share 8 runners. An auto-merge run looks at the checks **once**
+and ends; it never holds a runner while it waits, so open PRs cannot block each other. What is left
+is plain capacity:
 
-- **Open PRs one at a time** across the private repos. Do not fan a multi-repo change out as
-  simultaneous PRs: open the next one when the previous has merged or its checks have finished.
-- If CI is stalled with every runner busy on waiters, cancel or re-run the extra auto-merge waiters
-  to free a runner (check first that a cancelled run has not already merged its PR), then continue.
+- Several PRs may be open at the same time. Many runs at once only wait longer in the queue; that
+  is no reason to cancel them.
+- A promote job in a private repo holds one runner for up to an hour while it waits for CI, so do
+  not start many promotes together.
+- Open PRs one after the other only where they change the same files, or where one needs the other
+  merged first. StackHull's protected branches accept only an up-to-date branch, so every merge
+  there makes its other open PRs run again.
 
 ## Where private facts live
 
