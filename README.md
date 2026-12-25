@@ -239,10 +239,10 @@ a different thing entirely, and is intentionally kept **off and unmanaged** org-
 
 ### This repo's own `master` merges
 
-`master` is guarded by the `protect-master` ruleset: PR required, required status checks,
-no direct push / deletion / non-fast-forward. There is **no required-approval rule** — a
-solo-owner org can't self-approve on GitHub, so review is a human responsibility, not a
-ruleset-enforced second sign-off. Policy for `.github`:
+The `protect-master` ruleset covers `master`: changes go through a PR with required status
+checks. It has **no required-approval rule** — a solo-owner org can't self-approve on GitHub —
+so review is a human responsibility, not something the ruleset enforces. On top of the ruleset,
+people, agents and workflows follow this policy for `.github`:
 
 - A human reviews the PR, then merges it manually (`gh pr merge`, or the web UI's **Merge**
   button) once required checks pass. `.github`'s native **Allow auto-merge** setting is off
@@ -251,8 +251,8 @@ ruleset-enforced second sign-off. Policy for `.github`:
 - **No bot auto-merge here.** Consumer repos use `auto-merge.yml` (CI-Bot merges `dev` PRs
   after green); `.github` deliberately does not — it owns every shared workflow and holds
   the CI-Bot key, so a person stays in the loop on every change to it.
-- CI-Bot never approves or merges `.github` PRs, and no agent/session may auto-approve or
-  self-merge them.
+- CI-Bot is not used to approve or merge `.github` PRs, or to push to `master`, and no
+  agent/session may auto-approve or self-merge them.
 
 ## CI/CD flow
 

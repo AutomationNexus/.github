@@ -397,17 +397,8 @@ repositories:
       for the dispatch endpoint to work -- see the new
       board-sync-cross-repo-dispatch exceptions entry below and
       docs/org-project.md's "Fast path (repository_dispatch)" section.
-      IMPORTANT (security-audit finding, unresolved as of this note):
-      because a GitHub App installation token's permissions aren't scoped
-      per call-site, granting the App org-installation-level Contents:write
-      reaching .github means every consumer repo's *existing*
-      ci-bot-app-id/ci-bot-app-private-key secrets -- not just this new
-      composite action's usage of them -- can mint an equivalent
-      .github-scoped Contents:write token from any workflow step in that
-      repo. The grant widens the blast radius of every consumer repo's
-      already-present CI-Bot secret, not just this dispatch mechanism.
-      Confirm .github's branch protection covers this before the grant is
-      made (see board-sync-cross-repo-dispatch exceptions entry below).
+      The grant and what it means for the CI-Bot secrets are described in that
+      exceptions entry.
 
   - repo: StackHull
     class: full
@@ -662,33 +653,21 @@ exceptions:
       hourly cron sweep, never a job failure -- see docs/org-project.md's
       "Fast path (repository_dispatch)" section.
 
-      Blast-radius note: GitHub App installation-token permissions are not
-      scoped per call-site -- they're a property of the App's installation
-      grant. Once the org-installation-level Contents:write grant reaching
-      .github exists, every consumer repo's own pre-existing
-      ci-bot-app-id/ci-bot-app-private-key secrets (already present for that
-      repo's own CI-Bot mints, unrelated to this dispatch mechanism) can
-      mint an equivalent .github-scoped Contents:write token from any
-      workflow step in that repo -- not only via this composite action's
-      code path. Contents:write also permits pushing new branches/refs to
-      .github, not just firing repository_dispatch events. This is an
-      accepted, reviewed tradeoff (the alternative -- a distinct narrower
-      GitHub App per consumer repo -- was judged not worth the operational
-      overhead for a fail-open, best-effort latency optimization), not an
-      oversight, but it means the actual security boundary here is
-      .github's branch protection (protect-master ruleset) plus this
-      exception's review_trigger, not the token's nominal narrow scope.
+      GitHub App permissions belong to the App's installation, not to one call-site,
+      so this grant is wider than the dispatch it is used for. That is an accepted,
+      reviewed tradeoff: a separate narrower App per consumer repo was judged not
+      worth the operational overhead for a best-effort latency optimization. What
+      this exception relies on is a human review of every .github change, careful
+      handling of the CI-Bot credentials in every repo that holds them, and the
+      review_trigger below.
     owner: automationnexus-platform
     review_trigger: >
       a consumer repo's dispatch payload gains fields beyond
       {owner, repo, issue_number|full_sweep}; any repo other than .github
       becomes a repository_dispatch target from this mechanism; the
       org-installation Contents:write grant reaching .github is widened
-      beyond Contents (permission-scope creep on the CI-Bot App's
-      installation, which -- per the blast-radius note above -- affects
-      every consumer repo's existing secret, not just this dispatch path);
-      or .github's protect-master ruleset changes in a way that would let a
-      Contents:write token bypass required review.
+      beyond Contents; the CI-Bot credentials are given to another repo or to a job
+      that does not need them; or a narrower App becomes practical.
 
   - id: uploadarr-colour-themes
     description: >
