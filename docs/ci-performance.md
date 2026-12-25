@@ -57,7 +57,7 @@ runs as before. Coverage gates are enforced on the aggregate job after `coverage
 
 Shard counts and routing are inputs on the shared workflow. The caller's repository variables
 work without a wrapper edit, but not in the same way: for the shard counts the variable wins,
-for the runner labels the input wins. (StackHull has its own `ci.yml` and reads neither.)
+for the frontend and e2e runners the input `frontend-runner-labels` wins. (StackHull has its own `ci.yml` and reads neither.)
 
 | Variable / input | Values | Default |
 |---|---|---|
@@ -105,5 +105,6 @@ Actions`); ARC jobs carry only the labels the workflow asked for, so the old
 `self-hosted` label test misread every ARC job as off-ARC.
 Policy record:
 `governance/registry.yml` exception `public-repo-ci-github-hosted`. The private
-repos are unaffected. A repo variable never moves a job whose wrapper sets the
-runner labels itself.
+repos are unaffected. `CI_FRONTEND_RUNNER_LABELS` does not move a job whose wrapper
+sets `frontend-runner-labels`; it does win over `heavy-runner-labels` and
+`runner-labels`.
