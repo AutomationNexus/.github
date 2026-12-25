@@ -76,8 +76,9 @@ linked from another repo. Each linked PR classifies into at most one stage:
 after the promote: on `main` is not released yet there.
 
 For an **open** issue, open PRs decide first: with several, the furthest stage
-wins. Without an open PR the furthest merged PR decides. If **no** linked PR is
-classifiable:
+wins. Without an open PR the furthest merged PR decides. When the issue was
+**reopened**, its merged PRs do not count any more, also one that is merged after
+that, until the issue is closed again. If **no** linked PR is classifiable:
 
 - an **active linked branch** (via `gh issue develop --checkout` or the issue
   page's "Create a branch" button — a plain `git checkout -b` never populates
@@ -85,7 +86,7 @@ classifiable:
   connection on the issue;
 - a PR that is merged but says nothing about the stage (such as one merged to
   `master` in `.github`) leaves the card as it is, except that an open issue
-  does not stay at **Done**;
+  does not stay at **Done** (not for a reopened issue, see above);
 - otherwise the issue is **Backlog**, also when somebody set another pipeline
   stage by hand.
 
@@ -112,7 +113,7 @@ Dev(3) < Promote Pending(4) < Done(5) < Released(6)`.
 Two things the sync does not see:
 
 - **A revert.** The merged PR still counts, so the card goes on to `On Dev` and
-  `Released`. Open a new issue for the work that is left.
+  `Released`. Reopen the issue, or open a new one, for the work that is left.
 - **Promote Pending.** The promote PR names no issue, so it is linked to none.
   Set this stage by hand if you want to use it.
 

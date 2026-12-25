@@ -23,7 +23,8 @@ plus `Done` (a closed issue with no versioned release — e.g. a decision, a
 docs-only fix, wontfix) and a manual-only `Blocked` state that sits outside
 the forward flow.
 
-- **Backlog** — not started, or open again with no open or merged PR.
+- **Backlog** — not started, or reopened with no open PR and no linked branch
+  (what was merged before does not count for a reopened issue).
 - **In Progress** — the issue has an active **linked branch** (via `gh issue
   develop --checkout` or the issue page's "Create a branch" button — a plain
   `git checkout -b` doesn't count) but no PR yet, or its PR is a draft.
@@ -52,7 +53,8 @@ maps to a stage. The card of a closed issue only moves
 forward. The card of an open issue can go back to `Backlog`, `In Progress` or
 `In Review`, for example when its PR is closed without a merge or the issue is
 opened again. A stage set by hand that does not fit is corrected the same way.
-After a revert, open a new issue: the merged PR still counts for the old one.
+After a revert, reopen the issue or open a new one: as long as the old one is not
+reopened, its merged PR still counts.
 
 If an issue's Status isn't moving the way you expect, check that its PR is
 actually **linked** to it (a closing keyword like `Fixes #123` in the PR

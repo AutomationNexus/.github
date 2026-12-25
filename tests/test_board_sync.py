@@ -135,6 +135,19 @@ class BoardSync(unittest.TestCase):
             "Backlog", card(1, "Done", pr("MERGED", base="master", repo=".github"), repo=".github", reason="REOPENED")
         )
 
+    def test_backlog_set_by_hand_stays_on_a_reopened_issue(self):
+        for merged in (pr("MERGED", oid="old"), pr("MERGED")):
+            self.assert_status(None, card(1, "Backlog", merged, reason="REOPENED"))
+
+    def test_card_of_a_reopened_issue_goes_back(self):
+        released = pr("MERGED", oid="old")
+        self.assert_status("Backlog", card(1, "Released", released, reason="REOPENED"))
+        self.assert_status("Backlog", card(1, "On Dev", pr("MERGED"), reason="REOPENED"))
+        self.assert_status("In Progress", card(1, "Released", released, reason="REOPENED", branch=True))
+        self.assert_status("In Review", card(1, "Released", released, pr("OPEN"), reason="REOPENED"))
+        # Closed again: the merged PR counts as before.
+        self.assert_status("Released", card(1, "Backlog", released, state="CLOSED", reason="COMPLETED"))
+
     def test_open_card_stays(self):
         self.assert_status(None, card(1, "Released", pr("MERGED", oid="old")))
         # A failed lookup counts as "On Dev"; that must not pull a card back.

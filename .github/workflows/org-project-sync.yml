@@ -357,6 +357,10 @@ jobs:
               # nothing is known that would change it.
               linked_prs = issue["linked_prs"]
               counts["linked_prs_resolved"] += len(linked_prs)
+              if issue["state"] == "OPEN" and issue["state_reason"] == "REOPENED":
+                  # What was merged did not settle it: that says nothing about
+                  # the work that is left.
+                  linked_prs = [pr for pr in linked_prs if pr["state"] != "MERGED"]
               stages = [(pr["state"], pr_stage(pr, counts)) for pr in linked_prs]
               known = [stage for _, stage in stages if stage is not None]
               furthest = max(known, key=RANK.get, default=None)
