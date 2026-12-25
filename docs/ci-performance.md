@@ -102,7 +102,10 @@ privileged-jobs-on-ARC gate (private repos still fail the digest off ARC). Since
 2026-12-21 it tells ARC from hosted by the runner group (`default` vs `GitHub
 Actions`); ARC jobs carry only the labels the workflow asked for, so the old
 `self-hosted` label test misread every ARC job as off-ARC. It also warns about a repo
-without the workflow that puts its issues on the delivery board.
+without the workflow that puts its issues on the delivery board. It reads the runs per
+workflow file over all 7 days. What it could not read in full it names under "Not read in
+full", and then it does not say that all privileged jobs ran on ARC; when a list of runs
+cannot be read at all, it also ends red.
 
 `queue-check.yml` watches the other failure: own runners that stop taking jobs. It is
 set to every 4 hours, runs GitHub-hosted, and looks at the private repos. It turns red

@@ -66,8 +66,8 @@ jobs:
           REPOS = os.environ["REPOS"].split(",")
           TOKEN = os.environ["BOT_TOKEN"]
           WINDOW_DAYS = 7
-          RUN_PAGES = 3          # up to 300 runs per repo, newest first
-          PRIV_LIMIT = 40        # privileged runs checked per repo per sweep
+          RUN_PAGES = 10         # of 100 runs per workflow file; the API gives no more than 1000
+          PRIV_LIMIT = 200       # privileged runs checked per repo; one request each
 
           # Workflow files whose jobs must stay on ARC. Everything else may
           # eventually route off-pool (Phase 6); these may not, ever.
@@ -76,6 +76,7 @@ jobs:
           # around release-docker.yml / release-tag.yml / release-pypi.yml), so that is
           # the name that gates them; the reusable names stay listed for a repo that
           # calls one directly.
+          PR_CI = {"ci.yml", "self-ci.yml"}
           PRIVILEGED = {
               "promote-dev-to-main.yml",
               "release.yml",
@@ -117,18 +118,21 @@ jobs:
           now = datetime.datetime.now(datetime.timezone.utc)
           since = (now - datetime.timedelta(days=WINDOW_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-          def fetch_runs(repo):
-              runs = []
+          def fetch_runs(repo, workflow):
+              # All runs of one workflow in the window, and whether that is all of
+              # them. By id: a run that starts meanwhile shifts the pages.
+              runs = {}
+              total = 0
               for page in range(1, RUN_PAGES + 1):
                   data = api(
-                      f"repos/{OWNER}/{repo}/actions/runs"
+                      f"repos/{OWNER}/{repo}/actions/workflows/{workflow['id']}/runs"
                       f"?per_page=100&page={page}&created=%3E%3D{since}"
                   )
-                  batch = data.get("workflow_runs", [])
-                  runs.extend(batch)
-                  if len(batch) < 100:
+                  total = total or data["total_count"]
+                  runs.update((run["id"], run) for run in data["workflow_runs"])
+                  if len(data["workflow_runs"]) < 100:
                       break
-              return runs
+              return list(runs.values()), len(runs) >= total
 
           def minutes(run):
               start = run.get("run_started_at")
@@ -163,12 +167,43 @@ jobs:
           violations = []
           remediated = []
           warnings = []
+          # What could not be read in full: (repo, "pr" or "privileged") -> reasons.
+          # Where something is missing the digest must not report a clean result.
+          gaps = {}
+          list_failed = False
+
+          def gap(repo, kind, reason):
+              gaps.setdefault((repo, kind), []).append(reason)
 
           for repo in REPOS:
+              # Per workflow file: a busy repo has far more runs in the window than
+              # a list of all its runs would show.
+              pr_all, privileged_runs = [], []
               try:
-                  runs = fetch_runs(repo)
-              except subprocess.CalledProcessError as exc:
-                  fail(f"{repo}: actions/runs call failed ({exc.returncode})")
+                  listed = api(f"repos/{OWNER}/{repo}/actions/workflows?per_page=100")
+                  workflows = listed["workflows"]
+                  if len(workflows) < listed["total_count"]:
+                      gap(repo, "pr", "the list of workflows is cut off")
+                      gap(repo, "privileged", "the list of workflows is cut off")
+              except subprocess.CalledProcessError:
+                  list_failed = True
+                  workflows = []
+                  gap(repo, "pr", "the list of workflows could not be read")
+                  gap(repo, "privileged", "the list of workflows could not be read")
+              for workflow in workflows:
+                  name = os.path.basename(workflow["path"])
+                  if name not in PR_CI | PRIVILEGED:
+                      continue
+                  kind = "pr" if name in PR_CI else "privileged"
+                  try:
+                      runs, complete = fetch_runs(repo, workflow)
+                  except subprocess.CalledProcessError:
+                      list_failed = True
+                      gap(repo, kind, f"the runs of {name} could not be read")
+                      continue
+                  if not complete:
+                      gap(repo, kind, f"the runs of {name} are cut off at {len(runs)}")
+                  (pr_all if kind == "pr" else privileged_runs).extend(runs)
 
               # The caller that puts a repo's new issues on the delivery board. In
               # .github the plain name is the reusable workflow itself.
@@ -179,9 +214,8 @@ jobs:
                   warnings.append(f"{repo}: could not find {intake}; without it new issues do not reach the board")
 
               pr_runs = [
-                  r for r in runs
-                  if os.path.basename(r.get("path") or "") in {"ci.yml", "self-ci.yml"}
-                  and r.get("event") in {"pull_request", "pull_request_target"}
+                  r for r in pr_all
+                  if r.get("event") in {"pull_request", "pull_request_target"}
                   and r.get("status") == "completed"
               ]
               green = [minutes(r) for r in pr_runs if r.get("conclusion") == "success"]
@@ -189,20 +223,22 @@ jobs:
               red = sum(1 for r in pr_runs if r.get("conclusion") == "failure")
               cancelled = sum(1 for r in pr_runs if r.get("conclusion") == "cancelled")
 
-              privileged_runs = [
-                  r for r in runs
-                  if os.path.basename(r.get("path") or "") in PRIVILEGED
-                  and r.get("status") == "completed"
-              ][:PRIV_LIMIT]
+              privileged_runs = [r for r in privileged_runs if r.get("status") == "completed"]
+              if len(privileged_runs) > PRIV_LIMIT:
+                  gap(repo, "privileged", f"only {PRIV_LIMIT} of {len(privileged_runs)} runs were checked")
+                  privileged_runs = sorted(privileged_runs, key=lambda r: r["created_at"], reverse=True)[:PRIV_LIMIT]
 
               off_arc = 0
               hosted_public = 0
               for run in privileged_runs:
                   try:
-                      jobs = api(f"repos/{OWNER}/{repo}/actions/runs/{run['id']}/jobs?per_page=100").get("jobs", [])
+                      answer = api(f"repos/{OWNER}/{repo}/actions/runs/{run['id']}/jobs?per_page=100")
                   except subprocess.CalledProcessError:
-                      warnings.append(f"{repo}: could not read jobs for run {run['id']}")
+                      gap(repo, "privileged", f"the jobs of run {run['id']} could not be read")
                       continue
+                  jobs = answer["jobs"]
+                  if len(jobs) < answer["total_count"]:
+                      gap(repo, "privileged", f"the jobs of run {run['id']} are cut off at {len(jobs)}")
                   for job in jobs:
                       if not job.get("started_at") or not job.get("runner_name"):
                           continue  # never started, or cancelled before a runner was assigned
@@ -239,6 +275,9 @@ jobs:
           def fmt(value):
               return "-" if value is None else f"{value:.1f}"
 
+          def at_least(repo, kind, count):
+              return f"at least {count}" if (repo, kind) in gaps else str(count)
+
           lines = [
               "# CI health digest",
               "",
@@ -250,22 +289,30 @@ jobs:
           ]
           for row in rows:
               lines.append(
-                  f"| {row['repo']} | {row['pr_runs']} | {row['green']} | {fmt(row['median'])} | "
-                  f"{fmt(row['p90'])} | {row['red']} | {row['cancelled']} | {row['off_arc']} | "
+                  f"| {row['repo']} | {at_least(row['repo'], 'pr', row['pr_runs'])} | {row['green']} | "
+                  f"{fmt(row['median'])} | {fmt(row['p90'])} | {row['red']} | {row['cancelled']} | "
+                  f"{at_least(row['repo'], 'privileged', row['off_arc'])} | "
                   f"{row['hosted_public']} |"
               )
 
           slow = [r["repo"] for r in rows if r["p90"] is not None and r["p90"] > P90_TARGET_MIN]
           if slow:
               lines += ["", f"Above the {P90_TARGET_MIN:.0f}-minute p90 target: {', '.join(slow)}."]
-          else:
+          elif not any(kind == "pr" for _, kind in gaps):
               lines += ["", f"All repos at or under the {P90_TARGET_MIN:.0f}-minute p90 target."]
 
           if violations:
               lines += ["", "## Off-ARC privileged jobs", ""]
               lines += [f"- {v}" for v in violations]
-          else:
+          elif not any(kind == "privileged" for _, kind in gaps):
               lines += ["", "No privileged job ran off ARC in the window."]
+
+          if gaps:
+              lines += ["", "## Not read in full", "", "For these repos the numbers above are not complete:", ""]
+              for (repo, kind), reasons in gaps.items():
+                  more = f" (and {len(reasons) - 5} more)" if len(reasons) > 5 else ""
+                  what = "PR runs" if kind == "pr" else "privileged jobs"
+                  lines.append(f"- {repo}, {what}: {'; '.join(reasons[:5])}{more}")
 
           if remediated:
               lines += ["", "## Off-ARC before their fix (history, not counted)", ""]
@@ -279,8 +326,9 @@ jobs:
               handle.write("\n".join(lines) + "\n")
 
           if violations:
-              print(f"ERROR: {len(violations)} privileged job(s) ran off ARC", file=sys.stderr)
-              raise SystemExit(1)
+              fail(f"{len(violations)} privileged job(s) ran off ARC")
+          if list_failed:
+              fail("the runs of a repo could not be read, see the summary")
           PY
 
       - name: Watch the GitHub changelog for runner pricing
