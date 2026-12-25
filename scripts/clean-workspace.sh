@@ -76,9 +76,10 @@
 # that is a link, or a <repo>/.claude or <repo>/.claude/worktrees that is one, is reported as
 # orphan-link/keep (its contents are not scanned) -- resolving it would point the removal at the
 # link's TARGET -- and --apply refuses any stray whose path is a link or is not a direct child of
-# the repo's .claude/worktrees/. --prune re-checks a worktree right before removing it (dirty now:
-# kept; forced only for pure line-ending noise) and leaves one with ignored sensitive files
-# (.env, keys) to --apply, where a human approves it.
+# the repo's .claude/worktrees/. --prune and --apply re-check a worktree right before removing it (dirty
+# now, in use now, or at another commit: kept; forced only for pure line-ending noise), and delete a
+# branch only while it still points at the commit of the scan. --prune leaves a worktree with ignored
+# sensitive files (.env, keys) to --apply, where a human approves it.
 # `git worktree prune` is never run: the git data of a worktree moved by hand is all that still
 # points at a commit made there on no branch.
 #
@@ -488,13 +489,85 @@ folder_links() { # dir -> the links to folders inside it (first five, relative);
   printf '%s' "$out" | tr '\t\r\n' '???'
 }
 
-worktree_blocker() { # path -> why this worktree must not be removed right now; empty when nothing stops it
-  local why
-  why="$(worktree_busy "$1")"
-  if [ -n "$why" ]; then printf 'may be in use: %s' "$why"; return 0; fi
-  why="$(folder_links "$1")"
-  if [ -n "$why" ]; then printf 'holds a link to a folder: %s' "$why"; fi
-  return 0
+BLOCK_REASON=""
+NOW_DIRTY=""
+worktree_blocked() { # path branch tip [quick] -> 0 and BLOCK_REASON when the worktree must stay; sets NOW_DIRTY
+  # The search for nested checkouts and links takes long, and a session can commit meanwhile. So it
+  # comes first, and what a session changes is looked at last. "quick" is only that last part.
+  local wt="$1" branch="$2" tip="$3" part="${4:-all}" n head_now
+  BLOCK_REASON=""
+  if [ ! -d "$wt" ]; then BLOCK_REASON="the path no longer exists"; return 0; fi
+  NOW_DIRTY="$(dirty_state "$wt")"
+  if [ "$NOW_DIRTY" = "dirty" ]; then BLOCK_REASON="working tree is dirty now"; return 0; fi
+  if [ "$part" = "all" ]; then
+    # Git ignores ignored content when it judges a worktree clean, so removing this one would also
+    # delete any checkout, bare repo or registered worktree of any clone that sits inside it.
+    n="$(nested_work_below "$wt" 2)"
+    if [ "${n:-0}" -gt 0 ]; then
+      BLOCK_REASON="contains ${n} nested git checkout(s)/worktree(s); removing it would delete them"; return 0
+    fi
+    BLOCK_REASON="$(folder_links "$wt")"
+    if [ -n "$BLOCK_REASON" ]; then BLOCK_REASON="holds a link to a folder: ${BLOCK_REASON}"; return 0; fi
+    NOW_DIRTY="$(dirty_state "$wt")"
+    if [ "$NOW_DIRTY" = "dirty" ]; then BLOCK_REASON="working tree is dirty now"; return 0; fi
+  fi
+  BLOCK_REASON="$(worktree_busy "$wt")"
+  if [ -n "$BLOCK_REASON" ]; then BLOCK_REASON="may be in use: ${BLOCK_REASON}"; return 0; fi
+  head_now="$(git -C "$wt" symbolic-ref --quiet HEAD 2>/dev/null)" || head_now="DETACHED"
+  if [ "${head_now#refs/heads/}" != "$branch" ]; then
+    BLOCK_REASON="another branch is checked out than at the scan"; return 0
+  fi
+  if [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null || true)" != "$tip" ]; then
+    BLOCK_REASON="its HEAD is no longer the commit of the scan"; return 0
+  fi
+  return 1
+}
+
+remove_worktree() { # repo_dir path branch tip -> 0 removed; 1 kept (BLOCK_REASON says why); 2 failed
+  # The caller has just run the full check. Only line-ending noise (crlf) may be forced away;
+  # anything else is left for git to refuse.
+  local repo_dir="$1" wt="$2" branch="$3" tip="$4" force
+  if worktree_blocked "$wt" "$branch" "$tip" quick; then return 1; fi
+  force=(); if [ "$NOW_DIRTY" = "crlf" ]; then force=(--force); fi
+  if git -C "$repo_dir" worktree remove ${force[@]+"${force[@]}"} "$wt" >/dev/null 2>&1; then return 0; fi
+  sleep 2 2>/dev/null || true
+  # Two seconds are enough for a new commit, and the first try may have removed a part.
+  if worktree_blocked "$wt" "$branch" "$tip"; then return 2; fi
+  force=(); if [ "$NOW_DIRTY" = "crlf" ]; then force=(--force); fi
+  if git -C "$repo_dir" worktree remove ${force[@]+"${force[@]}"} "$wt" >/dev/null 2>&1; then return 0; fi
+  BLOCK_REASON="locked or permission denied"
+  return 2
+}
+
+branch_in_use() { # repo_dir branch -> 0 when a worktree has it checked out or a rebase or bisect needs it
+  local common f
+  if grep -Fxq -- "branch refs/heads/$2" <<< "$(git -C "$1" worktree list --porcelain 2>/dev/null || echo "branch refs/heads/$2")"; then return 0; fi
+  # During a rebase or bisect the worktree itself is on no branch.
+  common="$(git -C "$1" rev-parse --git-common-dir 2>/dev/null)" || return 0
+  case "$common" in /*|[A-Za-z]:*) ;; *) common="$1/${common}" ;; esac
+  for f in "$common" "$common"/worktrees/*; do
+    if { cat "$f"/rebase-merge/head-name "$f"/rebase-merge/update-refs "$f"/rebase-apply/head-name 2>/dev/null || true; } \
+       | grep -Fxq -- "refs/heads/$2"; then return 0; fi
+    if [ -f "$f/BISECT_START" ] && grep -Fxq -- "$2" "$f/BISECT_START"; then return 0; fi
+  done
+  return 1
+}
+
+delete_branch() { # repo_dir branch tip -> 0 deleted; 1 kept (BLOCK_REASON says why); 2 failed
+  # `git branch -D` deletes whatever the branch points at by now. update-ref compares and deletes in one step.
+  local ref="refs/heads/$2"
+  BLOCK_REASON=""
+  if branch_in_use "$1" "$2"; then
+    BLOCK_REASON="branch is checked out in a worktree, or a rebase or bisect there needs it"; return 1
+  fi
+  if git -C "$1" update-ref --no-deref -d "$ref" "$3" >/dev/null 2>&1; then
+    git -C "$1" config --local --remove-section "branch.$2" >/dev/null 2>&1 || true
+    return 0
+  fi
+  if [ "$(git -C "$1" rev-parse --verify --quiet "$ref" 2>/dev/null || true)" != "$3" ]; then
+    BLOCK_REASON="the branch no longer points at the commit of the scan"; return 1
+  fi
+  return 2
 }
 
 secret_names() { # stdin: file names, one per line -> those that look like secrets, comma-separated
@@ -1312,25 +1385,12 @@ apply_record() { # record line
 
   case "$kind" in
     worktree)
-      if [ ! -d "$path" ]; then action_marker "$id" refused "path no longer exists"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
-      local now_dirty repo_dir; repo_dir="$(repo_dir_for "$repo")"
-      now_dirty="$(dirty_state "$path")"
-      if [ "$now_dirty" = "dirty" ]; then
-        action_marker "$id" refused "working tree is dirty now"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
-      fi
+      local repo_dir; repo_dir="$(repo_dir_for "$repo")"
       if [ "$state" = "active" ] || [ "$state" = "keep-dirty" ] || [ "$state" = "keep-gh" ]; then
         action_marker "$id" refused "classified ${state}"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
       fi
-      # Re-checked now (the scan already marks such a worktree protected): git ignores ignored
-      # content when it judges a worktree clean, so removing this one would also delete any
-      # checkout, bare repo or registered worktree of any clone that sits inside it.
-      local nested_here; nested_here="$(nested_work_below "$path" 2)"
-      if [ "${nested_here:-0}" -gt 0 ]; then
-        action_marker "$id" refused "contains ${nested_here} nested git checkout(s)/worktree(s); removing it would delete them"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
-      fi
-      local blocker; blocker="$(worktree_blocker "$path")"
-      if [ -n "$blocker" ]; then
-        action_marker "$id" refused "$blocker"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+      if worktree_blocked "$path" "$branch" "$tip"; then
+        action_marker "$id" refused "$BLOCK_REASON"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
       fi
       if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would remove worktree ${path##*/}"; ACT_OK=$((ACT_OK+1)); return 0; fi
       if [ "$branch" = "DETACHED" ] && [ "$state" = "pending-detached" ]; then
@@ -1340,25 +1400,12 @@ apply_record() { # record line
         fi
         note="$note; rescued as ${rescue}"
       fi
-      local ok=0
-      if [ "$dirty" = "crlf" ]; then
-        if git -C "$repo_dir" worktree remove --force "$path" >/dev/null 2>&1; then ok=1; fi
-      else
-        if git -C "$repo_dir" worktree remove "$path" >/dev/null 2>&1; then ok=1; fi
-      fi
-      if [ "$ok" -eq 0 ]; then
-        sleep 2 2>/dev/null || true
-        if [ "$dirty" = "crlf" ]; then
-          if git -C "$repo_dir" worktree remove --force "$path" >/dev/null 2>&1; then ok=1; fi
-        else
-          if git -C "$repo_dir" worktree remove "$path" >/dev/null 2>&1; then ok=1; fi
-        fi
-      fi
-      if [ "$ok" -eq 1 ]; then
-        action_marker "$id" removed "worktree ${path##*/}; branch/commits preserved (${note})"; ACT_OK=$((ACT_OK+1))
-      else
-        action_marker "$id" failed "locked or permission denied: ${path}"; ACT_FAILED=$((ACT_FAILED+1))
-      fi
+      local rc=0; remove_worktree "$repo_dir" "$path" "$branch" "$tip" || rc=$?
+      case "$rc" in
+        0) action_marker "$id" removed "worktree ${path##*/}; branch/commits preserved (${note})"; ACT_OK=$((ACT_OK+1)) ;;
+        1) action_marker "$id" refused "$BLOCK_REASON"; ACT_REFUSED=$((ACT_REFUSED+1)) ;;
+        *) action_marker "$id" failed "git could not remove ${path}: ${BLOCK_REASON}"; ACT_FAILED=$((ACT_FAILED+1)) ;;
+      esac
       ;;
     stray)
       is_within "$ROOT" "$path" || { action_marker "$id" refused "outside workspace root"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; }
@@ -1388,7 +1435,7 @@ apply_record() { # record line
       fi
       ;;
     checkout)
-      local repo_dir base
+      local repo_dir base now_dirty
       repo_dir="$(repo_dir_for "$repo")"
       now_dirty="$(dirty_state "$repo_dir")"
       if [ "$now_dirty" = "dirty" ]; then action_marker "$id" refused "checkout is dirty now"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
@@ -1403,17 +1450,16 @@ apply_record() { # record line
       ;;
     branch)
       local repo_dir; repo_dir="$(repo_dir_for "$repo")"
-      local wt_now; wt_now="$(git -C "$repo_dir" worktree list --porcelain 2>/dev/null || true)"
-      if grep -Fxq -- "branch refs/heads/${branch}" <<< "$wt_now"; then
-        action_marker "$id" refused "branch is checked out in a worktree"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+      if branch_in_use "$repo_dir" "$branch"; then
+        action_marker "$id" refused "branch is checked out in a worktree, or a rebase or bisect there needs it"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
       fi
       if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would delete branch ${branch}"; ACT_OK=$((ACT_OK+1)); return 0; fi
-      local sha; sha="$(git -C "$repo_dir" rev-parse "$branch" 2>/dev/null || true)"
-      if git -C "$repo_dir" branch -D "$branch" >/dev/null 2>&1; then
-        action_marker "$id" removed "branch deleted; recover: git branch ${branch} ${sha}"; ACT_OK=$((ACT_OK+1))
-      else
-        action_marker "$id" failed "could not delete branch ${branch}"; ACT_FAILED=$((ACT_FAILED+1))
-      fi
+      local rc=0; delete_branch "$repo_dir" "$branch" "$tip" || rc=$?
+      case "$rc" in
+        0) action_marker "$id" removed "branch deleted; recover: git branch ${branch} ${tip}"; ACT_OK=$((ACT_OK+1)) ;;
+        1) action_marker "$id" refused "$BLOCK_REASON"; ACT_REFUSED=$((ACT_REFUSED+1)) ;;
+        *) action_marker "$id" failed "could not delete branch ${branch}"; ACT_FAILED=$((ACT_FAILED+1)) ;;
+      esac
       ;;
     orphan)
       is_within "$ROOT" "$path" || { action_marker "$id" refused "outside workspace root"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; }
@@ -1465,7 +1511,7 @@ run_apply() {
 # ---------- legacy prune (merged-only, same semantics as before) ----------
 run_prune() {
   run_scan
-  local rec id kind repo path branch tip ok repo_dir nested_here now_dirty blocker
+  local rec id kind repo path branch tip rc repo_dir base
   while IFS= read -r rec; do
     [ -n "$rec" ] || continue
     id="$(printf '%s' "$rec" | cut -f1)"
@@ -1473,18 +1519,10 @@ run_prune() {
     repo="$(printf '%s' "$rec" | cut -f3)"
     path="$(printf '%s' "$rec" | cut -f5)"
     branch="$(printf '%s' "$rec" | cut -f8)"
+    tip="$(printf '%s' "$rec" | cut -f9)"
     case "$(printf '%s' "$rec" | cut -f7)" in remove|repoint) ;; *) continue ;; esac
     case "$kind" in
       worktree)
-        # `worktree remove --force` deletes everything inside, ignored content included, so a
-        # worktree holding another checkout/bare repo/registered worktree is left alone (the scan
-        # already marks it protected; this is the same guard as --apply, at the moment of removal).
-        nested_here="$(nested_work_below "$path" 2)"
-        if [ "${nested_here:-0}" -gt 0 ]; then
-          note "KEPT worktree ${path##*/} [${branch}]: contains ${nested_here} nested git checkout(s)/worktree(s)"
-          ACT_REFUSED=$((ACT_REFUSED+1))
-          continue
-        fi
         # Ignored files that look like secrets (.env, keys, ...) are exactly what a removal
         # destroys without a trace: only --apply, with a human's approval, may take them.
         if [ "$(printf '%s' "$rec" | cut -f16)" = "yes" ]; then
@@ -1492,34 +1530,15 @@ run_prune() {
           ACT_REFUSED=$((ACT_REFUSED+1))
           continue
         fi
-        # The scan is minutes old by now: look at the worktree again right before removing it, as
-        # --apply does. Dirty now means someone is working in it; only line-ending noise (crlf)
-        # may be forced away, anything else is left for git to refuse.
-        if [ ! -d "$path" ]; then
-          note "KEPT worktree ${path##*/} [${branch}]: the path no longer exists"
-          ACT_REFUSED=$((ACT_REFUSED+1))
-          continue
-        fi
-        now_dirty="$(dirty_state "$path")"
-        if [ "$now_dirty" = "dirty" ]; then
-          note "KEPT worktree ${path##*/} [${branch}]: working tree is dirty now"
-          ACT_REFUSED=$((ACT_REFUSED+1))
-          continue
-        fi
-        blocker="$(worktree_blocker "$path")"
-        if [ -n "$blocker" ]; then
-          note "KEPT worktree ${path##*/} [${branch}]: ${blocker}"
-          ACT_REFUSED=$((ACT_REFUSED+1))
-          continue
-        fi
-        ok=1
-        if [ "$now_dirty" = "crlf" ]; then
-          git -C "$(repo_dir_for "$repo")" worktree remove --force "$path" >/dev/null 2>&1 || ok=0
-        else
-          git -C "$(repo_dir_for "$repo")" worktree remove "$path" >/dev/null 2>&1 || ok=0
-        fi
-        if [ "$ok" -eq 1 ]; then note "removed worktree ${path##*/} [${branch}]"; ACT_OK=$((ACT_OK+1))
-        else note "FAILED to remove worktree ${path##*/}"; ACT_FAILED=$((ACT_FAILED+1)); fi
+        # The scan is minutes old by now, so the worktree is looked at again, as --apply does.
+        rc=0
+        if worktree_blocked "$path" "$branch" "$tip"; then rc=1
+        else remove_worktree "$(repo_dir_for "$repo")" "$path" "$branch" "$tip" || rc=$?; fi
+        case "$rc" in
+          0) note "removed worktree ${path##*/} [${branch}]"; ACT_OK=$((ACT_OK+1)) ;;
+          1) note "KEPT worktree ${path##*/} [${branch}]: ${BLOCK_REASON}"; ACT_REFUSED=$((ACT_REFUSED+1)) ;;
+          *) note "FAILED to remove worktree ${path##*/}: ${BLOCK_REASON}"; ACT_FAILED=$((ACT_FAILED+1)) ;;
+        esac
         ;;
       checkout)
         repo_dir="$(repo_dir_for "$repo")"
@@ -1529,9 +1548,12 @@ run_prune() {
         note "re-pointed checkout [${branch}] -> ${base}"; ACT_OK=$((ACT_OK+1))
         ;;
       branch)
-        if git -C "$(repo_dir_for "$repo")" branch -D "$branch" >/dev/null 2>&1; then
-          note "deleted branch ${branch}"; ACT_OK=$((ACT_OK+1))
-        else note "FAILED to delete branch ${branch}"; ACT_FAILED=$((ACT_FAILED+1)); fi
+        rc=0; delete_branch "$(repo_dir_for "$repo")" "$branch" "$tip" || rc=$?
+        case "$rc" in
+          0) note "deleted branch ${branch} (was ${tip})"; ACT_OK=$((ACT_OK+1)) ;;
+          1) note "KEPT branch ${branch}: ${BLOCK_REASON}"; ACT_REFUSED=$((ACT_REFUSED+1)) ;;
+          *) note "FAILED to delete branch ${branch}"; ACT_FAILED=$((ACT_FAILED+1)) ;;
+        esac
         ;;
     esac
   done < "$ITEMS_FILE"

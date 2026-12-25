@@ -5,6 +5,7 @@ The fixtures are the throwaway roots of test_clean_workspace_guards.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import unittest
 from pathlib import Path
@@ -40,6 +41,40 @@ class WorkCase(guards.GuardCase):
             + "".join("\t".join(row) + "\tnote\n" for row in rows), encoding="utf-8", newline="\n")
         return self.bash(guards.CLEAN_SCRIPT, "--root", str(self.ws), "--apply", "--decisions",
                          str(path), "--no-fetch", "--no-gh")
+
+    def run_late(self, tool: str, when: str, late: str, *args: str) -> subprocess.CompletedProcess[str]:
+        """Run the script with a TOOL in front of the real one that runs LATE once: after the scan
+        has ended, at the first call whose arguments match the shell pattern WHEN."""
+        shim_dir, report, fired = self.base / "shim", self.base / "report.txt", self.base / "fired"
+        real = Path(layout.GIT or "git").as_posix() if tool == "git" else f"/usr/bin/{tool}"
+        for old in (report, fired, shim_dir / "git", shim_dir / "find"):
+            old.unlink(missing_ok=True)
+        layout.write(
+            shim_dir / tool,
+            "#!/bin/sh\n"
+            f'case "$*" in {when})\n'
+            '  if [ ! -e "$AN_FIRED" ] && grep -q "@@PLAN" "$AN_REPORT" 2>/dev/null; then\n'
+            '    : > "$AN_FIRED"\n'
+            f"    {late}\n"
+            "  fi ;;\n"
+            "esac\n"
+            f'exec "{real}" "$@"\n',
+        ).chmod(0o755)
+        env = self.env()
+        path_key = next(k for k in env if k.upper() == "PATH")
+        env[path_key] = str(shim_dir) + os.pathsep + env[path_key]
+        env.update({"AN_FIRED": fired.as_posix(), "AN_REPORT": report.as_posix()})
+        res = layout.run_bash(env, guards.CLEAN_SCRIPT, "--root", str(self.ws), *args, "--no-fetch",
+                              "--no-gh", "--report", str(report))
+        self.assertTrue(fired.exists(), "the late change never happened: " + res.stdout + res.stderr)
+        return res
+
+    def approval(self, *item_ids: str) -> tuple[str, ...]:
+        """The arguments of --apply for these items, as a fresh scan sees them."""
+        scan = self.scan()
+        items = layout.parse_items(scan.stdout)
+        rows = [(item_id, items[item_id]["fp"]) for item_id in item_ids]
+        return ("--apply", "--decisions", str(self.write_decisions(layout.parse_scan_id(scan.stdout), rows)))
 
 
 @unittest.skipUnless(layout.BASH and layout.GIT, "requires bash and git")
@@ -100,6 +135,63 @@ class MovedWorktreeTests(WorkCase):
                 self.assertFalse(other.exists())
                 self.assertTrue((self.repo / ".git" / "worktrees" / "det" / "HEAD").is_file())
                 self.assertEqual(tip, layout.git(moved, "rev-parse", "HEAD").stdout.strip())
+
+
+@unittest.skipUnless(layout.BASH and layout.GIT, "requires bash and git")
+class LateCommitTests(WorkCase):
+    """A session can commit while the script is still looking for links or waits for its second try."""
+
+    def late_commit(self, wt: Path, date: str = "") -> str:
+        dates = f'export GIT_AUTHOR_DATE="{date}" GIT_COMMITTER_DATE="{date}"; ' if date else ""
+        return (f'( cd "{wt.as_posix()}" && {dates}echo late > late.txt && git add late.txt'
+                " && git commit -qm late ) >/dev/null 2>&1")
+
+    def check_late_commit(self, date: str, reason: str) -> None:
+        by_apply = self.detached_worktree(self.ws / "_worktrees" / "late-apply")
+        by_prune = self.detached_worktree(self.ws / "_worktrees" / "late-prune")
+        for wt, args in ((by_apply, self.approval("wt:Uploadarr:late-apply")), (by_prune, ("--prune",))):
+            with self.subTest(mode=args[0]):
+                res = self.run_late("find", f'*"{wt.name}"*"-type l"*', self.late_commit(wt, date), *args)
+                self.assertTrue((wt / "late.txt").is_file(), res.stdout + res.stderr)
+                self.assertEqual(5, res.returncode, res.stdout + res.stderr)
+                self.assertIn(reason, res.stdout)
+
+    def test_a_commit_made_during_the_search_for_links_is_noticed(self) -> None:
+        self.check_late_commit("", "may be in use")
+
+    def test_a_detached_worktree_at_another_commit_is_kept(self) -> None:
+        # an old date, so that only the commit itself gives it away
+        self.check_late_commit(layout.NOW_DATE, "no longer the commit of the scan")
+
+    def test_a_commit_made_before_the_second_try_is_noticed(self) -> None:
+        wt = self.detached_worktree(self.ws / "_worktrees" / "late")
+        args = self.approval("wt:Uploadarr:late")
+        res = self.run_late("git", '*"worktree remove"*', self.late_commit(wt) + "; exit 1", *args)
+        self.assertTrue((wt / "late.txt").is_file(), res.stdout + res.stderr)
+        self.assertEqual(5, res.returncode, res.stdout + res.stderr)
+
+    def test_a_branch_that_moved_after_the_scan_is_kept(self) -> None:
+        dev = layout.git(self.repo, "rev-parse", "origin/dev").stdout.strip()
+        new = layout.git(self.repo, "commit-tree", f"{dev}^{{tree}}", "-p", dev, "-m", "late").stdout.strip()
+        for name in ("moved-apply", "moved-prune"):
+            layout.git(self.repo, "branch", name, dev)
+        late = f'"{Path(layout.GIT or "git").as_posix()}" -C "{self.repo.as_posix()}" update-ref refs/heads/%s {new}'
+        for name, args in (("moved-apply", self.approval("br:Uploadarr:moved-apply")), ("moved-prune", ("--prune",))):
+            with self.subTest(mode=args[0]):
+                res = self.run_late("git", '*"worktree list"*|*"branch -D"*', late % name, *args)
+                self.assertTrue(self.has_branch(name), res.stdout + res.stderr)
+                self.assertEqual(new, layout.git(self.repo, "rev-parse", name).stdout.strip())
+                self.assertEqual(5, res.returncode, res.stdout + res.stderr)
+                self.assertIn("no longer points at the commit of the scan", res.stdout)
+
+    def test_a_branch_that_a_rebase_needs_is_kept(self) -> None:
+        # `git branch -D` refused this by itself; comparing and deleting in one step does not
+        layout.git(self.repo, "branch", "rebasing", "origin/dev")
+        wt = self.detached_worktree(self.ws / "_worktrees" / "rebase")
+        layout.write(self.git_dir(wt) / "rebase-merge" / "head-name", "refs/heads/rebasing\n")
+        res = self.apply("br:Uploadarr:rebasing")
+        self.assertEqual(5, res.returncode, res.stdout + res.stderr)
+        self.assertTrue(self.has_branch("rebasing"))
 
 
 if __name__ == "__main__":
