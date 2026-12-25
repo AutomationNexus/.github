@@ -715,6 +715,7 @@ jobs:
                       projectItems(first:10){
                         nodes {
                           id
+                          isArchived
                           project { number }
                           fieldValues(first:100) { nodes { ... on ProjectV2ItemFieldSingleSelectValue {
                             field { ... on ProjectV2FieldCommon { id } }
@@ -753,6 +754,14 @@ jobs:
                       "### Org Project Sync (targeted)",
                       f"- Issue {repo}#{issue_number} is not (yet) on Project {OWNER}#{NUMBER} -- skipped "
                       f"(intake may not have run yet; the scheduled sweep will pick it up once it has).",
+                  ])
+                  return
+              if project_item["isArchived"]:
+                  # The full sweep never sees these: a project's `items` leaves
+                  # them out, an issue's `projectItems` does not.
+                  write_summary([
+                      "### Org Project Sync (targeted)",
+                      f"- The card of {repo}#{issue_number} is archived -- skipped.",
                   ])
                   return
 

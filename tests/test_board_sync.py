@@ -52,6 +52,7 @@ class FakeBoard:
         self.cards = {c["id"]: c for c in cards}
         self.on = {"main": {"old"}, **(on or {})}
         self.tags = tags or []
+        self.archived: set[str] = set()
         self.moved: dict[str, str] = {}
         self.unexpected: list[list[str]] = []
 
@@ -86,6 +87,8 @@ class FakeBoard:
             if not item:
                 return {"repository": {"issue": None}}
             on_board = {"id": item["id"], "project": {"number": 1}, "fieldValues": item["fieldValues"]}
+            if "isArchived" in query:
+                on_board["isArchived"] = item["id"] in self.archived
             return {"repository": {"issue": {**item["content"], "projectItems": {"nodes": [on_board]}}}}
         options = [{"id": name, "name": name} for name in STATUSES]
         return {"organization": {"projectV2": {"id": "p", "status": {"id": "status", "options": options}}}}
@@ -242,6 +245,14 @@ class BoardSync(unittest.TestCase):
         other = FakeBoard(card(1, "In Review"))
         self.assertIn("not in the known REPOS set", self.sync(other, payload={"repo": "x", "issue_number": "1"}).summary)
         self.assertEqual({}, other.moved)
+
+    def test_archived_card_is_skipped_by_dispatch(self):
+        board = FakeBoard(card(1, "In Review"))
+        board.archived = {"item-1"}
+        result = self.sync(board, payload={"repo": "Uploadarr", "issue_number": "1"})
+        self.assertEqual({}, board.moved)
+        self.assertEqual(0, result.code, result.log)
+        self.assertIn("The card of Uploadarr#1 is archived", result.summary)
 
 
 if __name__ == "__main__":

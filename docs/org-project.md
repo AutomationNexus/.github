@@ -251,7 +251,8 @@ CI-Bot token and `POST repos/AutomationNexus/.github/dispatches` with
 `org-project-sync.yml`'s `repository_dispatch` trigger picks this up and runs
 `targeted_sync(payload)` instead of the full `reconcile()` sweep — either a
 single-issue GraphQL fetch + classify (an `issue_number` payload) or
-`reconcile()` itself verbatim (a `full_sweep` payload).
+`reconcile()` itself verbatim (a `full_sweep` payload). Neither touches an
+archived card.
 
 This is a **latency optimization, not a new source of truth**: every
 dispatch is best-effort (`set -uo pipefail`, no `-e`) and a failed dispatch
