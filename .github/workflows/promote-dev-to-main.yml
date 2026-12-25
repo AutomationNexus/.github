@@ -62,10 +62,10 @@ on:
       ci-bot-app-private-key:
         required: true
 
+# GITHUB_TOKEN only reads the runs of dev's CI; the CI-Bot token below does all the rest.
 permissions:
-  actions: write
-  contents: write
-  pull-requests: write
+  actions: read
+  contents: read
 
 jobs:
   promote:
@@ -128,10 +128,15 @@ jobs:
           private-key: ${{ secrets.ci-bot-app-private-key }}
           owner: ${{ github.repository_owner }}
           # Narrowed to just this repo (companion hardening, same as
-          # auto-merge.yml). No permission-* input is added, so the default
-          # "all permissions the App has for this repo" behavior is
-          # unchanged -- this only narrows which repo the token reaches.
+          # auto-merge.yml), and to the rights the promote uses.
           repositories: ${{ github.event.repository.name }}
+          # The wait for the promotion PR's CI reads the workflow runs.
+          permission-actions: read
+          # Push, merge and delete the promote branch.
+          permission-contents: write
+          permission-pull-requests: write
+          # Needed as soon as a promote brings a changed workflow file to main.
+          permission-workflows: write
 
       # The token lives one hour; the script below asks how old it is before a new round.
       - name: Note the age of the token

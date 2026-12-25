@@ -655,6 +655,9 @@ jobs:
         with:
           app-id: ${{ secrets.ci-bot-app-id }}
           private-key: ${{ secrets.ci-bot-app-private-key }}
+          permission-contents: write
+          # Needed when the push to take back changed a workflow file.
+          permission-workflows: write
 
       - name: Force-reset branch to pre-push SHA
         if: steps.check.outputs.revert == 'true'
