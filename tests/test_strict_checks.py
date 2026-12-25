@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import unittest
 
@@ -68,6 +69,47 @@ class Shellcheck(WorkflowScriptCase):
         self.assertEqual((code, log.strip()), (0, "No .sh files."))
         code, log = self.check({}, SEVERITY="errors")
         self.assertEqual(code, 1, log)
+
+
+@unittest.skipUnless(TOOLS, "needs bash, git and jq")
+class Semgrep(WorkflowScriptCase):
+    def summary(self, report: str | None, fail_on_error: bool | None = None) -> tuple[int, str]:
+        if fail_on_error is None:
+            fail_on_error = inputs("semgrep.yml")["fail-on-error"]["default"]
+        path = self.tmp / "semgrep-report.json"
+        path.unlink(missing_ok=True)
+        if report is not None:
+            path.write_text(report, encoding="utf-8")
+        script = step("semgrep.yml", "semgrep", "Summarize findings")["run"]
+        code, _, log = self.run_script(script, self.tmp, FAIL_ON_ERROR=str(fail_on_error).lower())
+        return code, log
+
+    @staticmethod
+    def report(severity: str) -> str:
+        finding = {"extra": {"severity": severity}, "path": "a.py", "start": {"line": 3}, "check_id": "rule"}
+        return json.dumps({"results": [finding]})
+
+    def test_default_never_fails(self) -> None:
+        for report in (None, "", "not json", '{"results": []}', self.report("ERROR")):
+            code, log = self.summary(report)
+            self.assertEqual(code, 0, log)
+        self.assertIn("ERROR a.py:3 rule", log)
+        self.assertIn("ERROR: 1  WARNING: 0", log)
+
+    def test_strict_fails_on_an_error_or_without_a_report(self) -> None:
+        for report in (None, "", "not json", "{}", self.report("ERROR")):
+            code, log = self.summary(report, True)
+            self.assertEqual(code, 1, log)
+        for report in ('{"results": []}', self.report("WARNING")):
+            code, log = self.summary(report, True)
+            self.assertEqual(code, 0, log)
+
+    def test_a_broken_scan_fails_only_in_strict_mode(self) -> None:
+        self.shim("semgrep", "exit 7")
+        script = step("semgrep.yml", "semgrep", "Scan")["run"]
+        for strict, expected in (("false", 0), ("true", 1)):
+            code, _, log = self.run_script(script, self.tmp, FAIL_ON_ERROR=strict)
+            self.assertEqual(code, expected, log)
 
 
 if __name__ == "__main__":

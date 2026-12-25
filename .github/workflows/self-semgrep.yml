@@ -30,3 +30,5 @@ jobs:
       # The shared semgrep.yml default stays ARC because consumer repos
       # (including private ones) call it without this input.
       runner-labels: '["ubuntu-24.04"]'
+      # No finding of severity ERROR here; keep it so.
+      fail-on-error: true
