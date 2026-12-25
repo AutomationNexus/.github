@@ -1261,8 +1261,12 @@ validate_decisions() { # populates VALID_FILE of item records approved for actio
     esac
     fp_now="$(awk -F "$TAB" -v id="$id" 'index($0, id "\t")==1 {print $19; exit}' "$ITEMS_FILE")"
     # stored fingerprint lives in the decisions row
-    fp_stored="$(awk -F "$TAB" -v id="$id" 'index($0, id "\t")==1 {print $3; exit}' "$DECISIONS")"
-    if [ -n "$fp_stored" ] && [ "$fp_stored" != "$fp_now" ]; then
+    fp_stored="$(awk -F "$TAB" -v id="$id" 'index($0, id "\t")==1 {sub(/\r$/, ""); print $3; exit}' "$DECISIONS")"
+    if [ -z "$fp_stored" ]; then
+      printf 'ERROR: no fingerprint (third column) in the decisions file for %s; copy it from the approved scan\n' "$id" >&2
+      exit 3
+    fi
+    if [ "$fp_stored" != "$fp_now" ]; then
       printf 'ERROR: state changed since the approved scan for %s (fingerprint mismatch)\n' "$id" >&2
       exit 4
     fi

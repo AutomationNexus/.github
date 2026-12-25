@@ -59,10 +59,14 @@ Steps, always in this order:
    ```
    # clean-workspace-decisions v1
    # scan_id: <scan_id from the @@CLEANWS header>
-   # approved_by: <human>   # approved_at: <UTC ISO-8601 now>
-   # item_id<TAB>decision<TAB>note
-   od:design-mocks	remove	scratch dir; no .git
+   # approved_by: <human>
+   # approved_at: <UTC ISO-8601 now>
+   # item_id<TAB>decision<TAB>fingerprint<TAB>note
+   od:design-mocks	remove	<fingerprint>	scratch dir; no .git
    ```
+
+   The columns are separated by tabs. The fingerprint is field 19 of the item's `@@ITEM` row
+   in the approved scan, copied as it is; a row without one is refused.
 
 7. **Apply** — `bash platform/.github/scripts/clean-workspace.sh --apply --decisions
    "$TMP/decisions.tsv" --report "$TMP/apply.tsv"`. Exit 4 means the state changed since

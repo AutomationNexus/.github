@@ -12,6 +12,7 @@ import re
 import subprocess
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 import test_domain_layout as layout
@@ -321,3 +322,46 @@ class LeftoverFolderTests(GuardCase):
         self.assertEqual(0, res.returncode, res.stdout + res.stderr)
         self.assertFalse(orphan.exists())
         self.assertTrue((target / "keep.txt").is_file())
+
+
+@unittest.skipUnless(layout.BASH and layout.GIT, "requires bash and git")
+class DecisionsFileTests(GuardCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.mocks = layout.write(self.ws / "design-mocks" / "notes.txt").parent
+
+    def run_apply(self, text: str, *extra: str, newline: str = "\n") -> subprocess.CompletedProcess[str]:
+        path = self.base / "decisions.tsv"
+        path.write_text(text, encoding="utf-8", newline=newline)
+        return self.bash(CLEAN_SCRIPT, "--root", str(self.ws), "--apply", "--decisions", str(path),
+                         "--no-fetch", "--no-gh", *extra)
+
+    def test_a_row_without_a_fingerprint_is_refused(self) -> None:
+        header = (f"# clean-workspace-decisions v1\n# scan_id: {layout.parse_scan_id(self.scan().stdout)}\n"
+                  "# approved_by: Test User\n# approved_at: 2026-12-25T00:00:00Z\n")
+        for newline in ("\n", "\r\n"):
+            for row in ("od:design-mocks\tremove\n", "od:design-mocks\tremove\t\tscratch\n"):
+                with self.subTest(row=row, newline=newline):
+                    res = self.run_apply(header + row, newline=newline)
+                    self.assertEqual(3, res.returncode, res.stdout + res.stderr)
+                    self.assertIn("no fingerprint", res.stderr)
+                    self.assertTrue(self.mocks.is_dir())
+
+    def test_the_example_of_the_command_file_is_accepted(self) -> None:
+        text = COMMAND_FILE.read_text(encoding="utf-8")
+        block = re.search(r"^   ```\n(   # clean-workspace-decisions v1\n.*?)^   ```$", text, re.DOTALL | re.MULTILINE)
+        assert block is not None
+        example = re.sub(r"^   ", "", block.group(1), flags=re.MULTILINE)
+        scan = self.scan().stdout
+        example = re.sub(r"<scan_id[^>]*>", layout.parse_scan_id(scan), example)
+        example = example.replace("<human>", "Test User")
+        example = re.sub(r"<UTC[^>]*>", datetime.now(timezone.utc).isoformat(), example)
+        example = example.replace("<fingerprint>", layout.parse_items(scan)["od:design-mocks"]["fp"])
+        res = self.run_apply(example, "--dry-run")
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        self.assertIn("dry-run: would remove", res.stdout)
+        self.assertTrue(self.mocks.is_dir())
+
+
+if __name__ == "__main__":
+    unittest.main()
