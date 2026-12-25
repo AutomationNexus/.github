@@ -164,9 +164,10 @@ branch is deleted only while it still points at the commit of the scan. An appro
 scan keeps. An edit hidden by `skip-worktree` or `assume-unchanged` counts as uncommitted work. An item ID
 that occurs twice, in the scan or in the decisions file, is refused (exit 3). The script never runs
 `git worktree prune`: it would erase the git data of a worktree that was moved by hand. So a worktree whose
-folder was deleted by hand stays registered and its branch stays; a person clears that entry with
-`git -C <clone> worktree remove <old path>`. A check that fails never counts as "nothing found": the item is
-kept or refused. The names of
+folder was deleted by hand stays registered and its branch stays. When the folder is really gone and was not
+just moved, a person clears that entry with `git -C <clone> worktree remove <old path>`; for a moved worktree
+on no branch that would drop the last pointer to its commits. A check that fails never counts as "nothing
+found": the item is kept or refused. `--dry-run` works only with `--apply`. The names of
 ignored secret files (never their contents) are the last field of an `@@ITEM` row, for the approval
 table; `--prune` keeps such a worktree and names them. `--prune` is the legacy
 merged-only path (tip is an ancestor of `origin/dev`/`main`/`master`, or `gh` reports a

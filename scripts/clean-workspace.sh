@@ -209,6 +209,10 @@ if [ "$MODE" = "apply" ]; then
   [ -n "$DECISIONS" ] || die "--apply requires --decisions FILE"
   [ -f "$DECISIONS" ] || die "decisions file not found: $DECISIONS"
 fi
+# --prune has no dry run: without this, "--prune --dry-run" would remove for real.
+if [ "$DRY_RUN" -eq 1 ] && [ "$MODE" != "apply" ]; then
+  die "--dry-run works only with --apply; run --check to see what is there"
+fi
 [ -n "$REPORT" ] && : > "$REPORT"
 
 # ---------- root safety ----------
@@ -325,7 +329,7 @@ count_git_checkouts() { # dir [mindepth] -> git repositories at or below dir, at
   done <<< "$gits"
   while IFS= read -r o; do
     [ -n "$o" ] || continue
-    b="$(dirname -- "$o")"
+    b="${o%/*}"
     if [ -f "${b}/HEAD" ] && [ -d "${b}/refs" ]; then n=$((n + 1)); fi
   done <<< "$objects"
   printf '%s' "$n"
@@ -345,11 +349,15 @@ count_registered_below() { # dir -> registered worktrees of any scanned repo str
   printf '%s' "$n"
 }
 WTS_UNKNOWN=""   # clones whose worktrees git cannot list (collect_registered_worktrees)
+no_number() { # value -> 0 when it is not a plain number: '?', or nothing at all when the check died
+  case "$1" in ''|*[!0-9]*) return 0 ;; esac
+  return 1
+}
 nested_work_below() { # dir mindepth -> how many checkouts/bare repos/registered worktrees it holds; '?' when nobody can tell
   local a b
   a="$(count_git_checkouts "$1" "$2")"
   b="$(count_registered_below "$1")"
-  if [ "$a" = "?" ]; then printf '?'
+  if no_number "$a" || no_number "$b"; then printf '?'
   elif [ "$a" -ge "$b" ] && [ "$a" -gt 0 ]; then printf '%s' "$a"
   elif [ "$b" -gt 0 ]; then printf '%s' "$b"
   elif [ -n "$WTS_UNKNOWN" ]; then printf '?'
@@ -541,7 +549,7 @@ worktree_blocked() { # path branch tip secret_files [quick] -> 0 and BLOCK_REASO
     # Git ignores ignored content when it judges a worktree clean, so removing this one would also
     # delete any checkout, bare repo or registered worktree of any clone that sits inside it.
     n="$(nested_work_below "$wt" 2)"
-    if [ "$n" = "?" ]; then BLOCK_REASON="$(nested_unknown)"; return 0; fi
+    if no_number "$n"; then BLOCK_REASON="$(nested_unknown)"; return 0; fi
     if [ "$n" -gt 0 ]; then
       BLOCK_REASON="contains ${n} nested git checkout(s)/worktree(s); removing it would delete them"; return 0
     fi
@@ -549,6 +557,9 @@ worktree_blocked() { # path branch tip secret_files [quick] -> 0 and BLOCK_REASO
     if [ -n "$BLOCK_REASON" ]; then BLOCK_REASON="holds a link to a folder: ${BLOCK_REASON}"; return 0; fi
     # Git deletes ignored files without a trace: only those a human has approved by name may go.
     read -r n sens names <<< "$(ignored_info "$wt")"
+    if [ "$sens" != "no" ] && [ "$sens" != "yes" ]; then
+      BLOCK_REASON="its ignored files could not be checked"; return 0
+    fi
     if [ "$sens" = "yes" ] && [ "$names" != "$approved" ]; then
       BLOCK_REASON="holds ignored sensitive files that nobody has approved: ${names} -- only --apply with a decisions file may remove them"; return 0
     fi
@@ -918,7 +929,7 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked same_n
   # holds another checkout -- a registered worktree of any clone, a full clone, a bare repo --
   # is never removable, whatever its own branch state: that nested work would go with it.
   local nested; nested="$(nested_work_below "$wt" 2)"
-  if [ "$nested" = "?" ]; then
+  if no_number "$nested"; then
     emit "$id" worktree "$rn" "$rn" "$npath" protected keep "$branch" "$tip" \
       "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "${fp}|nested=?" \
       "$(nested_unknown), kept" "$ign_files"
@@ -1196,7 +1207,7 @@ scan_stray_dirs() { # repo path: unregistered dirs under <repo>/.claude/worktree
     # worktree whose registration was lost (dir/.git), or a clone left deeper down
     # (leftover/sub/Clone2/.git), is real work. Reported, never offered for removal.
     nested="$(nested_work_below "$p" 1)"
-    if [ "$nested" = "?" ]; then
+    if no_number "$nested"; then
       emit "sw:${rn}:.claude/worktrees/${name}" stray "$rn" "$rn" "$npath" protected keep \
         "" "" "?" "no" "" "" "unknown" "0" "no" "0" "$mt" "exists|git-nested=?|${mt}" "$(nested_unknown); reported only"
       continue
@@ -1253,7 +1264,7 @@ scan_orphan_entry() { # path id-name in_worktrees(0|1): classify one leftover en
     # scratch: removing it would destroy clones and any unpushed work in them. Report it,
     # never offer it.
     gits="$(nested_work_below "$p" 1)"
-    if [ "$gits" = "?" ]; then
+    if no_number "$gits"; then
       emit "od:${idname}" orphan "$sugg" "$sugg" "$npath" protected keep \
         "" "" "?" "no" "" "" "unknown" "0" "no" "0" "$mt" "exists|git-nested=?|${mt}" "$(nested_unknown); reported only"
       return 0
@@ -1578,7 +1589,7 @@ apply_record() { # record line
       if [ -e "$path/.git" ]; then action_marker "$id" refused "live git metadata appeared"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0; fi
       # Same nested check as for orphans, at any depth: leftover/sub/Clone2/.git is a clone.
       local stray_nested; stray_nested="$(nested_work_below "$path" 1)"
-      if [ "$stray_nested" = "?" ]; then
+      if no_number "$stray_nested"; then
         action_marker "$id" refused "$(nested_unknown)"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
       fi
       if [ "$stray_nested" -gt 0 ]; then
@@ -1628,7 +1639,7 @@ apply_record() { # record line
       # Re-checked at apply time (not only at scan time): a clone moved in since the scan, or a
       # nested one the scan never offered, must stop the removal.
       local nested_gits; nested_gits="$(nested_work_below "$path" 1)"
-      if [ "$nested_gits" = "?" ]; then
+      if no_number "$nested_gits"; then
         action_marker "$id" refused "$(nested_unknown)"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
       fi
       if [ "$nested_gits" -gt 0 ]; then

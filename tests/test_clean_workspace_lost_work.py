@@ -381,6 +381,31 @@ class FailedCheckTests(WorkCase):
         self.assertNotIn("re-pointed checkout", res.stdout)
         self.assertEqual(5, res.returncode, res.stdout + res.stderr)
 
+    def test_a_dry_run_with_prune_is_refused_and_removes_nothing(self) -> None:
+        done = self.merged_worktree("done")
+        res = self.bash(layout.CLEAN_SCRIPT, "--root", str(self.ws), "--prune", "--dry-run", "--no-fetch", "--no-gh")
+        self.assertTrue(done.is_dir(), res.stdout + res.stderr)
+        self.assertEqual(2, res.returncode, res.stdout + res.stderr)
+        self.assertIn("--dry-run works only with --apply", res.stderr)
+
+    def test_a_check_that_dies_without_an_answer_keeps_the_worktree(self) -> None:
+        wt = self.merged_worktree("silent")
+        whole = layout.CLEAN_SCRIPT.read_text(encoding="utf-8")
+        for name, code, reason in (
+            ("nested_work_below", 1, ""),   # the whole run stops
+            ("ignored_info", 5, "KEPT worktree Uploadarr-silent [silent]: its ignored files could not be checked"),
+        ):
+            with self.subTest(dies=name):
+                self.assertEqual(1, whole.count(f"\n{name}() {{"))
+                broken = self.base / f"dies-in-{name}.sh"
+                broken.write_text(
+                    whole.replace(f"\n{name}() {{", f"\n{name}() {{ exit 1;"), encoding="utf-8", newline="\n"
+                )
+                res = self.bash(broken, "--root", str(self.ws), "--no-fetch", "--no-gh", "--prune")
+                self.assertTrue(wt.is_dir(), res.stdout + res.stderr)
+                self.assertEqual(code, res.returncode, res.stdout + res.stderr)
+                self.assertIn(reason, res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
