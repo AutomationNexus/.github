@@ -168,8 +168,8 @@ Two separate propagation scripts serve different protection models:
   overlay). Used by `scripts/bootstrap-repo.sh` to scaffold a new empty repo; there is no
   live template repo to sync.
 - `scripts/sync-shared-claude.sh` — `_shared/.claude` → app repos (and StackHull).
-  Protected-branch-safe: opens feature-branch PRs to `dev` (to `main` for the main-only
-  StackHull, with a noreply commit identity); preserves repo-specific content. New repos
+  Protected-branch-safe: opens feature-branch PRs to `dev` with a noreply commit identity;
+  preserves repo-specific content. New repos
   get the shared core at scaffold time from `scripts/compose-template.sh`.
 
 ## Do not

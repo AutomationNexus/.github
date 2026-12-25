@@ -32,8 +32,7 @@ Per-repo quirks you must respect:
 - **HomeAssistant, MikroTik_Systems, Proxmox_Systems**: version-file-scoped (a bare
   `VERSION` file, no `pyproject.toml`) — promote bumps `VERSION` and `release-tag.yml`
   cuts the tag and GitHub Release; there is no build/publish job. A merge, promote or tag
-  never writes to a live router or host. `Proxmox_Systems` is new: its first promote seeds
-  `VERSION` and cuts its first tag, so confirm that explicitly with the user.
+  never writes to a live router or host.
 - **StackHull**: on the dev/main flow like the other app repos — promote with
   `promote-dev-to-main.yml` (pyproject-scoped, `strip-dev-only-paths: true`), then a
   **human-pushed `vX.Y.Z` tag** on `main` triggers its own repo-local `release.yml`

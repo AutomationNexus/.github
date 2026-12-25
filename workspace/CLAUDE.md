@@ -80,9 +80,8 @@ containing all the repos you'll touch** — one repo → that repo; several repo
 in one domain → the domain folder; repos in different domains, or governance,
 release, audit and cleanup work → the workspace root.
 
-Clones are moving from the flat layout (`<root>/<repo>`) to the domain layout
-(`<root>/<domain>/<repo>`), one repo at a time; the workspace tooling accepts
-either location during the transition. In the domain layout, parallel-branch
+Clones sit in the domain layout (`<root>/<domain>/<repo>`); the workspace
+tooling still accepts the old flat layout (`<root>/<repo>`). Parallel-branch
 worktrees live under `<root>/_worktrees/<repo>-<purpose>` instead of next to the
 clone (the `../<repo>-<purpose>` examples in this file are the flat-layout form).
 `CLAUDE.md` cascades up through the domain folder; `.claude/` does not.
@@ -100,8 +99,8 @@ repo. Always: feature branch → PR → `dev` → CI green →
 - `promote-dev-to-main.yml` is a manual `workflow_dispatch` in every repo.
 - **`auto-merge.yml`'s CI-Bot merge, not GitHub's native auto-merge**: the
   `auto-merge.yml`/CI-Bot step above is a shared reusable workflow that mints
-  a CI-Bot App token, waits for PR checks to go green, then immediately runs
-  `gh pr merge`. It is not GitHub's native auto-merge queue. That native
+  a CI-Bot App token, looks at the PR checks once per event, runs `gh pr merge`
+  if they are all green, and ends; it never waits on a runner. It is not GitHub's native auto-merge queue. That native
   repo setting (**Allow auto-merge**) is unused org-wide and intentionally
   kept **off** on every org repo (it can only be enabled on public repos on the
   org's Free plan anyway, so it could never be turned on uniformly) — see
@@ -136,15 +135,16 @@ themes, 1440/1024/390.
 - One palette: **Glacier**, dark default plus light. A repo needing another
   palette records an `exceptions:` entry in `governance/registry.yml` — never a
   silent fork. Registered today: `mediarefinery-tailwind`,
-  `memberarr-premiere-palette` (colour and typefaces only) and
-  `uploadarr-colour-themes` (nine user-selectable themes and a heading typeface).
+  `memberarr-premiere-palette` (colour and typefaces only),
+  `uploadarr-colour-themes` (nine user-selectable themes and a heading typeface) and
+  `stackhull-colour-themes` (nine user-selectable themes and its own interface typeface).
 - Adopted (`active`): StackHull (reference implementation) and
   Uploadarr (tokens, fonts, Radix boundary, and the CI axe gate at zero
   violations — `.github` #83; its native-first migration is complete: dialogs,
   checkbox and switch are native elements, and Radix remains only for
   DropdownMenu, Tabs and Tooltip — Uploadarr #126, #128–#134). Memberarr
-  vendors the same tokens byte-identically; its axe gate is not yet re-verified
-  (`governance/design-system.md` §5).
+  vendors the same tokens byte-identically; its axe gate is green in
+  CI (`governance/design-system.md` §5).
 - Change it in `.github` by PR (human-merged) and re-vendor — not in a consumer
   repo, and not as a local override. `scripts/sync-design.sh --check` is the
   desired automation; until it exists, re-vendoring is a manual copy with a
@@ -186,9 +186,7 @@ The starter bundles for groups A and B carry the same wrappers for new repos.
 HomeAssistant, MikroTik_Systems
 and Proxmox_Systems are version-file-scoped (tracked via issue #68): each
 `promote-dev-to-main.yml` wrapper sets `version-file: VERSION` and a
-`release-tag.yml` caller cuts the tag on `main` pushes. `Proxmox_Systems` is new
-and has not promoted yet — its first promote seeds `VERSION` and cuts its first
-tag. StackHull's promote goes through the same workflow, but a release still
+`release-tag.yml` caller cuts the tag on `main` pushes. StackHull's promote goes through the same workflow, but a release still
 needs a human-pushed `vX.Y.Z` tag on `main` (its repo-local `release.yml`), not a
 tag cut by the promote run.
 

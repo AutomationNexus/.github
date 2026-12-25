@@ -26,7 +26,7 @@ copied into place by `scripts/sync-workspace.sh`.
 - The root is found by its `.an-workspace-root` marker file (searched upward from the
   clone, so the clone may live at `platform/.github` or in `_worktrees/`), falling back to
   the clone's parent for the flat layout. A domain folder (`platform`, `cognitivesystems`,
-  `stackhull`, `apps`) or `_worktrees/` is never accepted as the root, and neither is a
+  `apps`) or `_worktrees/` is never accepted as the root, and neither is a
   directory whose parent holds the marker (so a stray marker inside `platform/` cannot make
   the platform desk the root). The filesystem root, a drive root and the home directory are
   refused too, and so is a root where a domain folder, a desk's `CLAUDE.md`/`.claude`, or a

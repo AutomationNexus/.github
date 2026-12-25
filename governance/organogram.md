@@ -41,9 +41,7 @@ exactly-one rule and that each repo's `owning_team` equals its domain's).
 
 "CognitiveSystems" is the infrastructure brand and the id of the
 `cognitivesystems` domain; it is no longer a repo name (the product repo is
-`StackHull`). Domain desk content is not part of this registry change — it ships
-as a separate PR under `workspace/domains/`, and until then the validator warns
-that the desk directories do not exist yet.
+`StackHull`). The desk content is in `workspace/domains/<id>/`.
 
 Work runs at one of three tiers, and **a session opens at the lowest folder
 containing all the repos it will touch**: the **org desk** (workspace root: the
@@ -59,7 +57,7 @@ Third-party repositories the org builds on, outside its own control
 
 | Id | Repo | Visibility | Consumed by | What it is |
 |---|---|---|---|---|
-| `arcrunner-image` | `ghostkernel-core/ARCRunner` | public | `platform`, `cognitivesystems` | Builds the runner image that both ARC runner pools use. Maintained in a personal account, not the org. |
+| `arcrunner-image` | `ghostkernel-core/ARCRunner` | public | `platform`, `cognitivesystems`, `apps` | Builds the runner image that both ARC runner pools use. Maintained in a personal account, not the org. |
 
 ## AI rank chain
 
@@ -114,7 +112,7 @@ repos; starter bundles are scaffolded by `scripts/compose-template.sh` /
 Repo-core teams are **not** children of any org agent in the runtime sense —
 org agents cannot spawn repo-tier agents (subagents cannot spawn subagents,
 and `.claude/` doesn't cascade). The link is a **handoff brief**, produced by
-`/dispatch`, not a spawn. See `../workspace/CLAUDE.md` → "Handoff protocol".
+`/dispatch`, not a spawn. See `../workspace/CLAUDE.md` → "Handoff packet".
 
 ## Repository × team-policy × sync-role matrix
 
@@ -122,7 +120,7 @@ and `.claude/` doesn't cascade). The link is a **handoff brief**, produced by
 |---|---|---|---|---|---|---|---|
 | `.github` | platform | meta | `master` | meta-core | canonical-source | automationnexus-platform | active |
 | ~~`template-*` (5 repos)~~ | platform | — | — | — | — | — | removed 2026-12-21; bundles in `templates/` |
-| `Proxmox_Systems` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | needs-verification |
+| `Proxmox_Systems` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | active |
 | `MikroTik_Systems` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | active |
 | `HomeAssistant` | cognitivesystems | config-only | `dev` | full-core | consumer | automationnexus-cognitivesystems | active |
 | `Topology` | cognitivesystems | minimal | `main` | minimal | consumer | automationnexus-cognitivesystems | active |
@@ -131,10 +129,7 @@ and `.claude/` doesn't cascade). The link is a **handoff brief**, produced by
 | `Memberarr` | apps | full | `dev` | full-core | consumer | automationnexus-apps | active |
 | `MediaRefinery` | apps | full | `dev` | full-core | consumer | automationnexus-apps | active |
 
-Every row above is active and confirmed live except `Proxmox_Systems`
-(`needs-verification`: created 2026-12-19; still to verify are its first promote,
-which seeds `VERSION` and cuts the first tag, and its deny list against the shared
-baseline). All four `apps` repos, `StackHull` included, are on the `dev`/`main`
+Every row above is active and confirmed live. All four `apps` repos, `StackHull` included, are on the `dev`/`main`
 flow since 2026-12-21 (see resolved item 16); no main-only exception remains.
 
 ## Repo-core team (every `full-core`/`meta-core` repo)
@@ -365,22 +360,17 @@ re-organisation:
 - **Workspace refresh.** `workspace/` changed, so `scripts/sync-workspace.sh`
   must refresh the workspace-root copy (human-confirmed); the validator reports the
   drift until then.
-- **Retire `automationnexus-app-maintainers` on GitHub** (admin, human-confirmed).
 - **Memberarr CODEOWNERS** still names `automationnexus-platform`; it should name
   `automationnexus-apps` like the other apps (Memberarr PR).
-- **StackHull**: on the `dev`/`main` flow since 2026-12-21 (item 16); branch protection
-  is classic protection on `dev` and `main` (no ruleset, public repo) and there is no
-  CODEOWNERS file. Its `.claude/` team was committed to `main` while the repo was
-  main-only (StackHull PR #192, 2026-12-20); it is dev-only from now on, so the first
-  promote strips it from `main`. `sync-shared-claude.sh` now targets it with PR base
-  `dev`. Still to do: its workflows use the bare `ubuntu-latest` label (convention is
-  `ubuntu-24.04`); its vendored `tokens.shared.css` differs from the canonical file in
-  the header comment only.
-- **Proxmox_Systems** needs its first promote and a deny-list check before `active`.
-  `scripts/sync-shared-claude.sh` now targets it (default `TARGETS` list and
-  `repo_prefix` `px`); the first run is a separate human-confirmed step, and shared
-  files without the `<!-- repo-specific -->` marker are skipped with a warning until
-  migrated by hand.
+- **StackHull**: classic branch protection on `dev` and `main` (public repo, no
+  ruleset), and no CODEOWNERS file yet. Still to do: every workflow asks for a pinned
+  hosted runner version instead of `ubuntu-latest` (exception
+  `public-repo-ci-github-hosted`). Its vendored `tokens.shared.css` differs from the
+  canonical file in the header comment only.
+- **Shared core in `Proxmox_Systems`**: `scripts/sync-shared-claude.sh` targets it
+  (default `TARGETS` list and `repo_prefix` `px`); each run is a separate human-confirmed
+  step, and shared files without the `<!-- repo-specific -->` marker are skipped with a
+  warning until migrated by hand.
 - **Template bundle text** — `templates/B-python-pypi/CLAUDE.md` and `README.md` now
   name `StackHull` instead of the old repo name `CognitiveSystems` (the bundle is
   canonical; the live `template-python-pypi` repo was removed 2026-12-21).

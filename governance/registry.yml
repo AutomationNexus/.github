@@ -48,8 +48,7 @@ human_teams:
 
   # Domain teams: each holds write on exactly the repos of its own domain (see
   # `domains:` below). They replace the single app-maintainers team, which is retired in
-  # this registry; deleting the live GitHub team is a human-confirmed admin step that
-  # follows this change. (The former automationnexus-stackhull team was retired into
+  # this registry and deleted on GitHub. (The former automationnexus-stackhull team was retired into
   # automationnexus-apps on 2026-12-20 when the stackhull domain merged into apps.)
   - slug: automationnexus-cognitivesystems
     purpose: Owns the cognitivesystems domain -- the live-infrastructure digital twins (Proxmox_Systems, MikroTik_Systems, HomeAssistant) and the derived Topology diagram.
@@ -143,7 +142,7 @@ domains:
       The application repos on the org's shared CI, QA-gate, coverage-baseline and
       design-system stack -- Uploadarr, Memberarr and MediaRefinery (Uploadarr and
       Memberarr ship as StackHull packs) -- and the StackHull product repo itself
-      (public, main-only; defines the pack contract the app repos ship against). The
+      (public, dev/main; defines the pack contract the app repos ship against). The
       former stackhull domain was merged into apps on 2026-12-20.
     repos:
       - StackHull
@@ -435,13 +434,12 @@ repositories:
       reference implementation (governance/design-system.md). The full-core .claude/
       team (core agents architect, qa-gatekeeper, reviewer, security-auditor; domain
       agents app-engineer, frontend-engineer; commands app, execute, qa, prepush,
-      release; settings.json) is committed on dev -- it was committed to main
-      (StackHull PR #192, 2026-12-20) while the repo was main-only, and the first
-      promote strips it from main as for every dev/main repo. Runtime state and
+      release; settings.json) is committed on dev and stripped from main by the
+      promote, as for every dev/main repo. Runtime state and
       CLAUDE.local.md are not tracked. sync-shared-claude.sh targets this repo with PR
       base dev like every other consumer; the shared-core files carry the
       <!-- repo-specific --> marker, so the repo-specific tails are preserved.
-      Branch protection protects dev and main with the seven CI checks (see
+      Classic branch protection on dev and main requires the seven CI checks (see
       governance/organogram.md). No CODEOWNERS file yet.
 
   - repo: MediaRefinery
@@ -531,7 +529,7 @@ repositories:
       build/publish job) landed in automationnexus/.github. Since then the consumer
       side has landed too (verified live 2026-12-19): HomeAssistant's own
       promote-dev-to-main.yml wrapper sets version-file: VERSION, its release.yml
-      calls release-tag.yml@v1, and vX.Y.Z tags exist (latest release v0.0.7), so
+      calls release-tag.yml@v1, and vX.Y.Z tags exist, so
       org-project-sync has a tag to compare HA merges against.
 
   - repo: MikroTik_Systems
@@ -575,7 +573,7 @@ repositories:
     sync_role: consumer
     domain: cognitivesystems
     owning_team: automationnexus-cognitivesystems
-    state: needs-verification
+    state: active
     notes: >
       Private digital twin of the Proxmox hosts, their VMs and the k3s/ARC runner pool,
       created 2026-12-19 from the E (ha-config) starter bundle and set up the same way as
@@ -586,11 +584,9 @@ repositories:
       live 2026-12-19: private, dev/main, promote-dev-to-main wrapper with
       version-file: VERSION and a release-tag.yml caller, the four core agents plus
       host-planner, host-engineer, host-auditor, host-inspector (read-only) and
-      rollout-operator on dev, four scaffold/import PRs merged. Still to verify before
-      state can move to active: the first promote that seeds VERSION and cuts the first
-      vX.Y.Z tag, and the settings.json deny list against the shared baseline (no
-      local clone sits at the workspace root yet, so the validator's local checks warn
-      and skip). sync-shared-claude.sh targets this repo (default TARGETS list and
+      rollout-operator on dev. Promoted and tagged since (VERSION on main, vX.Y.Z tags),
+      and its settings.json deny list holds the shared baseline.
+      sync-shared-claude.sh targets this repo (default TARGETS list and
       repo_prefix `px`); its first run is a separate human-confirmed step, and a shared
       file that lacks the repo-specific marker is skipped with a warning until it is
       migrated by hand. Private Free-plan repo, so no rulesets: CI guards plus
@@ -803,7 +799,7 @@ external_dependencies:
       Builds the container image that both ARC runner pools (one per Proxmox host) run
       their jobs in. Node and the Playwright Chromium build are baked into it, which is
       what removes the per-job setup cost measured in docs/ci-performance.md.
-    consumed_by: [platform, cognitivesystems]
+    consumed_by: [platform, cognitivesystems, apps]
     owning_team: automationnexus-platform
     state: active
     review_trigger: >

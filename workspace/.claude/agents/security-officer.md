@@ -26,10 +26,10 @@ repo clones in the workspace, in priority order:
    matches the `templates/_shared` baseline (flag any weakening or gap);
    `.github/dev-only-paths` present in every dev/main repo so `CLAUDE.md`/`.claude/`
    never reach `main`.
-4. **Rulesets / branch protection**: public repos carry `protect-dev`/`protect-main`
-   with the CI-Bot App as the only bypass actor; private repos rely on CI guards.
-   StackHull is public and on the dev/main flow since 2026-12-21, so `protect-dev`
-   and `protect-main` apply (applied 2026-12-21). Re-check live. The ARC runner image is
+4. **Rulesets / branch protection**: MediaRefinery carries the rulesets
+   `protect-dev`/`protect-main` with the CI-Bot App as the only bypass actor, `.github`
+   carries `protect-master`, and StackHull uses classic branch protection on `dev` and
+   `main` instead of rulesets; private repos rely on CI guards. Re-check live. The ARC runner image is
    an external dependency
    (`external_dependencies:` in `governance/registry.yml`) — review how the runner pools
    reference it and that its source repo stays public.

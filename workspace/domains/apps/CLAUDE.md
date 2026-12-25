@@ -20,7 +20,7 @@ this table is a convenience copy). Owning team `automationnexus-apps`.
 |---|---|---|---|---|
 | `StackHull` | **public** | GitHub-hosted, pinned version | `dev`/`main` | The product: installs and manages self-hosted apps and defines the pack contract; design-system reference implementation |
 | `Uploadarr` | private | ARC pools | `dev`/`main` | Ships as a StackHull pack; design-system adopter |
-| `Memberarr` | private | ARC pools | `dev`/`main` | Ships as a StackHull pack; design-system adopter (axe gate re-verification pending) |
+| `Memberarr` | private | ARC pools | `dev`/`main` | Ships as a StackHull pack; design-system adopter (registered palette override) |
 | `MediaRefinery` | **public** | GitHub-hosted `ubuntu-24.04` | `dev`/`main` | Not a pack; registered design-system exception (`mediarefinery-tailwind`) |
 
 All four repos are pyproject-scoped (auto-versioned) with a React frontend. `StackHull` is
@@ -123,9 +123,8 @@ before any push, PR operation, dispatch or merge:
   Unlike the other app repos the promote run does not cut the tag for StackHull.
 - Its CI runs on GitHub-hosted runners (public repo, exception `public-repo-ci-github-hosted`).
   Verify with `runner_name` in the job record, not with green checks.
-- Its `.claude/` team lives on `dev` like every other consumer: it was committed to `main` by
-  PR #192 (2026-12-20, while the repo was main-only), and the first promote strips it from `main`.
-  `sync-shared-claude.sh` targets it with PR base `dev`.
+- Its `.claude/` team lives on `dev` like every other consumer: the promote
+  strips it from `main`. `sync-shared-claude.sh` targets it with PR base `dev`.
 
 ### Stop points that need a human
 
@@ -175,8 +174,9 @@ by PR and re-vendor; never patch a vendored copy or add a second widget library 
 **MediaRefinery is the one app exempt from the shared tokens** (exception `mediarefinery-tailwind`, a Tailwind
 frontend): do not "fix" it toward the shared tokens without a registry change first. Memberarr keeps the
 shared tokens but has a registered palette override (exception `memberarr-premiere-palette`, colour and
-typefaces only), and so does Uploadarr (exception `uploadarr-colour-themes`, nine user-selectable themes
-and a heading typeface).
+typefaces only), and so do Uploadarr (exception `uploadarr-colour-themes`, nine user-selectable themes
+and a heading typeface) and StackHull itself (exception `stackhull-colour-themes`, nine user-selectable
+themes and its own interface typeface).
 
 ### Pack contract
 
