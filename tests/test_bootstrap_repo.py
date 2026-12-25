@@ -58,6 +58,13 @@ class BootstrapRepo(WorkflowScriptCase):
         self.assertNotEqual(code, 0, log)
         self.assertFalse((self.tmp / "calls").exists(), "gh was called")
 
+    def test_a_wrong_group_or_visibility_stops_before_the_first_change(self) -> None:
+        for group, visibility in (("F", "private"), ("b", "private"), ("A", "Public"), ("A", "")):
+            with self.subTest(group=group, visibility=visibility):
+                code, log = self.bootstrap(group, visibility)
+                self.assertNotEqual(code, 0, log)
+                self.assertFalse((self.tmp / "calls").exists(), "gh was called")
+
     def test_secrets_are_there_before_the_first_commit(self) -> None:
         code, log = self.bootstrap("A", "private")
         self.assertEqual(code, 0, log)

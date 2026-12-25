@@ -26,6 +26,14 @@ RULESET_DIR="$(cd "${SCRIPT_DIR}/../rulesets" && pwd)"
 
 # Everything this run needs, before the first change: a repo that is scaffolded and then
 # has no secrets is half wired, and its first workflow runs fail.
+case "$GROUP" in
+  A|B|C|D|E) ;;
+  *) echo "The group must be A, B, C, D or E, not: ${GROUP}" >&2; exit 1 ;;
+esac
+case "$VIS" in
+  public|private) ;;
+  *) echo "The visibility must be public or private, not: ${VIS}" >&2; exit 1 ;;
+esac
 : "${CI_BOT_APP_ID:?set CI_BOT_APP_ID}"
 : "${CI_BOT_APP_PRIVATE_KEY_PATH:?set CI_BOT_APP_PRIVATE_KEY_PATH}"
 if [ ! -r "$CI_BOT_APP_PRIVATE_KEY_PATH" ]; then
