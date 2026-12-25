@@ -98,7 +98,7 @@ class BoardNumberTests(unittest.TestCase):
         self.assertEqual([], calls)
 
     def test_the_number_is_the_one_the_board_workflows_use(self) -> None:
-        number = re.search(r"^NUMBER=(\d+)$", SCRIPT.read_text(encoding="utf-8"), re.M)
+        number = re.search(r"^NUMBER=(\d+)$", SCRIPT.read_text(encoding="utf-8"), re.MULTILINE)
         assert number is not None
         for name in ("org-project-sync.yml", "board-digest.yml"):
             text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
