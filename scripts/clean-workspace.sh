@@ -27,6 +27,8 @@
 #   * clones, .claude/, CLAUDE.md, CLAUDE.local.md, the root marker file, the domain
 #     folders and _worktrees/ are never removable;
 #   * uncommitted work is never removed (dirty trees are kept and reported);
+#   * a worktree that a session may be working in is never removed: a git lock file, or an entry
+#     in its logs/HEAD younger than 24 hours. What cannot be read counts as in use;
 #   * nothing outside the workspace root is ever touched;
 #   * the only thing that authorises a non-merged removal is a decisions file whose
 #     header carries scan_id / approved_by / approved_at and whose remove rows carry the
@@ -433,6 +435,46 @@ dirty_state() { # path -> clean|crlf|dirty
   fi
 }
 
+BUSY_SECONDS=86400
+
+worktree_busy() { # worktree path -> why a session may be working in it; empty when nothing says so
+  # Whatever cannot be answered is a reason too: a wrong "in use" keeps a folder a little longer,
+  # a wrong "not in use" deletes it under a running session.
+  local wt="$1" gd f log last now
+  if [ ! -f "${wt}/.git" ]; then
+    printf 'the folder or its .git file is missing, so its state is unknown'; return 0
+  fi
+  # In a worktree .git is a file; locks and the log live in <clone>/.git/worktrees/<name>/.
+  gd="$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null)" || gd=""
+  gd="${gd%$'\r'}"
+  if [ -z "$gd" ] || [ ! -d "$gd" ]; then
+    printf 'git cannot read it, so its state is unknown'; return 0
+  fi
+  for f in "$gd"/*.lock "${gd}/locked"; do
+    if [ -e "$f" ]; then printf 'git lock file %s present' "$(basename -- "$f")"; return 0; fi
+  done
+  # The newest entry of any line, not the date of a file: `git status` rewrites the index.
+  log="${gd}/logs/HEAD"
+  last="$(awk -F '\t' '{ n = split($1, w, " "); if (n > 1 && w[n-1] ~ /^[0-9]+$/ && w[n-1] + 0 > m) m = w[n-1] + 0 } END { printf "%.0f", m }' "$log" 2>/dev/null)" || last=0
+  # git empties a log whose entries have all expired; then its own date bounds the last entry.
+  if [ -f "$log" ] && [ ! -s "$log" ]; then last="$(stat -c %Y "$log" 2>/dev/null || echo 0)"; fi
+  if [ "${last:-0}" -eq 0 ]; then
+    printf 'its git log (logs/HEAD) cannot be read, so its last use is unknown'; return 0
+  fi
+  now="$(date +%s)"
+  if [ $((now - last)) -lt "$BUSY_SECONDS" ]; then
+    printf 'its git log (logs/HEAD) has an entry younger than 24 hours'
+  fi
+  return 0
+}
+
+worktree_blocker() { # path -> why this worktree must not be removed right now; empty when nothing stops it
+  local why
+  why="$(worktree_busy "$1")"
+  if [ -n "$why" ]; then printf 'may be in use: %s' "$why"; return 0; fi
+  return 0
+}
+
 ignored_info() { # path -> "count sensitive"
   local p="$1" list n=0 sens="no"
   list="$(git -C "$p" ls-files --others --ignored --exclude-standard 2>/dev/null || true)"
@@ -664,10 +706,12 @@ scan_worktree() { # repo primary_path wt_path head branch detached locked prunab
       "uncommitted changes inside (${ign_n} ignored${ign_sens:+, sensitive ignored=${ign_sens}})"
     return 0
   fi
-  if [ "$locked" = "1" ] || [ -e "${wt}/.git/index.lock" ]; then
+  local busy; busy="$(worktree_busy "$wt")"
+  if [ "$locked" = "1" ]; then busy="locked with 'git worktree lock'"; fi
+  if [ -n "$busy" ]; then
     emit "wt:${rn}:${name}" worktree "$rn" "$rn" "$npath" active keep "$branch" "$tip" \
       "$age" "$remote" "$pr_state" "$pr_num" "$dirty" "$ign_n" "$ign_sens" "" "" "$fp" \
-      "locked or index.lock present (in use)"
+      "may be in use, kept: ${busy}"
     return 0
   fi
   # Removing a worktree removes everything inside it, and git does not look at IGNORED content
@@ -801,7 +845,7 @@ scan_repo() { # repo path
     case "$br" in dev|main|master) continue ;; esac
     # the branch checked out in the primary clone is handled as a co: checkout item
     [ -n "$cur_branch" ] && [ "$br" = "$cur_branch" ] && continue
-    local checked_out=0 merged=0 wt_path="" wt_dirty=0 wt_nested=0
+    local checked_out=0 merged=0 wt_path="" wt_dirty=0 wt_nested=0 wt_kept=""
     printf '%s\n' "$wt_text" | grep -Fq "branch refs/heads/${br}" && checked_out=1
     is_merged_ref "$repo" "$br" "$tip" && merged=1
     if [ "$checked_out" -eq 1 ] && [ "$merged" -eq 0 ]; then continue; fi
@@ -817,6 +861,8 @@ scan_repo() { # repo path
          [ "$(nested_work_below "$wt_path" 2)" -gt 0 ]; then
         wt_nested=1
       fi
+      # whatever else keeps the worktree (it may be in use, ...) keeps its branch too
+      wt_kept="$(awk -F "$TAB" -v r="$rn" -v b="$br" '$2=="worktree" && $3==r && $8==b && $7=="keep" {print $6; exit}' "$ITEMS_FILE")"
     fi
     remote="$(on_remote "$repo" "$tip")"
     age="$(commit_age_days "$repo" "$br")"
@@ -831,6 +877,8 @@ scan_repo() { # repo path
       state="keep-dirty"; action="keep"
     elif [ "$merged" -eq 1 ] && [ "$wt_nested" -eq 1 ]; then
       state="protected"; action="keep"
+    elif [ "$merged" -eq 1 ] && [ -n "$wt_kept" ]; then
+      state="$wt_kept"; action="keep"
     elif [ "$merged" -eq 1 ]; then
       state="merged"; action="remove"
     elif [ "$pr_state" = "OPEN" ]; then
@@ -850,6 +898,8 @@ scan_repo() { # repo path
       br_note="merged, but checked out in ${wt_path##*/} with uncommitted changes (kept)"
     elif [ "$checked_out" -eq 1 ] && [ "$merged" -eq 1 ] && [ "$wt_nested" -eq 1 ]; then
       br_note="merged, but checked out in ${wt_path##*/}, which holds nested git checkouts and is kept (so is this branch)"
+    elif [ "$checked_out" -eq 1 ] && [ "$merged" -eq 1 ] && [ -n "$wt_kept" ]; then
+      br_note="merged, but checked out in ${wt_path##*/}, which is kept (${wt_kept}; so is this branch)"
     elif [ "$checked_out" -eq 1 ] && [ "$merged" -eq 1 ]; then
       br_note="merged; deletable once its worktree is removed (applied first)"
     fi
@@ -1211,6 +1261,10 @@ apply_record() { # record line
       if [ "${nested_here:-0}" -gt 0 ]; then
         action_marker "$id" refused "contains ${nested_here} nested git checkout(s)/worktree(s); removing it would delete them"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
       fi
+      local blocker; blocker="$(worktree_blocker "$path")"
+      if [ -n "$blocker" ]; then
+        action_marker "$id" refused "$blocker"; ACT_REFUSED=$((ACT_REFUSED+1)); return 0
+      fi
       if [ "$DRY_RUN" -eq 1 ]; then action_marker "$id" kept "dry-run: would remove worktree ${path##*/}"; ACT_OK=$((ACT_OK+1)); return 0; fi
       if [ "$branch" = "DETACHED" ] && [ "$state" = "pending-detached" ]; then
         local rescue="cleanws/rescue/${repo}/$(basename "$path" | tr -c 'A-Za-z0-9._-' '-')-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -1345,7 +1399,7 @@ run_apply() {
 # ---------- legacy prune (merged-only, same semantics as before) ----------
 run_prune() {
   run_scan
-  local rec id kind repo path branch tip ok repo_dir repo_path nested_here now_dirty
+  local rec id kind repo path branch tip ok repo_dir repo_path nested_here now_dirty blocker
   while IFS= read -r rec; do
     [ -n "$rec" ] || continue
     id="$(printf '%s' "$rec" | cut -f1)"
@@ -1383,6 +1437,12 @@ run_prune() {
         now_dirty="$(dirty_state "$path")"
         if [ "$now_dirty" = "dirty" ]; then
           note "KEPT worktree ${path##*/} [${branch}]: working tree is dirty now"
+          ACT_REFUSED=$((ACT_REFUSED+1))
+          continue
+        fi
+        blocker="$(worktree_blocker "$path")"
+        if [ -n "$blocker" ]; then
+          note "KEPT worktree ${path##*/} [${branch}]: ${blocker}"
           ACT_REFUSED=$((ACT_REFUSED+1))
           continue
         fi

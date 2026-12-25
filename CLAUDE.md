@@ -155,7 +155,9 @@ exact IDs in a `scan_id`-stamped, human-approved decisions file, after re-scanni
 comparing per-item fingerprints (state moved → exit 4; refused/failed → exit 5, never
 force-retried); `--verify` asserts the base holds only clones (flat or under a domain folder)
 + `_worktrees/` + `.claude` + `CLAUDE.md`.
-Uncommitted work is never removed — it is reported and kept. `--prune` is the legacy
+Uncommitted work is never removed — it is reported and kept. A worktree that may be in use (a git
+lock file, a `logs/HEAD` entry younger than 24 hours, or a state that cannot be read) is `active`
+and kept, and is looked at again right before a removal. `--prune` is the legacy
 merged-only path (tip is an ancestor of `origin/dev`/`main`/`master`, or `gh` reports a
 MERGED PR for the branch). `/clean-workspace` (platform-desk command) is the only sanctioned path and
 runs one read-only consult per repo reading that repo's own `CLAUDE.md`/agents before the

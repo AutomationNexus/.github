@@ -1,0 +1,162 @@
+"""Guards of scripts/clean-workspace.sh that keep a worktree another session still needs.
+
+Every fixture is a throwaway root in a temp folder with real git repositories. A worktree made by
+RepoFactory has an old entry in its logs/HEAD, so without a guard each one here is removable; each
+class keeps such a plain worktree next to the guarded ones as the control.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import time
+import unittest
+from pathlib import Path
+
+import test_domain_layout as layout
+
+CLEAN_SCRIPT = layout.CLEAN_SCRIPT
+COMMAND_FILE = layout.ROOT / "workspace/domains/platform/.claude/commands/clean-workspace.md"
+
+
+class GuardCase(layout.DomainRootLinkCase):
+    def merged_worktree(self, name: str) -> Path:
+        wt = self.ws / "_worktrees" / f"Uploadarr-{name}"
+        self.factory.branch_worktree(self.repo, name, wt, merge_into_dev=True)
+        return wt
+
+    def git_dir(self, wt: Path) -> Path:
+        return Path(layout.git(wt, "rev-parse", "--absolute-git-dir").stdout.strip())
+
+    def items(self) -> dict[str, dict[str, str]]:
+        scan = self.scan()
+        self.assertEqual(0, scan.returncode, scan.stdout + scan.stderr)
+        return layout.parse_items(scan.stdout)
+
+    def has_branch(self, name: str) -> bool:
+        return bool(layout.git(self.repo, "branch", "--list", name).stdout.strip())
+
+    def assert_kept(self, items: dict[str, dict[str, str]], name: str, state: str) -> None:
+        """The worktree and the branch checked out in it are both off the removal list."""
+        for item_id in (f"wt:Uploadarr:Uploadarr-{name}", f"br:Uploadarr:{name}"):
+            self.assertEqual((state, "keep"), (items[item_id]["state"], items[item_id]["action"]),
+                             items[item_id])
+
+
+@unittest.skipUnless(layout.BASH and layout.GIT, "requires bash and git")
+class WorktreeInUseTests(GuardCase):
+    def test_a_lock_file_keeps_the_worktree(self) -> None:
+        wt, plain = self.merged_worktree("busy"), self.merged_worktree("plain")
+        (self.git_dir(wt) / "index.lock").write_text("")
+        items = self.items()
+        self.assert_kept(items, "busy", "active")
+        self.assertIn("index.lock", items["wt:Uploadarr:Uploadarr-busy"]["note"])
+        self.assertEqual("remove", items["wt:Uploadarr:Uploadarr-plain"]["action"])
+
+        res = self.prune()
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        self.assertTrue((wt / "file.txt").is_file(), res.stdout)
+        self.assertTrue(self.has_branch("busy"))
+        self.assertFalse(plain.exists(), res.stdout)
+
+    def test_an_approval_does_not_beat_a_lock_file(self) -> None:
+        wt = self.merged_worktree("busy")
+        (self.git_dir(wt) / "index.lock").write_text("")
+        res = self.apply("wt:Uploadarr:Uploadarr-busy")
+        self.assertEqual(5, res.returncode, res.stdout + res.stderr)
+        self.assertIn("result=refused", res.stdout)
+        self.assertTrue((wt / "file.txt").is_file())
+
+    def test_a_new_worktree_without_commits_is_kept(self) -> None:
+        wt = self.ws / "_worktrees" / "Uploadarr-fresh"
+        layout.git(self.repo, "worktree", "add", "--quiet", "-b", "fresh", str(wt), "origin/dev")
+        self.assert_kept(self.items(), "fresh", "active")
+        res = self.prune()
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        self.assertTrue((wt / "file.txt").is_file(), res.stdout)
+        self.assertTrue(self.has_branch("fresh"))
+
+    def test_an_old_last_line_does_not_hide_a_young_entry(self) -> None:
+        wt = self.merged_worktree("mixed")
+        log = self.git_dir(wt) / "logs" / "HEAD"
+        old_line = log.read_text().splitlines()[-1]
+        young = re.sub(r"> \d+ ", f"> {int(time.time()) - 3600} ", old_line)
+        log.write_text(f"{young}\n{old_line}\n", newline="\n")
+        self.assert_kept(self.items(), "mixed", "active")
+
+    def test_what_cannot_be_read_counts_as_in_use(self) -> None:
+        no_log, garbled, no_git = (self.merged_worktree(n) for n in ("nolog", "garbled", "nogit"))
+        (self.git_dir(no_log) / "logs" / "HEAD").unlink()
+        (self.git_dir(garbled) / "logs" / "HEAD").write_text("not a log line\n")
+        (no_git / ".git").unlink()
+        items = self.items()
+        for name in ("nolog", "garbled", "nogit"):
+            self.assert_kept(items, name, "active")
+
+    def test_an_emptied_log_is_judged_by_its_own_date(self) -> None:
+        # git empties the log of a worktree whose entries have all expired
+        old, young = self.merged_worktree("oldlog"), self.merged_worktree("younglog")
+        for wt in (old, young):
+            (self.git_dir(wt) / "logs" / "HEAD").write_text("")
+        two_days_ago = time.time() - 2 * 86400
+        os.utime(self.git_dir(old) / "logs" / "HEAD", (two_days_ago, two_days_ago))
+        items = self.items()
+        self.assertEqual("remove", items["wt:Uploadarr:Uploadarr-oldlog"]["action"])
+        self.assert_kept(items, "younglog", "active")
+
+
+@unittest.skipUnless(layout.BASH and layout.GIT, "requires bash and git")
+class LateChangeTests(GuardCase):
+    """The scan is minutes old when a worktree is removed. A `git` shim runs LATE once, at the
+    first look at the worktree after the scan has ended."""
+
+    def run_with_late_change(self, late: str, *args: str) -> subprocess.CompletedProcess[str]:
+        shim_dir, report = self.base / "shim", self.base / "report.txt"
+        shim = layout.write(
+            shim_dir / "git",
+            "#!/bin/sh\n"
+            'case "$*" in\n'
+            '  *"Uploadarr-late status --porcelain"*)\n'
+            '    if [ ! -e "$AN_FIRED" ] && grep -q "@@PLAN" "$AN_REPORT" 2>/dev/null; then\n'
+            '      : > "$AN_FIRED"\n'
+            f"      {late}\n"
+            "    fi ;;\n"
+            "esac\n"
+            'exec "$AN_REAL_GIT" "$@"\n',
+        )
+        shim.chmod(0o755)
+        fired = self.base / "fired"
+        fired.unlink(missing_ok=True)
+        env = self.env()
+        path_key = next(k for k in env if k.upper() == "PATH")
+        env[path_key] = str(shim_dir) + os.pathsep + env[path_key]
+        env.update({"AN_FIRED": fired.as_posix(), "AN_REPORT": report.as_posix(),
+                    "AN_REAL_GIT": Path(layout.GIT or "git").as_posix()})
+        res = layout.run_bash(env, CLEAN_SCRIPT, "--root", str(self.ws), *args, "--no-fetch",
+                              "--no-gh", "--report", str(report))
+        self.assertTrue(fired.exists(), "the late change never happened: " + res.stdout + res.stderr)
+        return res
+
+    def check_both_ways(self, late: str, reason: str) -> None:
+        """--prune and --apply both refuse because of what LATE did."""
+        wt = self.ws / "_worktrees" / "Uploadarr-late"
+        scan = self.scan()
+        item = "wt:Uploadarr:Uploadarr-late"
+        rec = layout.parse_items(scan.stdout)[item]
+        self.assertEqual("remove", rec["action"], rec)
+        decisions = self.write_decisions(layout.parse_scan_id(scan.stdout), [(item, rec["fp"])])
+        for args in (("--prune",), ("--apply", "--decisions", str(decisions))):
+            with self.subTest(mode=args[0]):
+                res = self.run_with_late_change(late, *args)
+                self.assertEqual(5, res.returncode, res.stdout + res.stderr)
+                self.assertIn(reason, res.stdout)
+                self.assertTrue((wt / "file.txt").is_file())
+                self.undo_late_change()
+
+    def undo_late_change(self) -> None:
+        self.late_path.unlink(missing_ok=True)
+
+    def test_a_session_that_starts_after_the_scan_keeps_its_worktree(self) -> None:
+        self.late_path = self.git_dir(self.merged_worktree("late")) / "index.lock"
+        self.check_both_ways(f': > "{self.late_path.as_posix()}"', "may be in use")

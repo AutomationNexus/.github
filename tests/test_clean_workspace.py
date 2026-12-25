@@ -87,7 +87,8 @@ class CleanWorkspaceTests(unittest.TestCase):
         self.commit(self.cs, "old local commit", OLD_DATE)
         old_sha = git(self.cs, "rev-parse", "HEAD").stdout.strip()
         git(self.cs, "switch", "dev")
-        git(self.cs, "worktree", "add", "--detach", str(self.detached_wt), old_sha)
+        git(self.cs, "worktree", "add", "--detach", str(self.detached_wt), old_sha,
+            env={"GIT_COMMITTER_DATE": OLD_DATE})
         self.old_sha = old_sha
 
         # orphan dirs and an unregistered worktree remnant
@@ -139,7 +140,9 @@ class CleanWorkspaceTests(unittest.TestCase):
         if merge_into_dev:
             git(self.cs, "merge", "--quiet", "--no-ff", "-m", f"merge {branch}", branch)
             git(self.cs, "push", "--quiet", "origin", "dev")
-        git(self.cs, "worktree", "add", "--quiet", str(path), branch)
+        # an old entry in logs/HEAD: a worktree made less than a day ago counts as in use
+        git(self.cs, "worktree", "add", "--quiet", str(path), branch,
+            env={"GIT_COMMITTER_DATE": NOW_DATE})
 
     def env(self) -> dict[str, str]:
         e = os.environ.copy()
