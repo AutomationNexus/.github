@@ -8,10 +8,15 @@ dispatched, no branch is touched, no GitHub call is made.
 
 from __future__ import annotations
 
+import base64
 import importlib.util
+import json
+import re
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 VALIDATOR_PATH = REPO_ROOT / "scripts" / "validate-governance.py"
@@ -148,6 +153,161 @@ class GovernanceScenarioTests(unittest.TestCase):
         self.assertIn('report.warn("live-teams"', validator_src)
         self.assertNotIn('report.error("live-security"', validator_src)
         self.assertNotIn('report.error("live-teams"', validator_src)
+
+
+def _findings(report: Any) -> list[str]:
+    return [line for line in report.render().splitlines() if re.search(r"\b(WARN|ERROR)\b", line)]
+
+
+class LiveCheckTests(unittest.TestCase):
+    """The --live checks against a faked GitHub API: no call leaves the machine."""
+
+    def run_check(self, func: Any, *args: Any, api: dict[str, Any]) -> str:
+        """Run one live check. `api` maps a path to its data, or to a (data, status, error) tuple;
+        a path that is not listed answers 404."""
+        def fake(path: str) -> tuple[Any, int | None, str | None]:
+            answer = api.get(path, (None, 404, "HTTP 404: Not Found"))
+            return answer if isinstance(answer, tuple) else (answer, 200, None)
+
+        report = VALIDATOR.Report()
+        with mock.patch.object(VALIDATOR, "gh_api", side_effect=fake):
+            func(*args, report)
+        self.assertFalse(report.has_errors, report.render())
+        return "\n".join(_findings(report))
+
+    FORBIDDEN = (None, 403, "HTTP 403: Forbidden")
+    OFFLINE = (None, None, "timed out")
+
+    # Teams ---------------------------------------------------------------------
+    def test_active_team_that_exists_is_no_finding(self) -> None:
+        out = self.run_check(VALIDATOR.check_live_teams, {"team-a": "active"}, api={"orgs/AutomationNexus/teams/team-a": {"slug": "team-a"}})
+        self.assertEqual(out, "")
+
+    def test_team_state_that_disagrees_with_github_is_reported(self) -> None:
+        out = self.run_check(VALIDATOR.check_live_teams, {"gone": "active", "new": "desired"}, api={"orgs/AutomationNexus/teams/new": {"slug": "new"}})
+        self.assertIn("gone: registry state is 'active', but the team does not exist", out)
+        self.assertIn("new: exists live", out)
+
+    def test_team_that_cannot_be_asked_is_not_checked(self) -> None:
+        out = self.run_check(VALIDATOR.check_live_teams, {"team-a": "active"}, api={"orgs/AutomationNexus/teams/team-a": self.OFFLINE})
+        self.assertIn("team-a: not checked", out)
+
+    # Branch protection ---------------------------------------------------------
+    REPO = {"app": {"default_branch": "dev"}}
+    PUBLIC = {
+        "visibility": "public",
+        "security_and_analysis": {k: {"status": "enabled"} for k in ("secret_scanning", "secret_scanning_push_protection", "dependabot_security_updates")},
+    }
+
+    def protection(self, dev: Any, main: Any) -> str:
+        base = "repos/AutomationNexus/app"
+        api = {base: self.PUBLIC, f"{base}/rulesets": [], f"{base}/branches/dev": dev, f"{base}/branches/main": main}
+        return self.run_check(VALIDATOR.check_live_security_and_rulesets, self.REPO, api=api)
+
+    def test_classic_branch_protection_counts_without_rulesets(self) -> None:
+        self.assertEqual(self.protection({"protected": True}, {"protected": True}), "")
+
+    def test_unprotected_branch_is_named(self) -> None:
+        out = self.protection({"protected": True}, {"protected": False})
+        self.assertIn("'main'", out)
+        self.assertNotIn("'dev'", out)
+
+    def test_protection_that_cannot_be_asked_is_not_checked(self) -> None:
+        self.assertIn("not checked", self.protection({"protected": True}, self.FORBIDDEN))
+
+    def test_hidden_security_settings_are_not_checked(self) -> None:
+        base = "repos/AutomationNexus/app"
+        out = self.run_check(
+            VALIDATOR.check_live_security_and_rulesets, self.REPO,
+            api={base: {"visibility": "public"}, f"{base}/rulesets": [{"name": "protect-dev"}]},
+        )
+        self.assertIn("security settings not checked", out)
+        self.assertNotIn("not enabled", out)
+
+    # CODEOWNERS ----------------------------------------------------------------
+    def codeowners(self, errors: Any, teams: Any) -> str:
+        text = "* @AutomationNexus/team-a\n/.github/ @AutomationNexus/team-b\n"
+        base = "repos/AutomationNexus/app"
+        api = {
+            f"{base}/contents/.github/CODEOWNERS?ref=dev": {"content": base64.b64encode(text.encode()).decode()},
+            f"{base}/codeowners/errors?ref=dev": errors,
+            f"{base}/teams?per_page=100": teams,
+        }
+        return self.run_check(VALIDATOR.check_live_codeowners, self.REPO, {"team-a", "team-b"}, api=api)
+
+    WRITERS = [{"slug": "team-a", "permission": "push"}, {"slug": "team-b", "permission": "maintain"}]
+
+    def test_codeowners_errors_are_reported_with_their_line(self) -> None:
+        out = self.codeowners({"errors": [{"line": 2, "kind": "Unknown owner"}]}, self.WRITERS)
+        self.assertIn("line 2: Unknown owner", out)
+
+    def test_team_without_write_cannot_be_an_owner(self) -> None:
+        out = self.codeowners({"errors": []}, [{"slug": "team-a", "permission": "triage"}])
+        self.assertIn("team-a (triage)", out)
+        self.assertIn("team-b (no access)", out)
+
+    def test_codeowners_that_cannot_be_asked_are_not_checked(self) -> None:
+        out = self.codeowners(self.FORBIDDEN, self.OFFLINE)
+        self.assertIn("CODEOWNERS errors not checked", out)
+        self.assertIn("owner teams not checked", out)
+
+    # Org repo list ---------------------------------------------------------------
+    LIST = "orgs/AutomationNexus/repos?per_page=100&page={}"
+
+    def test_unregistered_repo_is_reported_from_every_page(self) -> None:
+        first = [{"name": "app"}] * 99 + [{"name": "old", "archived": True}]
+        out = self.run_check(
+            VALIDATOR.check_live_unregistered_repos, self.REPO,
+            api={self.LIST.format(1): first, self.LIST.format(2): [{"name": "stranger"}]},
+        )
+        self.assertIn("stranger", out)
+        self.assertNotIn("old", out)
+
+    def test_repo_list_that_cannot_be_asked_is_not_checked(self) -> None:
+        out = self.run_check(VALIDATOR.check_live_unregistered_repos, self.REPO, api={self.LIST.format(1): self.FORBIDDEN})
+        self.assertIn("not checked", out)
+
+
+class DeskDenylistTests(unittest.TestCase):
+    """The root and the desks carry the shared deny baseline, each Bash deny with its twin."""
+
+    def check(self, change: Any = None) -> Any:
+        baseline = json.loads((REPO_ROOT / "templates/_shared/.claude/settings.json.template").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel in (".claude", "domains/apps/.claude"):
+                data = json.loads(json.dumps(baseline))
+                if change and rel.startswith("domains"):
+                    change(data["permissions"]["deny"])
+                target = Path(tmp) / rel / "settings.json"
+                target.parent.mkdir(parents=True)
+                target.write_text(json.dumps(data), encoding="utf-8")
+            report = VALIDATOR.Report()
+            VALIDATOR.check_workspace_denylists(["apps"], report, workspace_dir=Path(tmp))
+            return report
+
+    def test_committed_desk_settings_pass(self) -> None:
+        report = VALIDATOR.Report()
+        VALIDATOR.check_workspace_denylists(["platform", "cognitivesystems", "apps"], report)
+        self.assertEqual(_findings(report), [])
+
+    def test_complete_settings_pass(self) -> None:
+        self.assertFalse(self.check().has_errors)
+
+    def test_missing_baseline_deny_is_an_error(self) -> None:
+        report = self.check(lambda deny: deny.remove("Read(**/master.key)"))
+        self.assertTrue(report.has_errors)
+        self.assertIn("Read(**/master.key)", report.render())
+
+    def test_bash_deny_without_powershell_twin_is_an_error(self) -> None:
+        report = self.check(lambda deny: deny.append("Bash(extra-tool:*)"))
+        self.assertTrue(report.has_errors)
+        self.assertIn("PowerShell(extra-tool:*)", report.render())
+
+    def test_missing_settings_file_is_an_error(self) -> None:
+        report = VALIDATOR.Report()
+        with tempfile.TemporaryDirectory() as tmp:
+            VALIDATOR.check_workspace_denylists(["apps"], report, workspace_dir=Path(tmp))
+        self.assertTrue(report.has_errors)
 
 
 if __name__ == "__main__":
