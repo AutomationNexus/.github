@@ -151,7 +151,10 @@ on:
         default: ""
         type: string
       secret-scan:
-        description: "Pull requests: search the new commits for secrets with gitleaks (values are masked in the log). Older history is not searched. Accept a false positive in the caller's .gitleaks.toml or .gitleaksignore, with the reason"
+        description: >-
+          Pull requests: search the new commits for secrets with gitleaks (values are masked
+          in the log). Older history is not searched. Accept a false positive in the caller's
+          .gitleaks.toml or .gitleaksignore, with the reason.
         required: false
         default: false
         type: boolean

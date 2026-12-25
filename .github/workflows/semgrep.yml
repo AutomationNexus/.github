@@ -13,7 +13,10 @@ on:
         default: '["linux","x64","k3s","ubuntu-latest"]'
         type: string
       fail-on-error:
-        description: "Fail the check on a finding of severity ERROR, and when the scan itself did not work. false (default) only prints the numbers. Accept a false positive with '# nosemgrep: <rule id>' and the reason, or with a line in .semgrepignore"
+        description: >-
+          Fail the check on a finding of severity ERROR, and when the scan itself did not
+          work. false (default) only prints the numbers. Accept a false positive with
+          '# nosemgrep: <rule id>' and the reason, or with a line in .semgrepignore.
         required: false
         default: false
         type: boolean
