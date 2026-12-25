@@ -53,6 +53,9 @@ class FakeBoard:
         self.on = {"main": {"old"}, **(on or {})}
         self.tags = tags or []
         self.archived: set[str] = set()
+        self.broken: set[tuple[str, str]] = set()  # (card, field) that cannot be written
+        self.areas: dict[str, str] = {}
+        self.has_area_type = False
         self.moved: dict[str, str] = {}
         self.unexpected: list[list[str]] = []
 
@@ -74,7 +77,9 @@ class FakeBoard:
 
     def graphql(self, query: str, values: dict[str, str], args: list[str]) -> dict:
         if "updateProjectV2ItemFieldValue" in query:
-            self.moved[values["item"]] = values["option"]
+            if (values["item"], values["field"]) in self.broken:
+                raise subprocess.CalledProcessError(1, ["gh", *args], stderr="gh: The item\ncannot be updated")
+            (self.moved if values["field"] == "status" else self.areas)[values["item"]] = values["option"]
             return {}
         if "mutation" in query:
             self.unexpected.append(args)
@@ -91,7 +96,10 @@ class FakeBoard:
                 on_board["isArchived"] = item["id"] in self.archived
             return {"repository": {"issue": {**item["content"], "projectItems": {"nodes": [on_board]}}}}
         options = [{"id": name, "name": name} for name in STATUSES]
-        return {"organization": {"projectV2": {"id": "p", "status": {"id": "status", "options": options}}}}
+        project = {"id": "p", "status": {"id": "status", "options": options}}
+        if self.has_area_type:
+            project["areaType"] = {"id": "area", "options": [{"id": "bug", "name": "bug"}]}
+        return {"organization": {"projectV2": project}}
 
 
 class BoardSync(unittest.TestCase):
@@ -253,6 +261,36 @@ class BoardSync(unittest.TestCase):
         self.assertEqual({}, board.moved)
         self.assertEqual(0, result.code, result.log)
         self.assertIn("The card of Uploadarr#1 is archived", result.summary)
+
+    def test_a_failed_write_does_not_stop_the_other_cards(self):
+        cards = [card(n, "Backlog", pr("OPEN"), title="secret title") for n in (1, 2, 3)]
+        for item in cards:
+            item["content"]["labels"] = {"nodes": [{"name": "bug"}]}
+        board = FakeBoard(*cards)
+        board.has_area_type = True
+        board.broken = {("item-1", "status"), ("item-2", "area")}
+        result = self.sync(board)
+        self.assertEqual({"item-2": "In Review", "item-3": "In Review"}, board.moved)
+        self.assertEqual({"item-1": "bug", "item-3": "bug"}, board.areas)
+        self.assertEqual(1, result.code)
+        self.assertIn("- Actual updated: 2\n", result.summary)
+        self.assertIn("- Area/Type auto-fill: 2 set", result.summary)
+        self.assertTrue(
+            result.summary.endswith(
+                "### Writes that failed: 2\n"
+                "- Uploadarr#1: Backlog -> In Review: gh: The item cannot be updated\n"
+                "- Uploadarr#2: Area/Type bug: gh: The item cannot be updated\n"
+            ),
+            result.summary,
+        )
+        self.assertNotIn("secret title", result.log)
+
+    def test_a_failed_write_by_dispatch_is_red(self):
+        board = FakeBoard(card(1, "In Review"))
+        board.broken = {("item-1", "status")}
+        result = self.sync(board, payload={"repo": "Uploadarr", "issue_number": "1"})
+        self.assertEqual(1, result.code)
+        self.assertIn("- Uploadarr#1: In Review -> Backlog: gh: The item", result.summary)
 
 
 if __name__ == "__main__":

@@ -107,6 +107,8 @@ Dev(3) < Promote Pending(4) < Done(5) < Released(6)`.
 - A run moves at most **15** cards backward. Above that it prints the list, moves
   nothing at all and ends red. Look at the list; if it is right, set the cards by
   hand or raise `MAX_BACKWARD_MOVES`.
+- When one card cannot be written, the run goes on with the others, lists the
+  failed ones at the end of its summary and ends red. The next run tries again.
 - `Blocked` is set and cleared by hand and stays while the issue is open. When
   the issue is closed, the card gets its final status.
 - The sync never closes or opens an issue.

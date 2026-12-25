@@ -158,6 +158,32 @@ jobs:
           def set_status(item_id, option_id):
               set_single_select(item_id, status["id"], option_id)
 
+          failed_writes = []
+
+          def write_card(item_id, field_id, option_id, move):
+              # One card that cannot be written must not stop the others.
+              # end_red_on_failed_writes() reports it when all is done.
+              try:
+                  set_single_select(item_id, field_id, option_id)
+                  return True
+              except subprocess.CalledProcessError as exc:
+                  # Not str(exc): that is the whole command with its query.
+                  reason = exc.stderr or f"gh ended with {exc.returncode}"
+              except Exception as exc:  # noqa: BLE001 - listed, and the run ends red
+                  reason = str(exc) or type(exc).__name__
+              failed_writes.append(f"{move}: {' '.join(reason.split())[:200]}")
+              return False
+
+          def end_red_on_failed_writes():
+              if not failed_writes:
+                  return
+              write_summary([
+                  "",
+                  f"### Writes that failed: {len(failed_writes)}",
+                  *(f"- {line}" for line in failed_writes),
+              ])
+              fail(f"{len(failed_writes)} write(s) to the board failed; the other cards are done")
+
           def write_probe():
               if "Backlog" not in options:
                   fail(f'Project {OWNER}#{NUMBER} Status is missing "Backlog", required for the write probe')
@@ -461,8 +487,9 @@ jobs:
               if DRY_RUN:
                   return
               for move in moves:
-                  set_status(move["item_id"], options[move["to"]])
-                  counts["updated"] += 1
+                  text = f"{move['card']}: {move['from']} -> {move['to']}"
+                  if write_card(move["item_id"], status["id"], options[move["to"]], text):
+                      counts["updated"] += 1
 
           def new_counts():
               # Shared counts-dict shape for both reconcile()'s full sweep
@@ -564,6 +591,7 @@ jobs:
                           labels = [label["name"] for label in (content.get("labels") or {}).get("nodes", [])]
                           all_items.append({
                               "item_id": item["id"],
+                              "card": f"{content['repository']['name']}#{content['number']}",
                               "labels": labels,
                               "repository": content.get("repository"),
                               "current_area_type": current_area_type,
@@ -604,9 +632,11 @@ jobs:
                       if target_name is None:
                           counts["area_type_no_match"] += 1
                           continue
-                      if not DRY_RUN:
-                          set_single_select(entry["item_id"], area_type_field["id"], area_type_options[target_name])
-                      counts["area_type_set"] += 1
+                      if DRY_RUN or write_card(
+                          entry["item_id"], area_type_field["id"], area_type_options[target_name],
+                          f"{entry['card']}: Area/Type {target_name}",
+                      ):
+                          counts["area_type_set"] += 1
 
               # No cross-check pass in the issue-centric model: the old pass
               # independently REST-swept open PRs and compared their expected
@@ -646,6 +676,7 @@ jobs:
                       + ("" if HAS_AREA_TYPE else " (field absent on board - skipped)")
                   ),
               ])
+              end_red_on_failed_writes()
 
           def targeted_sync(payload):
               # repository_dispatch fast path. A `full_sweep` payload (e.g. a
@@ -797,6 +828,7 @@ jobs:
                   f"- Already correct: {counts['already_correct']}",
                   f"- Regression suppressed: {counts['regressions_suppressed']}",
               ])
+              end_red_on_failed_writes()
 
           DISPATCH_PAYLOAD_RAW = os.environ.get("DISPATCH_PAYLOAD", "")
 
