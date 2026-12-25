@@ -185,5 +185,20 @@ class SecretScan(WorkflowScriptCase):
             self.assertEqual("ran" in log, "LEAKS" in env, log)
 
 
+@unittest.skipUnless(TOOLS, "needs bash, git and jq")
+class HomeAssistantVersion(WorkflowScriptCase):
+    def test_the_input_decides_the_image_and_its_default_is_the_only_version(self) -> None:
+        self.shim("docker", 'echo "$*"')
+        check = step("ci.yml", "ha-validate", "HA config check")
+        self.assertEqual(check["env"], {"HA_VERSION": "${{ inputs.ha-version }}"})
+        default = inputs("ci.yml")["ha-version"]["default"]
+        for version in (default, "2030.1.2"):
+            code, _, log = self.run_script(check["run"], self.tmp, HA_VERSION=version)
+            self.assertEqual(code, 0, log)
+            self.assertIn(f"/home-assistant:{version} ", log)
+        text = "".join(p.read_text(encoding="utf-8") for p in WORKFLOWS.glob("*.yml"))
+        self.assertEqual(text.count(default), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

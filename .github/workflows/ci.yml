@@ -159,6 +159,13 @@ on:
         required: false
         default: false
         type: boolean
+      ha-version:
+        # The only place with a Home Assistant version. Fixed, so that a new release
+        # does not turn a pull request red by itself.
+        description: "Home Assistant version (image tag) that checks the configuration. Set it to the version the installation runs, and raise it before an update to see what breaks"
+        required: false
+        default: "2026.6.4"
+        type: string
       has-addon-validate:
         required: false
         default: false
@@ -1933,19 +1940,13 @@ jobs:
       - run: pip install yamllint==1.38.0
       - run: yamllint .
       - name: HA config check
+        env:
+          HA_VERSION: ${{ inputs.ha-version }}
         run: |
           if [ ! -f secrets.yaml ] && [ -f secrets.yaml.example ]; then
             cp secrets.yaml.example secrets.yaml
           fi
-          # Pinned (not :stable): HA core rewrote the homeassistant start/shutdown
-          # trigger internals, breaking `platform: homeassistant` / `event: start`
-          # configs against the floating tag (see the 2026-06-30 dev-blog post,
-          # "Deprecation of the home_assistant_start flag of async_initialize_triggers",
-          # https://developers.home-assistant.io/blog/2026/06/30/async-initialize-triggers-home-assistant-start-deprecated/).
-          # 2026.6.4 is the last release before that rewrite line landed. Bumping
-          # this pin is a deliberate, tested action (verify consumer configs still
-          # validate) — not something to do casually.
-          docker run --rm -v "$PWD:/config" ghcr.io/home-assistant/home-assistant:2026.6.4 \
+          docker run --rm -v "$PWD:/config" "ghcr.io/home-assistant/home-assistant:${HA_VERSION}" \
             python -m homeassistant --script check_config --config /config
 
   addon-validate:
