@@ -29,11 +29,13 @@ the forward flow.
   develop --checkout` or the issue page's "Create a branch" button — a plain
   `git checkout -b` doesn't count) but no PR yet, or its PR is a draft.
 - **In Review** — the issue has an open PR that is not a draft.
-- **On Dev** — the issue's PR merged to `dev`, not yet released to `main`.
+- **On Dev** — the issue's PR merged to `dev`, not yet released to `main`. With
+  several merged PRs: at least one of them is not released yet.
 - **Promote Pending** — a dev→main promote PR is open for the issue's repo.
   In practice set by hand: a promote PR names no issue, so the sync cannot link it.
-- **Released** — the issue's linked PR's merge commit is reachable from
-  `main`'s current tip. For StackHull it must be in the newest version tag.
+- **Released** — the merge commit of the issue's linked PR (with several, of every
+  merged one) is reachable from `main`'s current tip. For StackHull it must be in
+  the newest version tag.
 - **Done** — the issue is closed and none of its linked PRs reached a
   shippable stage (or it has no linked PR at all) — a completed deliverable
   that isn't a versioned release.

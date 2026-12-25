@@ -162,6 +162,23 @@ class BoardSync(unittest.TestCase):
                     with self.subTest(status=status, prs=prs):
                         self.assert_status(None, card(1, status, *prs, state="CLOSED"))
 
+    def test_several_merged_prs_count_as_the_least_advanced(self):
+        released, on_dev = pr("MERGED", oid="old"), pr("MERGED")
+        for prs in ([released, on_dev], [on_dev, released]):
+            self.assert_status("On Dev", card(1, "In Review", *prs, state="CLOSED"))
+            self.assert_status("On Dev", card(1, "In Review", *prs))
+        self.assert_status("Released", card(1, "On Dev", released, released, state="CLOSED"))
+
+    def test_open_pr_of_a_closed_issue_does_not_count(self):
+        released, on_dev = pr("MERGED", oid="old"), pr("MERGED")
+        self.assert_status("Done", card(1, "Backlog", pr("OPEN"), state="CLOSED"))
+        self.assert_status("On Dev", card(1, "In Progress", on_dev, pr("OPEN"), state="CLOSED"))
+        self.assert_status("Released", card(1, "On Dev", released, pr("OPEN"), state="CLOSED"))
+
+    def test_open_pr_of_an_open_issue_decides(self):
+        for oid in ("old", "new"):
+            self.assert_status("In Review", card(1, "Backlog", pr("MERGED", oid=oid), pr("OPEN")))
+
     def test_not_planned_is_done_not_released(self):
         merged = pr("MERGED", oid="old")
         self.assert_status("Done", card(1, "On Dev", merged, state="CLOSED", reason="NOT_PLANNED"))

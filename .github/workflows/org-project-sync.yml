@@ -362,24 +362,28 @@ jobs:
                   # the work that is left.
                   linked_prs = [pr for pr in linked_prs if pr["state"] != "MERGED"]
               stages = [(pr["state"], pr_stage(pr, counts)) for pr in linked_prs]
-              known = [stage for _, stage in stages if stage is not None]
-              furthest = max(known, key=RANK.get, default=None)
+              # The least advanced one: the issue has shipped when all of its
+              # merged PRs have. "Released" is final for a closed issue, so it
+              # must not come too early.
+              merged = min((stage for state, stage in stages if state == "MERGED" and stage is not None),
+                           key=RANK.get, default=None)
 
               if issue["state"] == "CLOSED":
                   # Without a classifiable linked PR it is a completed
                   # deliverable with no versioned release (meta/decision work,
-                  # a .github-only change, wontfix, etc).
+                  # a .github-only change, wontfix, etc). A PR that is still
+                  # open says nothing about an issue that is closed.
                   if issue["state_reason"] in ("NOT_PLANNED", "DUPLICATE"):
                       return "Done"
-                  return furthest or "Done"
+                  return merged or "Done"
 
               # Work that is still open decides, also when an earlier linked PR
               # was merged or released already.
               still_open = [stage for state, stage in stages if state == "OPEN" and stage is not None]
               if still_open:
                   return max(still_open, key=RANK.get)
-              if furthest:
-                  return furthest
+              if merged:
+                  return merged
               if issue["has_active_linked_branch"]:
                   # A branch is linked to the issue (via `gh issue develop
                   # --checkout` or the issue page's "Create a branch" button --

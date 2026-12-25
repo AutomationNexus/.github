@@ -76,7 +76,7 @@ linked from another repo. Each linked PR classifies into at most one stage:
 after the promote: on `main` is not released yet there.
 
 For an **open** issue, open PRs decide first: with several, the furthest stage
-wins. Without an open PR the furthest merged PR decides. When the issue was
+wins. Without an open PR the least advanced merged PR decides. When the issue was
 **reopened**, its merged PRs do not count any more, also one that is merged after
 that, until the issue is closed again. If **no** linked PR is classifiable:
 
@@ -90,10 +90,11 @@ that, until the issue is closed again. If **no** linked PR is classifiable:
 - otherwise the issue is **Backlog**, also when somebody set another pipeline
   stage by hand.
 
-For a **closed** issue the furthest stage of all linked PRs wins. Without a
-classifiable PR, or when it was closed as "not planned" or as a duplicate, it is
-**Done** (a completed deliverable with no versioned release — meta/decision
-work, a `.github`-only change, wontfix, etc.).
+For a **closed** issue only merged PRs count, and the least advanced one decides:
+the card is `Released` when all of them are. An open PR is ignored. Without a
+classifiable merged PR, or when the issue was closed as "not planned" or as a
+duplicate, it is **Done** (a completed deliverable with no versioned release —
+meta/decision work, a `.github`-only change, wontfix, etc.).
 
 The order of the stages is `Backlog(0) < In Progress(1) < In Review(2) < On
 Dev(3) < Promote Pending(4) < Done(5) < Released(6)`.
