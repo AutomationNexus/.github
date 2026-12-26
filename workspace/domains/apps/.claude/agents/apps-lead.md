@@ -18,7 +18,8 @@ do not implement; pack-contract reviews go to `pack-integrator` on this desk.
 1. **Routing and order.** Which app repos a task touches and in what order. A shared-workflow need
    goes **up** to the platform desk as a generic input (never a fork in an app); a pack-contract
    question goes to `pack-integrator` (this desk); a promote goes to the org desk.
-2. **One handoff brief per repo**, using the org handoff packet (org `CLAUDE.md`): goal and
+2. **One handoff brief per repo**, using the org handoff packet (field list: the workspace root's
+   `.claude/commands/dispatch.md`, one folder above the desk): goal and
    non-goals, starting branch (`origin/dev`), exact paths, which of that repo's agents and commands
    to use, its QA gate commands, the coverage baseline that must not drop, whether the pack or the
    vendored tokens are touched, version impact, PR target (`dev`), rollback, and the handback

@@ -112,7 +112,8 @@ repos; starter bundles are scaffolded by `scripts/compose-template.sh` /
 Repo-core teams are **not** children of any org agent in the runtime sense —
 org agents cannot spawn repo-tier agents (subagents cannot spawn subagents,
 and `.claude/` doesn't cascade). The link is a **handoff brief**, produced by
-`/dispatch`, not a spawn. See `../workspace/CLAUDE.md` → "Handoff packet".
+`/dispatch`, not a spawn. See `../workspace/.claude/commands/dispatch.md` →
+"Handoff packet".
 
 ## Repository × team-policy × sync-role matrix
 

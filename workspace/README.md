@@ -52,5 +52,8 @@ copied into place by `scripts/sync-workspace.sh`.
 - `.claude/settings.json` — deny-only permission list for root sessions (superset of the
   `templates/_shared` baseline, since a root session can see every clone's secrets).
 
-The full org model (org tier ↔ repo tier, handoff protocol) is documented in this
-directory's `CLAUDE.md` under "Agent organization".
+The org model (org tier ↔ domain tier ↔ repo tier) is documented in this directory's
+`CLAUDE.md` under "Agent organization"; the full operating protocol and the handoff and
+handback packets are in `.claude/commands/dispatch.md`. `CLAUDE.md` is loaded into every
+session of every repo, so keep it short: a rule every session needs goes there, a procedure
+goes into the command or agent file that runs it.

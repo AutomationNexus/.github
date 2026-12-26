@@ -62,8 +62,9 @@ desk never runs one and never delegates around one.
 
 ## Handoffs and handbacks
 
-Same packets as the org tier; the full field lists are in the org `CLAUDE.md` ("Handoff packet",
-"Handback packet", "Agent result envelope"). For a twin repo a handoff additionally states:
+Same packets as the org tier; read the full field lists before writing one: the workspace root's
+`.claude/commands/dispatch.md` ("Handoff packet", "Handback packet", "Agent result envelope"),
+one folder up from this desk. For a twin repo a handoff additionally states:
 
 - the **target twin and device/host** the change is scoped to, and the single repo operator who
   will apply it (one device at a time);

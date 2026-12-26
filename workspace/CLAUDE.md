@@ -3,8 +3,8 @@
 This is the local workspace root containing clones of every `AutomationNexus`
 GitHub org repo. **It is not itself a git repository.** Claude Code walks up
 parent directories collecting `CLAUDE.md` files, so this file auto-loads for
-any session opened inside any repo below — you don't need to go looking for
-it. Treat it as the org-wide source of truth: consult it whenever a repo's
+any session opened inside any repo below.
+Treat it as the org-wide source of truth: consult it whenever a repo's
 own `CLAUDE.md` doesn't cover something, or when CI/promote/versioning looks
 broken and you're not sure why.
 
@@ -29,12 +29,9 @@ convenience summary; the registry is authoritative if they ever disagree.
   `scripts/bootstrap-repo.sh`). Uses
   `master` as its trunk (no `dev`/`main` split — it isn't an application).
 - **`StackHull`** — the platform product repo (public; formerly named
-  `CognitiveSystems`). On the org's `dev`/`main` flow since 2026-12-21: feature
-  branch → PR → `dev` (shared `auto-merge.yml@v1`; a PR touching `.github/` is
-  merged by hand), then `promote-dev-to-main.yml` → PR → `main` with the
-  `bump-type` version bump and dev-only stripping. A release is the promote plus
-  a human-pushed `vX.Y.Z` tag that triggers its own repo-local `release.yml`
-  (PyPI via OIDC trusted publishing).
+  `CognitiveSystems`). On the org's `dev`/`main` flow; a PR touching `.github/`
+  is merged by hand, and a release is the promote plus a human-pushed `vX.Y.Z`
+  tag. Details: the `apps` desk's `CLAUDE.md`.
 - **Real app repos**: `MediaRefinery`, `Uploadarr`, `Memberarr` and `StackHull` —
   each has `dev`/`main`, a `pyproject.toml` and a repo-local `release.yml`.
   These 4 are the full pyproject-scoped auto-versioning scope (see below).
@@ -44,17 +41,10 @@ convenience summary; the registry is authoritative if they ever disagree.
   twin). They are version-file-scoped, not packages. For the twins the live
   system is canonical and the human pull/review/PR path is the only route from
   live data into Git; a merge, promote or tag never writes to a router or host.
-- **Starter bundles** (`.github` repo, `templates/<group>/`) — the five groups
-  A–E are canonical starter bundles, not repos: the live `template-*` repos were
-  removed on 2026-12-21. `scripts/compose-template.sh` composes a bundle
-  (`templates/_shared/` + `templates/<group>/`) and `scripts/bootstrap-repo.sh`
-  scaffolds a new empty repo with it. `tests/test_templates.py` checks the
-  bundles on every `.github` PR. Only the first two groups (Python app groups)
-  carry `bump-type` (auto-versioning scope). `pyproject.toml` presence is broader
-  than that: group C (docker-ha-addon) also ships one, for its own build/test
-  tooling — its `promote-dev-to-main.yml` passes no `bump-type` input, so it
-  stays outside auto-versioning scope despite the file's presence. Don't conflate
-  "has a `pyproject.toml`" with "is in bump-type scope."
+- **Starter bundles** (`.github` repo, `templates/<group>/`) — five groups A–E,
+  not repos: the live `template-*` repos were removed on 2026-12-21. How they
+  are composed, tested and used: `.github`'s `README.md` ("New repos") and
+  `templates/README.md`.
 
 ## Domains
 
@@ -97,15 +87,11 @@ repo. Always: feature branch → PR → `dev` → CI green →
 `promote-dev-to-main.yml` → PR → `main` → `release.yml` publishes.
 
 - `promote-dev-to-main.yml` is a manual `workflow_dispatch` in every repo.
-- **`auto-merge.yml`'s CI-Bot merge, not GitHub's native auto-merge**: the
-  `auto-merge.yml`/CI-Bot step above is a shared reusable workflow that mints
-  a CI-Bot App token, looks at the PR checks once per event, runs `gh pr merge`
-  if they are all green, and ends; it never waits on a runner. It is not GitHub's native auto-merge queue. That native
-  repo setting (**Allow auto-merge**) is unused org-wide and intentionally
-  kept **off** on every org repo (it can only be enabled on public repos on the
-  org's Free plan anyway, so it could never be turned on uniformly) — see
-  `automationnexus/.github`'s `README.md` ("Auto-merge mechanism (org-wide)
-  and the native `allow_auto_merge` setting") for the full record.
+- **`auto-merge.yml`'s CI-Bot merge, not GitHub's native auto-merge**: the shared
+  workflow looks at the PR checks once per event and merges if all are green. The
+  native repo setting (**Allow auto-merge**) is intentionally kept **off** on
+  every org repo — see `automationnexus/.github`'s `README.md` ("Auto-merge
+  mechanism (org-wide) and the native `allow_auto_merge` setting").
 
 ## Reusable-workflow architecture
 
@@ -118,89 +104,33 @@ consumer repo. Precedent inputs: `build-args`, `main-source-allow-glob`,
 
 ## Frontend design system (org contract)
 
-Every React SPA in the org shares one substrate: React 19 + Vite + strict TS,
-vitest, hand-written CSS over three-layer custom-property tokens, Inter Variable
-+ JetBrains Mono Variable (latin slice, self-hosted — the CSP is
-`default-src 'self'`), native elements first with **Radix Primitives the only
-headless library and only where a widget actually needs one**, inline SVG icons,
-and a Playwright-driven axe-core gate (`@axe-core/playwright` or the test
-language's equivalent binding) at zero violations on the WCAG 2.1 AA tags, both
-themes, 1440/1024/390.
+Every React SPA in the org follows one contract, `governance/design-system.md` in
+`automationnexus/.github`: the fixed stack, the Radix rules, the token rules, the accessibility
+gate and the adoption per repo. Read it before frontend work. What always holds:
 
-- Canonical: `automationnexus/.github` → `governance/design-system.md` (the
-  contract) and `design/tokens.shared.css` (the token file). Consumers vendor
-  the latter **verbatim** at `src/styles/tokens.shared.css` (sha256
-  `00bd29d2…acd598`, git blob `fb861e36`) and keep only component-layer tokens
-  locally; a shared token is never redefined in a consumer.
-- One palette: **Glacier**, dark default plus light. A repo needing another
-  palette records an `exceptions:` entry in `governance/registry.yml` — never a
-  silent fork. Registered today: `mediarefinery-tailwind`,
-  `memberarr-premiere-palette` (colour and typefaces only),
-  `uploadarr-colour-themes` (nine user-selectable themes and a heading typeface) and
-  `stackhull-colour-themes` (nine user-selectable themes and its own interface typeface).
-- Adopted (`active`): StackHull (reference implementation) and
-  Uploadarr (tokens, fonts, Radix boundary, and the CI axe gate at zero
-  violations — `.github` #83; its native-first migration is complete: dialogs,
-  checkbox and switch are native elements, and Radix remains only for
-  DropdownMenu, Tabs and Tooltip — Uploadarr #126, #128–#134). Memberarr
-  vendors the same tokens byte-identically; its axe gate is green in
-  CI (`governance/design-system.md` §5).
-- Change it in `.github` by PR (human-merged) and re-vendor — not in a consumer
-  repo, and not as a local override. `scripts/sync-design.sh --check` is the
-  desired automation; until it exists, re-vendoring is a manual copy with a
-  hash check in review.
+- Native elements first; **Radix Primitives is the only headless library, and only where a
+  widget actually needs one**. Fonts are self-hosted (the CSP is `default-src 'self'`).
+- The axe-core gate stays at zero violations on the WCAG 2.1 AA tags, both themes, 1440/1024/390.
+- `design/tokens.shared.css` is vendored **verbatim** at `src/styles/tokens.shared.css`. Only
+  component-layer tokens are local; a shared token is never redefined in a consumer.
+- One palette: **Glacier**, dark and light. A repo needing another palette records an
+  `exceptions:` entry in `governance/registry.yml` — never a silent fork.
+- Change the contract or the tokens in `.github` by PR (human-merged) and re-vendor with a hash
+  check in review — not in a consumer repo, and not as a local override.
 
 ## Auto-versioning (`bump-type`)
 
-`promote-dev-to-main.yml` takes a `workflow_dispatch` input `bump-type`:
-`patch` (default) / `minor` / `major`. It computes the next `X.Y.Z`:
+`promote-dev-to-main.yml` computes the next `X.Y.Z` from its input `bump-type` (`patch` by
+default, `minor`, `major`) and writes it on the promote branch. **Never hand-edit a version in
+`pyproject.toml` or `VERSION`** — both are fully automated.
 
-- Source of truth = the latest `vX.Y.Z` git tag reachable on `main` (fallback:
-  the repo's version source below; fallback `0.0.0` for a first-ever release).
-- **patch**: `Z += 1`, wrapping — once `Z` would exceed `99`, `Y += 1` and
-  `Z` resets to `1`.
-- **minor**: `Y += 1`, `Z` resets to `1`.
-- **major**: `X += 1`, `Y` and `Z` reset to `1`.
+- In `pyproject.toml`: MediaRefinery, Uploadarr, Memberarr, StackHull. A StackHull release also
+  needs a human-pushed `vX.Y.Z` tag on `main`; the promote does not cut it.
+- In a bare `VERSION` file: HomeAssistant, MikroTik_Systems, Proxmox_Systems.
 
-Two version sources feed that math, selected per repo by which
-`promote-dev-to-main.yml` input is set:
-
-- **pyproject-scoped** (the default): `bump-type` alone. Version is read
-  from/written to `pyproject.toml`'s `[project].version` on the promote
-  branch, and `release.yml`/`release-docker.yml`/`release-pypi.yml` resolve
-  the release tag from that same field on a `main` push.
-- **version-file-scoped**: `bump-type` *plus* the `version-file` input (e.g.
-  `VERSION`) pointing at a bare `X.Y.Z` file, for a repo with no Python
-  package to version. `promote-reconcile.py` creates the file if it doesn't
-  already exist — same bump math, same `0.0.0` first-release seeding, no
-  manual seeding required. The new `release-tag.yml` reusable workflow reads
-  that file to cut a `vX.Y.Z` tag + GitHub Release (no build/publish job).
-
-Either way, the promote PR title gets a `(Minor)`/`(Major)` suffix for
-visibility (the dispatch input, not the title text, is what actually drives
-the bump). **Never hand-edit a version in `pyproject.toml` or `VERSION`** —
-both are fully automated now.
-
-Scope: MediaRefinery, Uploadarr, Memberarr, StackHull (all pyproject-scoped).
-The starter bundles for groups A and B carry the same wrappers for new repos.
-HomeAssistant, MikroTik_Systems
-and Proxmox_Systems are version-file-scoped (tracked via issue #68): each
-`promote-dev-to-main.yml` wrapper sets `version-file: VERSION` and a
-`release-tag.yml` caller cuts the tag on `main` pushes. StackHull's promote goes through the same workflow, but a release still
-needs a human-pushed `vX.Y.Z` tag on `main` (its repo-local `release.yml`), not a
-tag cut by the promote run.
-
-## Why a temp branch
-
-A version-bump/reconciliation commit can't be pushed straight to `dev` or
-`main` — their rulesets reject direct pushes even from the CI-Bot's bypass
-identity. Whenever `exclude-paths`, `strip-dev-only-paths=true`, or
-`bump-type != none` is set, the promote workflow instead builds a throwaway
-`sync/publish-main-promote-<run>-<n>` branch from the current `main` snapshot,
-merges `dev` into it (with dev winning ordinary content conflicts), restores
-explicitly main-owned `exclude-paths`, strips dev-only paths, and applies the
-version bump before PRing *that* branch into `main`. A retry rebuilds the branch
-from freshly fetched refs if `main` moves during the promotion.
+The version math, the two version sources and why a promote goes through a throwaway
+`sync/publish-main-promote-*` branch: `automationnexus/.github`'s `README.md`,
+"Auto-versioning (`bump-type`)" and "Promotion reconciliation".
 
 ## Concurrent-agent protocol
 
@@ -266,8 +196,7 @@ that any session, yours or another agent's, can independently re-verify:
   `CLAUDE.md` instructions across the org;
 - git branch/commit history and clean-working-tree evidence;
 - PR, check, workflow-run, and release state on GitHub;
-- explicit handoff/handback packets (see "Handoff packet" / "Handback
-  packet" below).
+- explicit handoff/handback packets (see "Org-root operating protocol" below).
 
 The task list and conversation transcript are **transient orchestration
 state** — real within a session, but invisible to any other session and not
@@ -275,7 +204,7 @@ something another agent or a future session can rely on. Do not turn them
 into committed scratchpads: don't commit agent-to-agent status reports,
 progress logs, or coordination files to a repo unless that repo's
 deliverables explicitly require them. A repo's own `CLAUDE.local.md` may
-hold personal resume notes (StackHull's is a live example) but it is
+hold personal resume notes but it is
 gitignored and personal — never canonical, never committed, never something
 another session should be expected to have read.
 
@@ -343,8 +272,7 @@ canonical source — read those before guessing at what a generic input does.
 
 ## Agent organization (org tier ↔ domain tier ↔ repo tier)
 
-This workspace runs a three-tier Claude Code agent organization (see
-"Domains" above for the domain tier):
+This workspace runs a three-tier Claude Code agent organization:
 
 - **Org tier ("CTO desk")** — a session opened at THIS directory (the
   workspace root) loads `.claude/agents/` (4 org agents) and
@@ -355,9 +283,10 @@ This workspace runs a three-tier Claude Code agent organization (see
   Use it to plan and coordinate work that spans several repos inside one domain;
   each repo session then implements its own part. The **platform desk**
   (`platform/`) is where the `.github`-internals role lives: the `platform-engineer`
-  agent and the `/sync-workspace` and `/clean-workspace` commands load only there
-  (canonical source
-  `workspace/domains/platform/.claude/`).
+  agent, `/sync-workspace` (root copy refresh) and `/clean-workspace` (leftover
+  removal, human-confirmed) load only there (canonical source
+  `workspace/domains/platform/.claude/`; ceiling: `repo-write` /
+  `human-confirmation-required`). From the root, route to a session opened there.
 - **Repo tier (departments)** — a session opened inside a repo loads only
   that repo's `.claude/` team (domain engineers, QA gate, repo commands).
   Use it for all implementation work on that repo.
@@ -380,111 +309,48 @@ Commands: `/org-status` (status sweep), `/board-status` (delivery-board snapshot
 `/dispatch` (route a task), `/promote` (dev→main release runbook), `/org-audit`
 (security sweep), `/new-repo` (guided repo bootstrap).
 
-The `.github`-internals role — agent `platform-engineer`, and commands
-`/sync-workspace` (root copy refresh) and `/clean-workspace` (reclaim the base to
-clones + `.claude/` + `CLAUDE.md`: scan → per-repo consult → exact-list confirmation →
-apply → verify, human-confirmed) — are **platform-desk** agents and commands (ceiling:
-`repo-write` / `human-confirmation-required`). They load only in a session opened at
-`platform/`; from the root, route to a platform-desk session.
-
 ### Org-root operating protocol
 
-A workspace-root session is the **orchestrator/CTO desk**, not a hidden
-super-repo engineer. Every non-trivial request follows this lifecycle:
+A workspace-root session is the **orchestrator/CTO desk**, not a hidden super-repo engineer.
+Every non-trivial request follows seven steps: classify and route, refresh state, dependency
+graph, delegate, handoffs, handbacks, close-out. They are in the workspace root's
+`.claude/commands/dispatch.md`, with the full field lists of the two packets and the result
+envelope. `/dispatch` loads them; without that command, read the file before you plan or hand
+off. What always holds:
 
-1. **Classify and route.** Identify the request type and route it:
-   status → `org-inspector` (`/org-status`); delivery-board snapshot → `org-inspector`
-   (`/board-status`); cross-repo design → `chief-architect` (`/dispatch`); release/promote
-   → `release-manager` (`/promote`); security → `security-officer` (`/org-audit`); new repo
-   → `chief-architect` (`/new-repo`). **Platform-desk work** — `.github` internals
-   (`platform-engineer`), workspace refresh (`/sync-workspace`) and leftover
-   cleanup (`/clean-workspace`) — is not
-   an org-tier job: emit a handoff to a session opened at `platform/`, where those agents
-   and commands load.
-2. **Refresh state.** Before planning or acting, capture local branch/dirty
-   state and live PR/workflow/ruleset state for every affected repo — see
-   "Concurrent-agent protocol" above and the "Emergency / doubt checklist"
-   below. A `cancelled` run is ambiguous until you check for a resulting
-   PR/tag; don't assume it did nothing.
+- Refresh local and live state of every affected repo before planning or acting (see
+  "Concurrent-agent protocol" above).
+- **Platform-desk work** — `.github` internals, workspace refresh, leftover cleanup — is not an
+  org-tier job: hand it to a session opened at `platform/`.
+- Every agent assignment names scope, inputs, allowed actions, output format, dependencies and
+  completion criteria. No agent expands its own scope or performs an outward-facing action that
+  was delegated only as research.
+- Shared-workflow and other canonical `.github` changes land first, consumers follow, workspace
+  and template propagation comes last.
+- Re-check PR/check/release state before declaring a cross-repo task complete; record unresolved
+  blockers and `permission-limited` checks explicitly rather than omitting them.
+- For small mechanical cross-repo edits the root session may edit files and open PRs directly,
+  but must follow each repo's `CLAUDE.md` and run its QA gate commands manually (its QA agents
+  aren't loaded here).
 
-**Delegate bounded work.** Every org-agent assignment names scope, inputs,
-allowed actions, output format, dependencies, and completion criteria. No
-agent expands its own scope or performs an outward-facing action that was
-delegated only as research — see "Unified authority" below.
-
-Work that touches more than one repo goes on with steps 3 to 7 (dependency graph,
-delegation, handoffs, handbacks, close-out). They are in the workspace root's
-`.claude/commands/dispatch.md`: `/dispatch` loads them; without that command, read the
-file before you plan or hand off.
-
-For small mechanical cross-repo edits, the root session may edit files and
-open PRs directly instead of producing a full handoff — allowed, but follow
-each repo's `CLAUDE.md` and run its QA gate commands manually (its QA agents
-aren't loaded here).
-
-#### Handoff packet (org → repo)
-
-Every `/dispatch` handoff brief includes:
-
-- repository and execution order relative to other repos in this task;
-- goal, non-goals, starting/target branch;
-- likely paths and relevant `CLAUDE.md` constraints;
-- required repo agents/commands and risk track (see repo-tier standard below);
-- shared-workflow/template dependencies this repo's change relies on;
-- file ownership and forbidden overlap (when more than one repo/agent touches
-  related paths);
-- permission/secret constraints;
-- review, security, QA, runtime, and rollback requirements;
-- expected PR target, release/version impact, and escalation triggers;
-- the required handback fields (below) — restated so the repo session knows
-  what it must return.
-
-#### Handback packet (repo → org)
-
-Every repo session working from a handoff brief returns:
-
-- repo, branch, PR, commits, files changed;
-- tests/QA/runtime verification, with pass/fail evidence — not just "ran QA";
-- review/security disposition;
-- deviations from the brief and any integration conflicts found;
-- open risks, follow-up work, and any promote/release/admin action still
-  required.
-
-The org root reconciles handbacks against the dependency graph from step 3
-(`/dispatch`) before marking the cross-repo task complete.
+**Handoff and handback.** Work for a repo goes out as a handoff brief that restates what must
+come back. A repo session working from a brief returns: repo, branch, PR, commits, files changed;
+tests/QA/runtime verification with pass/fail evidence, not just "ran QA"; review/security
+disposition; deviations from the brief; open risks and any promote/release/admin action still
+required. The org root does not count that repo's slice as done before it has this.
 
 ### Agent result envelope
 
-The handoff/handback packets above are the report contract for an entire repo
-session's work against a brief. One level down, every **individual agent
-assignment** — org tier or repo tier, dispatched via the Agent tool or by
-name, in a single session or across many — returns this envelope instead of
-free-form prose:
+Every **individual agent assignment**, at any tier, returns this instead of free-form prose:
+assignment ID and parent task; scope completed **and** scope not attempted, the latter stated
+explicitly; findings or changes with file:line evidence, no unsupported claims; assumptions and
+contracts affected; validation run and validation omitted, and why; blockers, risks, confidence
+and the recommended next recipient; state-changing actions actually performed.
 
-- assignment ID (a short label the invoking session can match request→result
-  by) and the parent task it serves;
-- scope completed **and** scope not attempted — state the latter explicitly;
-  "didn't get to X" is a result, not a caveat to bury in a footnote;
-- findings or changes, with file:line or file/path evidence — no unsupported
-  claims;
-- assumptions made and any contracts affected (API/schema/workflow/shared
-  file);
-- validation run and validation explicitly omitted, and why;
-- blockers, risks, a confidence level, and the recommended next recipient
-  (main session, a specific peer agent, or human);
-- state-changing actions actually performed — normally **none** for
-  research/review agents (`architect`, `reviewer`, `security-auditor`,
-  `qa-gatekeeper`, `org-inspector`, `security-officer`, `chief-architect`).
-  A non-empty list here from an agent whose `mutation_class`/
-  `confirmation_class` in `governance/registry.yml` is `read-only` is itself
-  a defect to report up, not something to silently accept.
-
-The orchestrating session (main session, or the repo session assembling a
-handback) integrates these envelopes. Agents do not exchange them directly
-with each other outside of what the orchestrating session relays — a peer
-agent's envelope is evidence for the orchestrator's decision, never a
-standing authorization for another agent's next action (see "Unified
-authority and confirmation" below).
+For a read-only agent that last list is **none**. A non-empty one is a defect to report up, not
+something to silently accept. Agents do not exchange envelopes directly with each other; a peer
+agent's envelope is evidence for the orchestrating session's decision, never a standing
+authorization for another agent's next action.
 
 ### Unified authority and confirmation
 
@@ -500,9 +366,7 @@ authority and confirmation" below).
   creation, any non-`GET` admin API call, a ruleset/team/security-setting change, or a
   force-overwrite of generated workspace drift (`sync-workspace.sh --force`).
 - No direct push to a protected trunk (`dev`/`main`/`master`) from any
-  session, org or repo tier. (There is no standing exception: the old
-  `sync-templates.sh` direct-push ended when the live template repos were
-  removed on 2026-12-21.)
+  session, org or repo tier. There is no standing exception.
 - No consumer repo forks a shared workflow to avoid escalating to
   `platform-engineer`/`.github` — see "Reusable-workflow architecture" above.
 
@@ -528,8 +392,7 @@ Canonical core text lives in `automationnexus/.github` at
 `templates/_shared/.claude/`; each repo keeps its own `description:` line
 and anything below the `<!-- repo-specific -->` marker in those files.
 Propagate shared-core updates with `scripts/sync-shared-claude.sh`
-(PR-based, respects protected branches). New repos receive the shared core from
-`scripts/compose-template.sh` at scaffold time.
+(PR-based, respects protected branches).
 
 ## Editing this file / the root .claude
 

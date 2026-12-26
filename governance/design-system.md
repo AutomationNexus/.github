@@ -61,7 +61,10 @@ contract unifies the substrate, not the screens.
 2. Consumers re-vendor the file verbatim, keeping its generated header, and run their own
    gates. A `scripts/sync-design.sh --check` (PR-based, modelled on
    `sync-shared-claude.sh`) is the **desired** mechanism; until it exists, re-vendoring is
-   a manual copy with the header intact and a hash check in review.
+   a manual copy with the header intact and a hash check in review. The current file: git blob
+   `fb861e3676a9664ddb460862e17ca928b5286f39`, sha256 (LF line ends)
+   `00bd29d242d10c6da99a68821d0da4a20c27e90438bf5261b8fb442012acd598`. A PR that changes the
+   file updates both values here.
 3. A repo that cannot adopt part of the contract records it under `exceptions:` in
    `registry.yml` — rationale, owner, review trigger — rather than documenting a local
    workaround.

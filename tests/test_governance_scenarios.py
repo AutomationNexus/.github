@@ -9,6 +9,7 @@ dispatched, no branch is touched, no GitHub call is made.
 from __future__ import annotations
 
 import base64
+import hashlib
 import importlib.util
 import json
 import re
@@ -158,6 +159,68 @@ class GovernanceScenarioTests(unittest.TestCase):
                 self.assertIn("The session that made a worktree removes it once its pull request is merged", text)
                 self.assertIn("never with `--force`", text)
         self.assertGreater(seen, 20)
+
+    def test_always_loaded_file_keeps_the_safety_rules(self) -> None:
+        # workspace/CLAUDE.md is the only file every session of every repo loads. A procedure may
+        # move out of it, a safety rule may not.
+        text = " ".join(WORKSPACE_CLAUDE.read_text(encoding="utf-8").split())
+        for rule in (
+            "**Never push directly to `dev` or `main`** (or `master` in `.github`)",
+            "never a one-off fork/inline copy in the consumer repo",
+            "a shared token is never redefined in a consumer",
+            "**Never hand-edit a version in `pyproject.toml` or `VERSION`**",
+            "**Never trust a stale view of a repo's state.**",
+            "Never touch another branch's uncommitted work",
+            "**Start with branch, dirty-tree, remote PR, and relevant workflow checks**",
+            "**Detect active branches/PRs or local work touching the same repo/ paths**",
+            "**Never overwrite or clean another session's work**",
+            "**Use a worktree when isolation is required and supported; otherwise pause and narrow scope, or escalate**",
+            "**Re-check live state before pushes, PR operations, workflow dispatches, merges, promotions, or admin changes**",
+            "**If remote state changed during work, reconcile and report the race",
+            "Uncommitted work is never removed",
+            "never force-retried",
+            "Repository agents must not run ad-hoc cleanup of another session's state",
+            "never `GITHUB_TOKEN` or a personal PAT",
+            "must never reach `main`",
+            "`core.autocrlf` normalizes",
+            "heredoc does NOT strip leading whitespace",
+            "`MSYS_NO_PATHCONV=1`",
+            "No agent expands its own scope",
+            "Read-only agents remain read-only",
+            "it cannot grant permission, user approval, elevated scope",
+            "explicit human confirmation naming the action, repo, target, and material options in the current turn",
+            "Always confirm before: a promote/release dispatch, a `/clean-workspace --apply`/`--prune` run, "
+            "repo/secret creation, any non-`GET` admin API call, a ruleset/team/security-setting change, or a "
+            "force-overwrite of generated workspace drift (`sync-workspace.sh --force`).",
+            "is a ceiling, not a suggestion",
+            "must not fork the shared workflow",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, text)
+
+    def test_moved_procedures_stand_in_full_where_the_short_text_points(self) -> None:
+        workspace_doc = WORKSPACE_CLAUDE.read_text(encoding="utf-8")
+        dispatch = (REPO_ROOT / "workspace/.claude/commands/dispatch.md").read_text(encoding="utf-8")
+        self.assertIn(".claude/commands/dispatch.md", workspace_doc)
+        for part in (
+            "**Classify and route.**", "**Refresh state.**", "**Build the dependency graph.**",
+            "**Delegate bounded work.**", "**Produce repo handoffs.**", "**Collect handbacks.**",
+            "**Close out from live evidence.**", "## Handoff packet (org → repo)", "- goal, non-goals",
+            "- permission/secret constraints", "## Handback packet (repo → org)", "- review/security disposition",
+            "## Agent result envelope", "- assignment ID", "- state-changing actions actually performed",
+        ):
+            with self.subTest(part=part):
+                self.assertIn(part, dispatch)
+        self.assertIn('"Auto-versioning (`bump-type`)" and "Promotion reconciliation"', workspace_doc)
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("### Auto-versioning (`bump-type`)", readme)
+        self.assertIn("### Promotion reconciliation", readme)
+
+    def test_design_contract_names_the_current_token_file(self) -> None:
+        # Consumers compare their vendored copy with these values.
+        content = (REPO_ROOT / "design/tokens.shared.css").read_bytes().replace(b"\r\n", b"\n")
+        contract = (REPO_ROOT / "governance/design-system.md").read_text(encoding="utf-8")
+        self.assertIn(hashlib.sha256(content).hexdigest(), contract)
 
     # 8. Permission-limited GitHub query ---------------------------------------------
     def test_permission_limited_is_a_first_class_verification_state(self) -> None:

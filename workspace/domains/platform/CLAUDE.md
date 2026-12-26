@@ -58,8 +58,9 @@ secrets, rulesets, sync scripts) and `qa-gatekeeper`.
 
 ## Handoffs and handbacks
 
-The platform desk uses the same packets as the org tier; the full field lists are in the org
-`CLAUDE.md` ("Handoff packet", "Handback packet", "Agent result envelope"). In short:
+The platform desk uses the same packets as the org tier; the full field lists are in the
+workspace root's `.claude/commands/dispatch.md` ("Handoff packet", "Handback packet", "Agent
+result envelope"), one folder up from this desk. In short:
 
 - **Handoff out** (to a consumer repo session): repo, order relative to the other repos, goal and
   non-goals, exact paths, the shared-workflow input it now relies on, QA gate, PR target, version

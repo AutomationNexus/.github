@@ -67,8 +67,9 @@ repo session. Needs the desk cannot meet go up, never sideways:
 
 ## Handoffs and handbacks
 
-Same packets as the org tier; full field lists are in the org `CLAUDE.md` ("Handoff packet",
-"Handback packet", "Agent result envelope"). For an app repo a handoff names the starting branch
+Same packets as the org tier; read the full field lists before writing one: the workspace root's
+`.claude/commands/dispatch.md` ("Handoff packet", "Handback packet", "Agent result envelope"),
+one folder up from this desk. For an app repo a handoff also names the starting branch
 (`origin/dev`), the repo's QA gate commands, the coverage baseline that must not drop, whether a
 pack file or the design-token vendoring is affected, the version impact, and the PR target
 (`dev`).

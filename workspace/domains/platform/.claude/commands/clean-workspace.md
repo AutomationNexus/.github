@@ -9,7 +9,7 @@ loads; Git Bash), using `scripts/clean-workspace.sh` from the `.github` clone
 explicit human yes naming the exact item list. The operation is local-only — it never
 pushes, never touches a protected trunk, never deletes uncommitted work, and never removes
 a repo clone, `.claude/`, or `CLAUDE.md`. The target end state of the workspace base is
-exactly: **repo clones + `.claude/` + `CLAUDE.md`**. Pending work survives as a pushed
+exactly: **repo clones (in domain folders) + `_worktrees/` + `.claude/` + `CLAUDE.md`**. Pending work survives as a pushed
 branch inside its clone, never as a loose worktree or scratch directory.
 
 Steps, always in this order:

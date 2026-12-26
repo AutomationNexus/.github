@@ -285,6 +285,45 @@ Run the isolated regression suite with:
 python -m unittest tests/test_promote_reconcile.py
 ```
 
+The temporary branch is `sync/publish-main-promote-<run>-<n>`. It is used whenever
+`exclude-paths`, `strip-dev-only-paths: true` or `bump-type` other than `none` is set, because
+the reconciliation or version commit has to reach `main` through a PR like every other change,
+also when the CI-Bot makes it. (Earlier notes say a direct push was rejected even for the
+CI-Bot, although the ruleset files here name it as a bypass actor. Do not rely on either; use
+the PR.)
+
+### Auto-versioning (`bump-type`)
+
+`promote-dev-to-main.yml` takes a `workflow_dispatch` input `bump-type`: `patch` (default),
+`minor` or `major`. It computes the next `X.Y.Z`:
+
+- Source of truth: the latest `vX.Y.Z` git tag reachable on `main`. Fallback: the repo's version
+  source below; then `0.0.0` for a first-ever release.
+- **patch**: `Z += 1`, wrapping: once `Z` would exceed `99`, `Y += 1` and `Z` resets to `1`.
+- **minor**: `Y += 1`, `Z` resets to `1`.
+- **major**: `X += 1`, `Y` and `Z` reset to `1`.
+
+Two version sources feed that math, selected per repo by the promote input that is set:
+
+- **pyproject-scoped** (the default): `bump-type` alone. The version is read from and written to
+  `[project].version` in `pyproject.toml` on the promote branch, and `release.yml` /
+  `release-docker.yml` / `release-pypi.yml` take the release tag from that field on a `main` push.
+  Scope: MediaRefinery, Uploadarr, Memberarr, StackHull. StackHull's promote uses the same
+  workflow, but its release still needs a human-pushed `vX.Y.Z` tag on `main` (its repo-local
+  `release.yml`), not a tag cut by the promote run.
+- **version-file-scoped**: `bump-type` plus the `version-file` input (e.g. `VERSION`), a bare
+  `X.Y.Z` file for a repo with no Python package. `promote-reconcile.py` creates the file if it
+  does not exist, with the same math and the same `0.0.0` seeding, so nothing is seeded by hand.
+  `release-tag.yml` reads the file on a `main` push and cuts the `vX.Y.Z` tag and GitHub Release
+  (no build or publish job). Scope: HomeAssistant, MikroTik_Systems, Proxmox_Systems.
+
+The promote PR title gets a `(Minor)` or `(Major)` suffix for visibility; the dispatch input, not
+the title, drives the bump. **Never hand-edit a version in `pyproject.toml` or `VERSION`**.
+
+The starter bundles for groups A and B carry the same wrappers for new repos. Having a
+`pyproject.toml` does not put a repo in this scope: group C ships one for its own build and test
+tooling, and its promote wrapper passes no `bump-type`.
+
 ## New repos
 
 - **Full guide**: [`docs/new-repo-guide.md`](docs/new-repo-guide.md) — create an empty repo, then the
