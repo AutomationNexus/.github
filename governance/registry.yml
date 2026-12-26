@@ -697,8 +697,12 @@ exceptions:
       shared token layer, Radix as the only headless widget library). Migrating a
       Tailwind+Headless-UI codebase onto the shared tokens is a self-contained program
       with no user-visible payoff for the other apps, so it is deliberately out of the
-      first wave (StackHull + Uploadarr). MediaRefinery is therefore exempt from
-      design/tokens.shared.css vendoring and from the Radix-only widget rule.
+      first wave (StackHull + Uploadarr). What differs, and nothing else: styling is
+      Tailwind CSS 3 utility classes with Tailwind's default palette, so
+      design/tokens.shared.css is not vendored and there is no Glacier palette; text uses
+      Tailwind's default system font stack, no self-hosted Inter or JetBrains Mono; the
+      headless library is Headless UI (its Dialog only), not Radix. Not exempt: the rest
+      of the contract, including the accessibility gate.
     owner: automationnexus-apps
     review_trigger: >
       MediaRefinery starts a visual redesign or gains a second frontend surface, or the

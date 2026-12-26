@@ -3,22 +3,20 @@
 This is the local workspace root containing clones of every `AutomationNexus`
 GitHub org repo. **It is not itself a git repository.** Claude Code walks up
 parent directories collecting `CLAUDE.md` files, so this file auto-loads for
-any session opened inside any repo below.
-Treat it as the org-wide source of truth: consult it whenever a repo's
-own `CLAUDE.md` doesn't cover something, or when CI/promote/versioning looks
-broken and you're not sure why.
+any session opened inside any repo below. Treat it as the org-wide source of truth: consult it whenever a repo's
+own `CLAUDE.md` doesn't cover something, or when CI/promote/versioning looks broken.
 
-> **This file is generated.** Canonical source: the `automationnexus/.github`
-> repo, `workspace/CLAUDE.md`. Edit there (PR to `master`), then run
-> `scripts/sync-workspace.sh` — hand-edits here get flagged as drift and
-> overwritten (after a backup) on the next sync.
+> **This file and the root `.claude/` are generated.** Canonical source: the
+> `automationnexus/.github` repo, `workspace/`. Edit there (PR to `master`), then run
+> `scripts/sync-workspace.sh` (or `/sync-workspace` from a platform-desk session) —
+> hand-edits here get flagged as drift and overwritten (after a timestamped backup).
 
 The canonical source of truth for org agents, commands, human teams, repo
 ownership, and documented exceptions is `automationnexus/.github`'s
 `governance/registry.yml` — see `governance/README.md` for terminology and the
 human-vs-AI distinction, and `governance/organogram.md` for a rendered
-hierarchy and repo/team/task matrix. This file's Org roster table below is a
-convenience summary; the registry is authoritative if they ever disagree.
+hierarchy and repo/team/task matrix. The roster table below is a summary; if they
+disagree, the registry is right.
 
 ## Org map
 
@@ -30,15 +28,13 @@ convenience summary; the registry is authoritative if they ever disagree.
   `master` as its trunk (no `dev`/`main` split — it isn't an application).
 - **`StackHull`** — the platform product repo (public; formerly named
   `CognitiveSystems`). On the org's `dev`/`main` flow; a PR touching `.github/`
-  is merged by hand, and a release is the promote plus a human-pushed `vX.Y.Z`
-  tag. Details: the `apps` desk's `CLAUDE.md`.
+  is merged by hand. Release: see "Auto-versioning" and the `apps` desk's `CLAUDE.md`.
 - **Real app repos**: `MediaRefinery`, `Uploadarr`, `Memberarr` and `StackHull` —
   each has `dev`/`main`, a `pyproject.toml` and a repo-local `release.yml`.
-  These 4 are the full pyproject-scoped auto-versioning scope (see below).
 - **Infrastructure twins and config repos** (private, `dev`/`main`, no
   `pyproject.toml`): `HomeAssistant` (Home Assistant config), `MikroTik_Systems`
   (the router fleet's digital twin) and `Proxmox_Systems` (the Proxmox host
-  twin). They are version-file-scoped, not packages. For the twins the live
+  twin). For the twins the live
   system is canonical and the human pull/review/PR path is the only route from
   live data into Git; a merge, promote or tag never writes to a router or host.
 - **Starter bundles** (`.github` repo, `templates/<group>/`) — five groups A–E,
@@ -72,8 +68,8 @@ release, audit and cleanup work → the workspace root.
 
 Clones sit in the domain layout (`<root>/<domain>/<repo>`); the workspace
 tooling still accepts the old flat layout (`<root>/<repo>`). Parallel-branch
-worktrees live under `<root>/_worktrees/<repo>-<purpose>` instead of next to the
-clone (the `../<repo>-<purpose>` examples in this file are the flat-layout form).
+worktrees live under `<root>/_worktrees/<repo>-<purpose>` (the `../<repo>-<purpose>`
+examples in this file are the flat-layout form).
 `CLAUDE.md` cascades up through the domain folder; `.claude/` does not.
 
 Hosts, addresses, tunnels, VM ids and other live-system specifics never live in
@@ -86,7 +82,8 @@ repo. Always: feature branch → PR → `dev` → CI green →
 `auto-merge.yml`/CI-Bot merges automatically → `dev` → (green) →
 `promote-dev-to-main.yml` → PR → `main` → `release.yml` publishes.
 
-- `promote-dev-to-main.yml` is a manual `workflow_dispatch` in every repo.
+- `promote-dev-to-main.yml` is a manual `workflow_dispatch` in every repo with a `dev` branch
+  (`.github` and `Topology` have none).
 - **`auto-merge.yml`'s CI-Bot merge, not GitHub's native auto-merge**: the shared
   workflow looks at the PR checks once per event and merges if all are green. The
   native repo setting (**Allow auto-merge**) is intentionally kept **off** on
@@ -115,6 +112,8 @@ gate and the adoption per repo. Read it before frontend work. What always holds:
   component-layer tokens are local; a shared token is never redefined in a consumer.
 - One palette: **Glacier**, dark and light. A repo needing another palette records an
   `exceptions:` entry in `governance/registry.yml` — never a silent fork.
+- MediaRefinery is exempt from the shared tokens, fonts and Radix (exception
+  `mediarefinery-tailwind`), not from the accessibility gate.
 - Change the contract or the tokens in `.github` by PR (human-merged) and re-vendor with a hash
   check in review — not in a consumer repo, and not as a local override.
 
@@ -125,10 +124,10 @@ default, `minor`, `major`) and writes it on the promote branch. **Never hand-edi
 `pyproject.toml` or `VERSION`** — both are fully automated, except in StackHull.
 
 - In `pyproject.toml`: MediaRefinery, Uploadarr, Memberarr.
+- In a bare `VERSION` file: HomeAssistant, MikroTik_Systems, Proxmox_Systems.
 - **StackHull**: a pull request prepares the version on `dev`, the promote runs with
   `bump-type: none`, then a human pushes the `vX.Y.Z` tag on `main`. Never `patch`, `minor` or
   `major` there: they count from the last tag and would overwrite a prepared minor or major version.
-- In a bare `VERSION` file: HomeAssistant, MikroTik_Systems, Proxmox_Systems.
 
 The version math, the two version sources and why a promote goes through a throwaway
 `sync/publish-main-promote-*` branch: `automationnexus/.github`'s `README.md`,
@@ -204,8 +203,7 @@ that any session, yours or another agent's, can independently re-verify:
 - explicit handoff/handback packets (see "Org-root operating protocol" below).
 
 The task list and conversation transcript are **transient orchestration
-state** — real within a session, but invisible to any other session and not
-something another agent or a future session can rely on. Do not turn them
+state** — invisible to any other session, so nothing to rely on. Do not turn them
 into committed scratchpads: don't commit agent-to-agent status reports,
 progress logs, or coordination files to a repo unless that repo's
 deliverables explicitly require them. A repo's own `CLAUDE.local.md` may
@@ -234,8 +232,7 @@ at the platform desk (`platform/`), which runs `/clean-workspace`.
 
 Privileged operations (merges, promote-branch pushes, PR creation) mint a
 short-lived token via `actions/create-github-app-token@v1` for the CI-Bot
-GitHub App — never `GITHUB_TOKEN` or a personal PAT. This is what lets a
-bot-driven push/merge correctly cascade downstream workflow triggers.
+GitHub App — never `GITHUB_TOKEN` or a personal PAT.
 
 ## Dev-only files convention
 
@@ -261,8 +258,7 @@ files will land on `main` and fail `ci.yml`'s Guard Main Files check.
 
 ## Emergency / doubt checklist
 
-Something looks broken, or you're not sure of current state? Run these
-first, don't guess from memory:
+Something looks broken, or you're not sure of the state? Run these first, don't guess:
 
 ```
 gh pr checks <n>
@@ -319,9 +315,10 @@ Commands: `/org-status` (status sweep), `/board-status` (delivery-board snapshot
 A workspace-root session is the **orchestrator/CTO desk**, not a hidden super-repo engineer.
 Every non-trivial request follows seven steps: classify and route, refresh state, dependency
 graph, delegate, handoffs, handbacks, close-out. They are in the workspace root's
-`.claude/commands/dispatch.md`, with the full field lists of the two packets and the result
-envelope. `/dispatch` loads them; without that command, read the file before you plan or hand
-off. What always holds:
+`.claude/commands/dispatch.md` (from a desk `../.claude/commands/dispatch.md`, from a repo
+`../../.claude/commands/dispatch.md`), with the full field lists of the two packets and the
+result envelope. `/dispatch` loads them; without that command, read the file before you plan or
+hand off. What always holds:
 
 - Refresh local and live state of every affected repo before planning or acting (see
   "Concurrent-agent protocol" above).
@@ -341,8 +338,8 @@ off. What always holds:
 **Handoff and handback.** Work for a repo goes out as a handoff brief that restates what must
 come back. A repo session working from a brief returns: repo, branch, PR, commits, files changed;
 tests/QA/runtime verification with pass/fail evidence, not just "ran QA"; review/security
-disposition; deviations from the brief; open risks and any promote/release/admin action still
-required. The org root does not count that repo's slice as done before it has this.
+disposition; deviations from the brief and any integration conflicts found; open risks, follow-up
+work and any promote/release/admin action still required. The org root does not count that repo's slice as done before it has this.
 
 ### Agent result envelope
 
@@ -398,11 +395,3 @@ Canonical core text lives in `automationnexus/.github` at
 and anything below the `<!-- repo-specific -->` marker in those files.
 Propagate shared-core updates with `scripts/sync-shared-claude.sh`
 (PR-based, respects protected branches).
-
-## Editing this file / the root .claude
-
-The root copies of `CLAUDE.md` and `.claude/` are **generated** — canonical
-source: `automationnexus/.github`, `workspace/` directory. Edit there, PR to
-`master`, then run `scripts/sync-workspace.sh` (or `/sync-workspace` from a
-platform-desk session). Hand-edits at the root are flagged as drift and only
-overwritten after an automatic timestamped backup.

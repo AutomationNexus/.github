@@ -175,8 +175,9 @@ zero violations on the WCAG 2.1 AA tags, both themes, three widths) and `design/
 (vendored **verbatim** at `src/styles/tokens.shared.css`, with only component-layer tokens kept
 locally). StackHull is the reference implementation of the shared layer. Change it in `.github`
 by PR and re-vendor; never patch a vendored copy or add a second widget library or CSS framework.
-**MediaRefinery is the one app exempt from the shared tokens** (exception `mediarefinery-tailwind`, a Tailwind
-frontend): do not "fix" it toward the shared tokens without a registry change first. Memberarr keeps the
+**MediaRefinery is the one app exempt from the shared tokens, the shared fonts and Radix** (exception
+`mediarefinery-tailwind`: Tailwind and Headless UI), not from the accessibility gate: do not "fix" it
+toward the shared tokens without a registry change first. Memberarr keeps the
 shared tokens but has a registered palette override (exception `memberarr-premiere-palette`, colour and
 typefaces only), and so do Uploadarr (exception `uploadarr-colour-themes`, nine user-selectable themes
 and a heading typeface) and StackHull itself (exception `stackhull-colour-themes`, nine user-selectable
