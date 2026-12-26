@@ -24,9 +24,37 @@ VIS="${3:?public|private required}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 RULESET_DIR="$(cd "${SCRIPT_DIR}/../rulesets" && pwd)"
 
+# Everything this run needs, before the first change: a repo that is scaffolded and then
+# has no secrets is half wired, and its first workflow runs fail.
+case "$GROUP" in
+  A|B|C|D|E) ;;
+  *) echo "The group must be A, B, C, D or E, not: ${GROUP}" >&2; exit 1 ;;
+esac
+case "$VIS" in
+  public|private) ;;
+  *) echo "The visibility must be public or private, not: ${VIS}" >&2; exit 1 ;;
+esac
+: "${CI_BOT_APP_ID:?set CI_BOT_APP_ID}"
+: "${CI_BOT_APP_PRIVATE_KEY_PATH:?set CI_BOT_APP_PRIVATE_KEY_PATH}"
+if [ ! -r "$CI_BOT_APP_PRIVATE_KEY_PATH" ]; then
+  echo "CI_BOT_APP_PRIVATE_KEY_PATH is not a readable file: ${CI_BOT_APP_PRIVATE_KEY_PATH}" >&2
+  exit 1
+fi
+if [ "$GROUP" = "B" ]; then : "${PYPI_API_TOKEN:?group B needs PYPI_API_TOKEN}"; fi
+
 echo "==> Bootstrapping ${REPO} (group ${GROUP}, ${VIS})"
 
-# 0) Scaffold the starter bundle when the repo is still empty (no commits yet).
+# 1) Secrets, before the first commit starts a workflow: the CI-Bot App (every repo) and
+#    the PyPI token (group B only).
+gh secret set CI_BOT_APP_ID --repo "$REPO" --body "$CI_BOT_APP_ID"
+gh secret set CI_BOT_APP_PRIVATE_KEY --repo "$REPO" < "$CI_BOT_APP_PRIVATE_KEY_PATH"
+echo "    set CI-Bot App secrets"
+if [ "$GROUP" = "B" ]; then
+  gh secret set PYPI_API_TOKEN --repo "$REPO" --body "$PYPI_API_TOKEN"
+  echo "    set PYPI_API_TOKEN"
+fi
+
+# 2) Scaffold the starter bundle when the repo is still empty (no commits yet).
 #    compose-template.sh applies the same composition the canonical bundles are tested
 #    in (templates/_shared base layer + templates/<group> overlay, group wins).
 #    The first commit goes to main so the steps below (public runner rewrite on the
@@ -49,40 +77,33 @@ else
   echo "    repo already has commits -- skipping bundle scaffold"
 fi
 
-# 1) CI-Bot App secrets (every repo)
-: "${CI_BOT_APP_ID:?set CI_BOT_APP_ID}"
-: "${CI_BOT_APP_PRIVATE_KEY_PATH:?set CI_BOT_APP_PRIVATE_KEY_PATH}"
-gh secret set CI_BOT_APP_ID --repo "$REPO" --body "$CI_BOT_APP_ID"
-gh secret set CI_BOT_APP_PRIVATE_KEY --repo "$REPO" < "$CI_BOT_APP_PRIVATE_KEY_PATH"
-echo "    set CI-Bot App secrets"
-
-# 2) PyPI token (group B only)
-if [ "$GROUP" = "B" ]; then
-  : "${PYPI_API_TOKEN:?group B needs PYPI_API_TOKEN}"
-  gh secret set PYPI_API_TOKEN --repo "$REPO" --body "$PYPI_API_TOKEN"
-  echo "    set PYPI_API_TOKEN"
-fi
-
 # 2b) Public repo: GitHub-hosted runners instead of ARC. The org's self-hosted runner
 #     group refuses public repos (allows_public_repositories=false), so a wrapper left on
 #     the template's ARC labels queues with no runner at all. Rewrite every wrapper on the
 #     base branch to ["ubuntu-24.04"] (and a direct runs-on array), and switch
 #     auto-revert off (that job mints a CI-Bot token and stays on ARC; public repos rely
-#     on the rulesets). Governance exception public-repo-ci-github-hosted in
+#     on the rulesets). GitHub also blocks the pull_request_target trigger in public
+#     repos, so it goes out wherever workflow_run is there to do its work.
+#     Governance exception public-repo-ci-github-hosted in
 #     governance/registry.yml. Runs before dev is created, so dev inherits the rewrite.
 if [ "$VIS" = "public" ]; then
   base=$(gh api "repos/${REPO}" --jq '.default_branch')
   for path in $(gh api "repos/${REPO}/contents/.github/workflows?ref=${base}" --jq '.[] | select(.type == "file" and (.name | endswith(".yml"))) | .path'); do
     file=$(gh api "repos/${REPO}/contents/${path}?ref=${base}")
-    sha=$(printf '%s' "$file" | jq -r '.sha')
-    old=$(printf '%s' "$file" | jq -r '.content' | tr -d '\n' | base64 -d)
+    # \r: jq on Windows (Git Bash) ends its lines with CR LF.
+    sha=$(printf '%s' "$file" | jq -r '.sha' | tr -d '\r')
+    old=$(printf '%s' "$file" | jq -r '.content' | tr -d '\r\n' | base64 -d)
     new=$(printf '%s\n' "$old" | sed -e 's/\["linux","x64","k3s","ubuntu-latest"\]/["ubuntu-24.04"]/g' -e 's/\["linux", "x64", "k3s", "ubuntu-latest"\]/["ubuntu-24.04"]/g' -e 's/^      auto-revert: true$/      auto-revert: false/')
+    if grep -q '^  workflow_run:' <<<"$new"; then
+      # Drop the key and everything indented under it, up to the next key.
+      new=$(awk '/^  pull_request_target:/ {skip = 1; next} skip && /^ ? ?[^ ]/ {skip = 0} !skip' <<<"$new")
+    fi
     if [ "$new" != "$old" ]; then
       gh api -X PUT "repos/${REPO}/contents/${path}" \
-        -f message="chore(ci): public repo runs on GitHub-hosted runners (ubuntu-24.04)" \
+        -f message="chore(ci): workflow settings for a public repo" \
         -f content="$(printf '%s\n' "$new" | base64 | tr -d '\n')" \
         -f sha="$sha" -f branch="$base" >/dev/null
-      echo "    hosted runners (ubuntu-24.04): ${path}"
+      echo "    settings for a public repo: ${path}"
     fi
   done
 fi
@@ -130,7 +151,6 @@ if [ "$VIS" = "public" ]; then
   fi
 else
   echo "    private repo: skipping rulesets (Free plan) — guards + auto-revert apply."
-  echo "    NOTE: ensure ci.yml has 'auto-revert: true' for this repo."
 fi
 
 echo "==> Done. The CI-Bot App is installed org-wide ('All repositories'), so no per-repo App install is needed."

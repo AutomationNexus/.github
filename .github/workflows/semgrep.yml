@@ -12,6 +12,14 @@ on:
         required: false
         default: '["linux","x64","k3s","ubuntu-latest"]'
         type: string
+      fail-on-error:
+        description: >-
+          Fail the check on a finding of severity ERROR, and when the scan itself did not
+          work. false (default) only prints the numbers. Accept a false positive with
+          '# nosemgrep: <rule id>' and the reason, or with a line in .semgrepignore.
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 
@@ -28,32 +36,54 @@ jobs:
       #
       # An earlier version of this comment claimed the ARC pods have no Docker
       # daemon. That was wrong: ci.yml's ha-validate job runs `docker run` on ARC
-      # today (verified on pod arc-sh-gh-runner-7phc8-runner-z5dtl), so Docker is
-      # available. Do not reintroduce that assumption.
+      # today, so Docker is available. Do not reintroduce that assumption.
       #
       # A venv rather than a bare `pip install` because both Ubuntu 24.04 bases
       # mark the system Python externally-managed (PEP 668).
       - name: Install semgrep
         run: |
           python3 -m venv "$RUNNER_TEMP/semgrep-venv"
-          "$RUNNER_TEMP/semgrep-venv/bin/pip" install --quiet --upgrade pip semgrep
+          "$RUNNER_TEMP/semgrep-venv/bin/pip" install --quiet --upgrade pip semgrep==1.190.0
           echo "$RUNNER_TEMP/semgrep-venv/bin" >> "$GITHUB_PATH"
-      - run: |
+      - name: Scan
+        env:
+          FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
+        run: |
+          code=0
           semgrep scan \
             --config=p/security-audit \
             --config=p/secrets \
             --json --output=semgrep-report.json \
-            --metrics=off || true
+            --metrics=off || code=$?
+          if [ "$code" -ne 0 ] && [ "$FAIL_ON_ERROR" = true ]; then
+            echo "::error title=Semgrep::The scan did not work (exit code $code)."
+            exit 1
+          fi
       - name: Summarize findings
         if: always()
+        env:
+          FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
         run: |
-          if [ ! -s semgrep-report.json ]; then echo "No report."; exit 0; fi
+          if [ ! -s semgrep-report.json ]; then
+            echo "No report."
+            if [ "$FAIL_ON_ERROR" = true ]; then exit 1; fi
+            exit 0
+          fi
           ERRORS=$(jq '[.results[]? | select(.extra.severity=="ERROR")] | length' semgrep-report.json 2>/dev/null || echo 0)
           WARNINGS=$(jq '[.results[]? | select(.extra.severity=="WARNING")] | length' semgrep-report.json 2>/dev/null || echo 0)
+          jq -r '.results[]? | "\(.extra.severity) \(.path):\(.start.line) \(.check_id)"' semgrep-report.json 2>/dev/null || true
           echo "Semgrep — ERROR: $ERRORS  WARNING: $WARNINGS"
-      # Same reasoning as ci.yml's security-reports upload: the scan itself already
-      # `|| true`s, so this report is pure diagnostics and an upload blip must not be the
-      # only thing that reddens the check.
+          if [ "$FAIL_ON_ERROR" != true ]; then exit 0; fi
+          if ! jq -e '.results | type == "array"' semgrep-report.json > /dev/null 2>&1; then
+            echo "::error title=Semgrep::The report cannot be read."
+            exit 1
+          fi
+          if [ "$ERRORS" -gt 0 ]; then
+            echo "::error title=Semgrep::$ERRORS finding(s) of severity ERROR; see the list above."
+            exit 1
+          fi
+      # Same reasoning as ci.yml's security-reports upload: this report is pure
+      # diagnostics, so an upload blip must not be the only thing that reddens the check.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         continue-on-error: true

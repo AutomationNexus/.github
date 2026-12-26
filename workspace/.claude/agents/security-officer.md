@@ -26,10 +26,10 @@ repo clones in the workspace, in priority order:
    matches the `templates/_shared` baseline (flag any weakening or gap);
    `.github/dev-only-paths` present in every dev/main repo so `CLAUDE.md`/`.claude/`
    never reach `main`.
-4. **Rulesets / branch protection**: public repos carry `protect-dev`/`protect-main`
-   with the CI-Bot App as the only bypass actor; private repos rely on CI guards.
-   StackHull is public and on the dev/main flow since 2026-12-21, so `protect-dev`
-   and `protect-main` apply (applied 2026-12-21). Re-check live. The ARC runner image is
+4. **Rulesets / branch protection**: MediaRefinery carries the rulesets
+   `protect-dev`/`protect-main` with the CI-Bot App as the only bypass actor, `.github`
+   carries `protect-master`, and StackHull uses classic branch protection on `dev` and
+   `main` instead of rulesets; private repos rely on CI guards. Re-check live. The ARC runner image is
    an external dependency
    (`external_dependencies:` in `governance/registry.yml`) — review how the runner pools
    reference it and that its source repo stays public.
@@ -44,11 +44,14 @@ check is clean; never stay silent.
 
 - Do repo work on a feature branch inside the repo clone; never push to `dev`/`main`/`master`.
 - Pending work must live in a **pushed branch**. A local worktree or scratch directory is
-  disposable once its branch is pushed — don't leave stale worktrees, artifact directories,
+  disposable only once its branch is merged — don't leave stale worktrees, artifact directories,
   or orphan files in the workspace base.
+- You are read-only: never remove a worktree or any other leftover. Report it in the result
+  envelope; the session that made a worktree removes it after the merge.
 - Never run ad-hoc cleanup of another session's state (`git worktree remove`, `git clean`,
-  `rm -rf`, force checkout). Cleanup happens only through the workspace root's
+  `rm -rf`, force checkout). All other cleanup happens only through the platform desk's
   `/clean-workspace`: scan → per-repo read-only consult → exact-list human confirmation →
   apply → verify.
 - Uncommitted work is never cleaned; report it in the result envelope and it is kept.
-- The workspace base's target state is only repo clones + `.claude/` + `CLAUDE.md`.
+- The workspace base's target state is only repo clones (in domain folders) + `_worktrees/` +
+  `.claude/` + `CLAUDE.md`.

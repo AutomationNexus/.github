@@ -16,16 +16,17 @@ whose parent holds the marker (exit 2). A sibling repo is looked up at <root>/<d
 
 Always runs (no live GitHub calls): registry schema/cross-reference checks, agent/command
 file discovery vs registration, mutation-class-vs-tool-grant checks, sibling repo-core team
-presence, and each full-core/meta-core repo's .claude/settings.json deny list against the
+presence, and the .claude/settings.json deny list of each full-core/meta-core repo, of the
+workspace root and of every domain desk against the
 templates/_shared/.claude/settings.json.template baseline.
 
---live additionally queries GitHub for: default branch, repo security settings (secret
-scanning/push protection/Dependabot) and rulesets (public repos only -- GitHub Free has no
-ruleset support on private repos), human team existence, CODEOWNERS team-slug references,
-label-API reachability, and org Projects v2. Findings about state described in the plan as
-not-yet-rolled-out (Sections 5/6) are WARN, never ERROR -- this mode is reporting-only until
-that rollout happens; auth/scope failures are also WARN ("permission-limited"), never treated
-as a failed check.
+--live additionally queries GitHub (read-only) for: default branch, repos missing from the
+registry, repo security settings (secret scanning/push protection/Dependabot) and branch
+protection -- a ruleset or classic protection -- of public repos (GitHub Free has neither on
+private repos), human teams against their registry state, CODEOWNERS (team slugs, the errors
+GitHub itself reports, owner teams without write access), label-API reachability, and org
+Projects v2. What could not be asked (no network, no gh, missing scope) is a WARN that says
+"not checked"; it is never reported as a passed or a failed check.
 
 Exit code is nonzero if any ERROR-level finding was reported. WARN-level findings (mostly
 needs-verification/permission-limited/missing-sibling-clone cases) are reported but do not
@@ -39,6 +40,7 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -784,6 +786,30 @@ def check_settings_denylist(repos: dict[str, dict[str, Any]], workspace_root: Pa
             report.error("settings-denylist", f"{name}: .claude/settings.json is missing mandatory baseline deny(s) {sorted(missing)}")
 
 
+def check_workspace_denylists(domain_ids: Iterable[str], report: Report, workspace_dir: Path | None = None) -> None:
+    """The canonical settings of the workspace root and of every domain desk hold the same
+    mandatory deny baseline as a repo, and every Bash(...) deny has its PowerShell(...) twin:
+    a rule for one shell does not stop the other."""
+    baseline = load_settings_deny(REPO_ROOT / "templates" / "_shared" / ".claude" / "settings.json.template")
+    if baseline is None:
+        report.warn("workspace-denylist", "could not load templates/_shared/.claude/settings.json.template -- not checked")
+        return
+    base = workspace_dir if workspace_dir is not None else REPO_ROOT / "workspace"
+    for folder in (base, *(base / "domains" / d for d in domain_ids)):
+        path = folder / ".claude" / "settings.json"
+        rel = path.relative_to(base).as_posix()
+        actual = load_settings_deny(path)
+        if actual is None:
+            report.error("workspace-denylist", f"{rel} missing or unparseable")
+            continue
+        missing = baseline - actual
+        if missing:
+            report.error("workspace-denylist", f"{rel} is missing mandatory baseline deny(s) {sorted(missing)}")
+        twins = {"PowerShell(" + d[len("Bash("):] for d in actual if d.startswith("Bash(")} - actual
+        if twins:
+            report.error("workspace-denylist", f"{rel} denies the Bash form only, missing {sorted(twins)}")
+
+
 def check_sibling_repo_teams(repos: dict[str, dict[str, Any]], repo_core_team: dict[str, Any], workspace_root: Path, report: Report) -> None:
     for name, repo in repos.items():
         if repo.get("team_policy") not in {"full-core", "meta-core"}:
@@ -1010,48 +1036,77 @@ def check_live(repos: dict[str, dict[str, Any]], report: Report) -> None:
     for name, repo in repos.items():
         live_branch = gh_default_branch(name)
         if live_branch is None:
-            report.warn("live", f"{name}: could not query live default branch (permission-limited or gh unavailable)")
+            report.warn("live", f"{name}: default branch not checked (permission-limited or gh unavailable)")
             continue
         expected = repo.get("default_branch")
         if live_branch != expected:
             report.error("live", f"{name}: registry says default_branch='{expected}', GitHub reports '{live_branch}'")
 
 
+def check_live_unregistered_repos(repos: dict[str, dict[str, Any]], report: Report) -> None:
+    """Every repo the org has on GitHub is registered. A token that sees only part of the org
+    finds only part of the gaps; archived repos are out of scope."""
+    live: set[str] = set()
+    page = 1
+    while True:
+        data, status, err = gh_api(f"orgs/AutomationNexus/repos?per_page=100&page={page}")
+        if not isinstance(data, list):
+            report.warn("live-repositories", f"unregistered repos not checked: could not list the org's repos ({err or status or 'unknown error'})")
+            break
+        live |= {r["name"] for r in data if not r.get("archived")}
+        if len(data) < 100:
+            break
+        page += 1
+    for name in sorted(live - repos.keys()):
+        report.warn("live-repositories", f"{name}: exists on GitHub but is not in registry.yml")
+
+
 def check_live_security_and_rulesets(repos: dict[str, dict[str, Any]], report: Report) -> None:
-    """Plan Section 6 (secret scanning/push protection/rulesets) is a separately-confirmed
-    privileged rollout, not yet performed -- findings here are reporting-only (WARN), never
-    ERROR, until that rollout happens. Rulesets are checked only for public repos: GitHub Free
-    has no branch-protection/ruleset support on private repos (see rulesets/README.md) -- those
-    rely on CI guards + auto-revert instead, so absence there is not a finding at all."""
-    for name in repos:
+    """Security features and branch protection of the public repos, WARN only. GitHub Free has
+    no rulesets or branch protection on private repos (see rulesets/README.md) -- those rely on
+    CI guards + auto-revert instead, so absence there is not a finding at all. A public repo
+    may use a ruleset or classic branch protection; either one counts."""
+    for name, repo in repos.items():
         data, status, err = gh_api(f"repos/AutomationNexus/{name}")
         if data is None or not isinstance(data, dict):
-            report.warn("live-security", f"{name}: could not query repo metadata ({err or status or 'unknown error'}) -- permission-limited")
+            report.warn("live-security", f"{name}: not checked, could not query repo metadata ({err or status or 'unknown error'})")
             continue
-        visibility = data.get("visibility")
-        sec = data.get("security_and_analysis") or {}
-        if visibility == "public":
+        if data.get("visibility") != "public":
+            continue
+        sec = data.get("security_and_analysis")
+        if not sec:
+            report.warn("live-security", f"{name}: security settings not checked, this token cannot see them (permission-limited)")
+        else:
             wanted = ("secret_scanning", "secret_scanning_push_protection", "dependabot_security_updates")
             disabled = [k for k in wanted if ((sec.get(k) or {}).get("status")) != "enabled"]
             if disabled:
-                report.warn("live-security", f"{name}: public repo, security feature(s) not yet enabled: {sorted(disabled)} (plan Section 6 rollout not yet performed)")
+                report.warn("live-security", f"{name}: public repo, security feature(s) not enabled: {sorted(disabled)}")
 
-            rulesets, rstatus, rerr = gh_api(f"repos/AutomationNexus/{name}/rulesets")
-            if rulesets is None:
-                report.warn("live-rulesets", f"{name}: could not query rulesets ({rerr or rstatus or 'unknown error'}) -- permission-limited")
-            elif isinstance(rulesets, list) and not rulesets:
-                report.warn("live-rulesets", f"{name}: public repo has no rulesets applied yet (plan Section 6/7 rollout not yet performed)")
+        rulesets, rstatus, rerr = gh_api(f"repos/AutomationNexus/{name}/rulesets")
+        if rulesets is None:
+            report.warn("live-rulesets", f"{name}: rulesets not checked ({rerr or rstatus or 'unknown error'})")
+        elif not rulesets:
+            default = str(repo.get("default_branch", "main"))
+            for branch in [default, "main"] if default == "dev" else [default]:
+                info, bstatus, berr = gh_api(f"repos/AutomationNexus/{name}/branches/{branch}")
+                if not isinstance(info, dict):
+                    report.warn("live-rulesets", f"{name}: protection of '{branch}' not checked ({berr or bstatus or 'unknown error'})")
+                elif not info.get("protected"):
+                    report.warn("live-rulesets", f"{name}: public repo, '{branch}' has neither a ruleset nor branch protection")
 
 
-def check_live_teams(human_team_slugs: set[str], report: Report) -> None:
-    for slug in sorted(human_team_slugs):
+def check_live_teams(team_states: dict[str, Any], report: Report) -> None:
+    """The registry state of each human team against GitHub: 'active' means it exists."""
+    for slug, state in sorted(team_states.items()):
         data, status, err = gh_api(f"orgs/AutomationNexus/teams/{slug}")
         if data is not None:
-            report.warn("live-teams", f"{slug}: exists live -- once membership/permissions are verified, update its registry.yml state from 'desired' to 'active'")
+            if state == "desired":
+                report.warn("live-teams", f"{slug}: exists live -- once membership/permissions are verified, update its registry.yml state from 'desired' to 'active'")
         elif status == 404:
-            report.warn("live-teams", f"{slug}: does not exist live yet (registry state is 'desired' -- expected pending plan Section 5 rollout)")
+            if state == "active":
+                report.warn("live-teams", f"{slug}: registry state is 'active', but the team does not exist on GitHub or is hidden from this token")
         else:
-            report.warn("live-teams", f"{slug}: could not query ({err or 'unknown error'}) -- permission-limited")
+            report.warn("live-teams", f"{slug}: not checked, could not query ({err or 'unknown error'})")
 
 
 def check_live_codeowners(repos: dict[str, dict[str, Any]], human_team_slugs: set[str], report: Report) -> None:
@@ -1062,33 +1117,49 @@ def check_live_codeowners(repos: dict[str, dict[str, Any]], human_team_slugs: se
         data, status, err = gh_api(f"repos/AutomationNexus/{name}/contents/.github/CODEOWNERS?ref={branch}")
         if data is None:
             if status == 404:
-                report.warn("live-codeowners", f"{name}: no CODEOWNERS file yet on '{branch}' (plan Section 5 rollout not yet performed)")
+                report.warn("live-codeowners", f"{name}: no CODEOWNERS file on '{branch}'")
             else:
-                report.warn("live-codeowners", f"{name}: could not query CODEOWNERS ({err or 'unknown error'}) -- permission-limited")
+                report.warn("live-codeowners", f"{name}: CODEOWNERS not checked ({err or 'unknown error'})")
             continue
         if not isinstance(data, dict) or "content" not in data:
-            report.warn("live-codeowners", f"{name}: CODEOWNERS content response was not in the expected shape -- skipped")
+            report.warn("live-codeowners", f"{name}: CODEOWNERS content response was not in the expected shape -- not checked")
             continue
         try:
             text = base64.b64decode(data["content"]).decode("utf-8", errors="replace")
         except (ValueError, TypeError):
-            report.warn("live-codeowners", f"{name}: CODEOWNERS present but could not decode content")
+            report.warn("live-codeowners", f"{name}: CODEOWNERS present but could not decode content -- not checked")
             continue
         referenced = set(re.findall(r"@AutomationNexus/([\w-]+)", text))
         unknown = referenced - human_team_slugs
         if unknown:
             report.error("live-codeowners", f"{name}: CODEOWNERS references unknown team slug(s) {sorted(unknown)}")
 
+        found, estatus, eerr = gh_api(f"repos/AutomationNexus/{name}/codeowners/errors?ref={branch}")
+        if not isinstance(found, dict):
+            report.warn("live-codeowners", f"{name}: CODEOWNERS errors not checked ({eerr or estatus or 'unknown error'})")
+        elif found.get("errors"):
+            lines = "; ".join(f"line {e.get('line')}: {e.get('kind')}" for e in found["errors"])
+            report.warn("live-codeowners", f"{name}: GitHub reports CODEOWNERS errors ({lines})")
+
+        # GitHub accepts a team as code owner only when it has write access to the repo itself.
+        granted, tstatus, terr = gh_api(f"repos/AutomationNexus/{name}/teams?per_page=100")
+        if not isinstance(granted, list):
+            report.warn("live-codeowners", f"{name}: owner teams not checked ({terr or tstatus or 'unknown error'})")
+            continue
+        access = {t.get("slug"): t.get("permission") for t in granted}
+        weak = [f"{slug} ({access.get(slug, 'no access')})" for slug in sorted(referenced & human_team_slugs) if access.get(slug) in {None, "pull", "triage"}]
+        if weak:
+            report.warn("live-codeowners", f"{name}: team(s) without write access cannot be code owners: {', '.join(weak)}")
+
 
 def check_live_labels(repos: dict[str, dict[str, Any]], report: Report) -> None:
-    """No canonical label taxonomy is registered in registry.yml yet (plan Section 5 describes
-    one as future work) -- this only confirms the labels API is reachable per repo so a future
+    """No canonical label taxonomy is registered in registry.yml yet -- this only confirms the labels API is reachable per repo so a future
     taxonomy check has something to validate against. Reachability failures are permission-
     limited; there is nothing to assert about label content until a taxonomy is registered."""
     for name in repos:
         data, status, err = gh_api(f"repos/AutomationNexus/{name}/labels")
         if data is None:
-            report.warn("live-labels", f"{name}: could not query labels ({err or status or 'unknown error'}) -- permission-limited")
+            report.warn("live-labels", f"{name}: labels not checked ({err or status or 'unknown error'})")
 
 
 def check_live_projects(report: Report) -> None:
@@ -1098,21 +1169,21 @@ def check_live_projects(report: Report) -> None:
             ["gh", "api", "graphql", "-f", query], check=False, text=True, capture_output=True, timeout=30,
         )
     except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
-        report.warn("live-projects", f"could not query org Projects v2 ({exc}) -- permission-limited")
+        report.warn("live-projects", f"org Projects v2 not checked ({exc})")
         return
     raw = result.stdout.strip() or result.stderr.strip()
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
-        report.warn("live-projects", "could not query org Projects v2 (unparseable response) -- permission-limited")
+        report.warn("live-projects", "org Projects v2 not checked (unparseable response)")
         return
     if isinstance(data, dict) and data.get("errors"):
         messages = "; ".join(str(e.get("message", e)) for e in data["errors"])
-        report.warn("live-projects", f"org Projects v2 not queryable: {messages} -- permission-limited")
+        report.warn("live-projects", f"org Projects v2 not checked: {messages} (permission-limited)")
         return
     nodes = (((data.get("data") or {}).get("organization") or {}).get("projectsV2") or {}).get("nodes", [])
     if not nodes:
-        report.warn("live-projects", "no org Projects v2 boards found yet (plan Section 5 desired boards not yet created)")
+        report.warn("live-projects", "no org Projects v2 board found")
 
 
 # ---------------------------------------------------------------------------
@@ -1191,13 +1262,15 @@ def main() -> int:
     check_sibling_repo_teams(repos, repo_core_team, args.workspace_root, report)
     check_sibling_repo_domain_agents(repos, repo_core_team, args.workspace_root, report)
     check_settings_denylist(repos, args.workspace_root, report)
+    check_workspace_denylists(domains, report)
     check_command_content_invariants(report)
     check_workspace_sync_drift(args.workspace_root, report)
 
     if args.live:
         check_live(repos, report)
+        check_live_unregistered_repos(repos, report)
         check_live_security_and_rulesets(repos, report)
-        check_live_teams(human_teams, report)
+        check_live_teams({t["slug"]: t.get("state") for t in registry["human_teams"] if t.get("slug") in human_teams}, report)
         check_live_codeowners(repos, human_teams, report)
         check_live_labels(repos, report)
         check_live_projects(report)

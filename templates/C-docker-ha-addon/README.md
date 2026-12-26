@@ -58,19 +58,20 @@ Search for `REPLACE_ME` across the repo and fill in:
 
 ## 4. Add your add-on folder, then PR into `dev`
 
-Feature branch → PR to `dev` (auto-merge on green). From there, everything is automatic:
+Feature branch → PR to `dev` (auto-merge on green). From there:
 
 - **App code change** → PR to `dev` (auto-merge on green); it ships in the next release.
 - **App release** (version bump, promoted to `main`) → `release.yml` builds the image, then
   `sync-addon-stable` PRs the new pin to `dev`; merging that PR auto-fires the promote.
 - **Add-on-only change** (`REPLACE_ME_ADDON_DIR/**`, no new app release) →
   `promote-dev-to-main.yml`'s `push: dev, paths:` trigger auto-fires; content lands on
-  `main` immediately (version stays unchanged — the add-on version is always bare
+  `main` immediately, with `bump-type: none` so it makes no new release (version stays unchanged — the add-on version is always bare
   `X.Y.Z`, no packaging-revision suffix). Existing installed users see it bundled at the
-  next real release.
+  next real release. When unreleased app code is also on `dev`, this promote takes it to
+  `main` too, and `release.yml` then builds the image of the last tag again, without that code.
 
-No manual promote clicks needed in the normal flow — `workflow_dispatch` on
-`promote-dev-to-main.yml` stays available as a manual fallback.
+An app release starts by hand: run **Promote dev to main** and choose the `bump-type`
+(`patch`, `minor` or `major`). Only the add-on promotes run by themselves.
 
 ## Notes / lessons learned (read before changing any of this)
 

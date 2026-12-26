@@ -22,7 +22,7 @@ on:
         default: ""
         type: string
       main-source-require-dev:
-        description: "main-dev model only: whether Guard Main Source Branch requires PRs into main to come from 'dev' (or main-source-allow-glob). Default true preserves existing behavior. Set false for a branch-model:main-dev caller that has no live 'dev' branch of its own (e.g. the 5 un-bootstrapped template-* repos, which ship main-dev-flavored ci.yml as starter content for repos bootstrap-repo.sh will later give a dev branch, but have no dev branch themselves yet) -- falls back to main-only-style 'any feature branch, not main itself' semantics for this guard only. Does not affect branch-model's other guards (Guard Dev Direct Push / Guard Dev Source Branch), which still no-op safely with no dev branch present."
+        description: "main-dev model only: whether Guard Main Source Branch requires PRs into main to come from 'dev' (or main-source-allow-glob). Default true preserves existing behavior. Set false for a branch-model:main-dev caller that has no live 'dev' branch of its own -- falls back to main-only-style 'any feature branch, not main itself' semantics for this guard only. Does not affect branch-model's other guards (Guard Dev Direct Push / Guard Dev Source Branch), which still no-op safely with no dev branch present."
         required: false
         default: true
         type: boolean
@@ -92,7 +92,9 @@ on:
           coverage.py parallel format (e.g. ".coverage.*"). When set, each shard
           stores them under a shard-suffixed artifact (honouring artifact-store),
           and the aggregate job downloads them all and runs `python -m coverage
-          combine`. Empty (default) adds no steps at all.
+          combine`. If a shard's coverage is missing, that job fails when
+          shard-coverage-fail-under is above 0 and warns when it is 0.
+          Empty (default) adds no steps at all.
         required: false
         default: ""
         type: string
@@ -150,10 +152,25 @@ on:
         required: false
         default: ""
         type: string
+      secret-scan:
+        description: >-
+          Pull requests: search the new commits for secrets with gitleaks (values are masked
+          in the log). Older history is not searched. Accept a false positive in the caller's
+          .gitleaks.toml or .gitleaksignore, with the reason.
+        required: false
+        default: false
+        type: boolean
       has-ha-validate:
         required: false
         default: false
         type: boolean
+      ha-version:
+        # The only place with a Home Assistant version. Fixed, so that a new release
+        # does not turn a pull request red by itself.
+        description: "Home Assistant version (image tag) that checks the configuration. Set it to the version the installation runs, and raise it before an update to see what breaks"
+        required: false
+        default: "2026.6.4"
+        type: string
       has-addon-validate:
         required: false
         default: false
@@ -163,9 +180,20 @@ on:
         default: false
         type: boolean
       has-shellcheck:
+        description: "Run shellcheck over the tracked .sh files and print its findings. Which of them fail the check: shellcheck-severity"
         required: false
         default: false
         type: boolean
+      shellcheck-severity:
+        description: "Lowest shellcheck severity that fails the check: error, warning, info or style. none (default) only prints the findings"
+        required: false
+        default: "none"
+        type: string
+      shellcheck-exclude:
+        description: "Space-separated paths or globs that shellcheck leaves out, e.g. 'legacy/ vendor/*.sh'. Record why next to the input in the caller"
+        required: false
+        default: ""
+        type: string
       # ── Commands / paths ────────────────────────────────────────────────────
       spa-artifact-path:
         description: "Path where the frontend build is written (used for artifact upload/download)"
@@ -271,15 +299,9 @@ on:
       e2e-playwright-install-cmd:
         description: "Browser install command for the e2e job"
         required: false
-        # Deliberately NOT `--with-deps`. That flag shells out to sudo to apt-get the
-        # browser's OS libraries; it worked on GitHub-hosted runners, but the ARC image
-        # narrows the runner user's sudo to apt-get/apt/dpkg only, so it dies with
-        # "sudo: a terminal is required to read the password". Since every job in this
-        # org now runs on ARC, `--with-deps` cannot succeed for any caller.
-        #
-        # It is also unnecessary: the ARC image pre-installs those libraries and bakes a
-        # version-matched Chromium into PLAYWRIGHT_BROWSERS_PATH (see the
-        # Dockerfile.runner), so a plain install finds it instead of downloading.
+        # Without `--with-deps`: the ARC image already contains the browser and its packages.
+        # The flag also fails there: the image allows sudo for apt-get in /etc/sudoers.d, but
+        # its base image replaces /etc/sudoers without the line that reads that folder.
         default: 'python -m playwright install chromium'
         type: string
       e2e-report-path:
@@ -398,15 +420,50 @@ jobs:
             const allowedBots = new Set(["github-actions[bot]", "dependabot[bot]", "automationnexus-ci-bot[bot]"]);
             if (allowedBots.has(context.actor)) { core.info("Allowed bot push."); return; }
             const msg = (context.payload.head_commit?.message || "").trim();
-            if (/^Merge pull request #\d+/m.test(msg) || /\(#\d+\)/m.test(msg)) {
-              core.info("Allowed PR-merge push to dev."); return;
-            }
+            // Anybody can write a pull request number into a commit title, so it counts only
+            // when that pull request was merged as one of the pushed commits. GitHub can need
+            // some seconds to link a new merge to its pull request: ask up to 5 times about the
+            // head commit and that pull request, and only once about each other commit.
             const { owner, repo } = context.repo;
-            const shas = [...new Set([...(context.payload.commits || []).map(c => c.id), context.sha])];
-            for (const sha of shas) {
-              const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({ owner, repo, commit_sha: sha });
-              if (prs.some(pr => pr.merged_at)) { core.info("Allowed PR-merge push to dev."); return; }
+            const branch = context.ref.replace("refs/heads/", "");
+            const title = msg.split("\n")[0];
+            const numbers = [...title.matchAll(/^Merge pull request #(\d+)|\(#(\d+)\)/g)].map(m => Number(m[1] || m[2]));
+            const shas = [...new Set([context.sha, ...(context.payload.commits || []).map(c => c.id)])];
+            const linked = async (commit_sha) => {
+              const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({ owner, repo, commit_sha });
+              return prs.some(pr => pr.merged_at);
+            };
+            const fromMergedPr = async () => {
+              for (const pull_number of numbers) {
+                try {
+                  const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number });
+                  if (pr.merged_at && pr.base?.ref === branch && shas.includes(pr.merge_commit_sha)) return true;
+                } catch (e) {
+                  if (e.status !== 404) throw e; // 404: the number is an issue, or nothing
+                }
+              }
+              return linked(context.sha);
+            };
+            let authorised = false;
+            for (let attempt = 1; attempt <= 5 && !authorised; attempt++) {
+              if (attempt > 1) await new Promise(r => setTimeout(r, 5000));
+              try {
+                authorised = await fromMergedPr();
+              } catch (e) {
+                if (attempt === 5) throw e; // no answer is not a "no"
+              }
             }
+            let noAnswer = null;
+            for (const sha of shas.slice(1)) {
+              if (authorised) break;
+              try {
+                authorised = await linked(sha);
+              } catch (e) {
+                noAnswer = e;
+              }
+            }
+            if (!authorised && noAnswer) throw noAnswer;
+            if (authorised) { core.info("Allowed PR-merge push to dev."); return; }
             core.setFailed("Direct pushes to dev are not allowed. Open a PR from a feature branch.");
       - name: Guard Main Direct Push
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -428,17 +485,50 @@ jobs:
             const allowedBots = new Set(["github-actions[bot]", "dependabot[bot]", "automationnexus-ci-bot[bot]"]);
             if (allowedBots.has(context.actor)) { core.info("Allowed bot push."); return; }
             const msg = (context.payload.head_commit?.message || "").trim();
-            if (/^Merge pull request #\d+/m.test(msg) || /\(#\d+\)/m.test(msg)) {
-              core.info("Allowed PR-merge push to main."); return;
-            }
+            // Anybody can write a pull request number into a commit title, so it counts only
+            // when that pull request was merged as one of the pushed commits. GitHub can need
+            // some seconds to link a new merge to its pull request: ask up to 5 times about the
+            // head commit and that pull request, and only once about each other commit.
             const { owner, repo } = context.repo;
-            const shas = [...new Set([...(context.payload.commits || []).map(c => c.id), context.sha])];
-            for (const sha of shas) {
-              const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({ owner, repo, commit_sha: sha });
-              if (prs.some(pr => pr.merged_at && pr.base?.ref === "main")) {
-                core.info("Allowed PR-merge push to main."); return;
+            const branch = context.ref.replace("refs/heads/", "");
+            const title = msg.split("\n")[0];
+            const numbers = [...title.matchAll(/^Merge pull request #(\d+)|\(#(\d+)\)/g)].map(m => Number(m[1] || m[2]));
+            const shas = [...new Set([context.sha, ...(context.payload.commits || []).map(c => c.id)])];
+            const linked = async (commit_sha) => {
+              const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({ owner, repo, commit_sha });
+              return prs.some(pr => pr.merged_at && pr.base?.ref === branch);
+            };
+            const fromMergedPr = async () => {
+              for (const pull_number of numbers) {
+                try {
+                  const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number });
+                  if (pr.merged_at && pr.base?.ref === branch && shas.includes(pr.merge_commit_sha)) return true;
+                } catch (e) {
+                  if (e.status !== 404) throw e; // 404: the number is an issue, or nothing
+                }
+              }
+              return linked(context.sha);
+            };
+            let authorised = false;
+            for (let attempt = 1; attempt <= 5 && !authorised; attempt++) {
+              if (attempt > 1) await new Promise(r => setTimeout(r, 5000));
+              try {
+                authorised = await fromMergedPr();
+              } catch (e) {
+                if (attempt === 5) throw e; // no answer is not a "no"
               }
             }
+            let noAnswer = null;
+            for (const sha of shas.slice(1)) {
+              if (authorised) break;
+              try {
+                authorised = await linked(sha);
+              } catch (e) {
+                noAnswer = e;
+              }
+            }
+            if (!authorised && noAnswer) throw noAnswer;
+            if (authorised) { core.info("Allowed PR-merge push to main."); return; }
             // Optional, per-caller escape hatch for a sanctioned non-PR direct push that the
             // caller explicitly opts in to allow. Default input
             // is empty, so every existing consumer keeps rejecting all direct pushes exactly
@@ -558,16 +648,51 @@ jobs:
               core.setOutput("revert", "false"); return;
             }
             const msg = (context.payload.head_commit?.message || "").trim();
-            if (/^Merge pull request #\d+/m.test(msg) || /\(#\d+\)/m.test(msg)) {
-              core.info("PR merge push — authorised."); core.setOutput("revert", "false"); return;
-            }
+            // Anybody can write a pull request number into a commit title, so it counts only
+            // when that pull request was merged as one of the pushed commits. GitHub can need
+            // some seconds to link a new merge to its pull request: ask up to 5 times about the
+            // head commit and that pull request, and only once about each other commit.
             const { owner, repo } = context.repo;
-            const shas = [...new Set([...(context.payload.commits || []).map(c => c.id), context.sha])];
-            for (const sha of shas) {
-              const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({ owner, repo, commit_sha: sha });
-              if (prs.some(pr => pr.merged_at)) {
-                core.info("PR merge push — authorised."); core.setOutput("revert", "false"); return;
+            const branch = context.ref.replace("refs/heads/", "");
+            const title = msg.split("\n")[0];
+            const numbers = [...title.matchAll(/^Merge pull request #(\d+)|\(#(\d+)\)/g)].map(m => Number(m[1] || m[2]));
+            const shas = [...new Set([context.sha, ...(context.payload.commits || []).map(c => c.id)])];
+            const linked = async (commit_sha) => {
+              const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({ owner, repo, commit_sha });
+              return prs.some(pr => pr.merged_at);
+            };
+            const fromMergedPr = async () => {
+              for (const pull_number of numbers) {
+                try {
+                  const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number });
+                  if (pr.merged_at && pr.base?.ref === branch && shas.includes(pr.merge_commit_sha)) return true;
+                } catch (e) {
+                  if (e.status !== 404) throw e; // 404: the number is an issue, or nothing
+                }
               }
+              return linked(context.sha);
+            };
+            let authorised = false;
+            for (let attempt = 1; attempt <= 5 && !authorised; attempt++) {
+              if (attempt > 1) await new Promise(r => setTimeout(r, 5000));
+              try {
+                authorised = await fromMergedPr();
+              } catch (e) {
+                if (attempt === 5) throw e; // no answer is not a "no"
+              }
+            }
+            let noAnswer = null;
+            for (const sha of shas.slice(1)) {
+              if (authorised) break;
+              try {
+                authorised = await linked(sha);
+              } catch (e) {
+                noAnswer = e;
+              }
+            }
+            if (!authorised && noAnswer) throw noAnswer;
+            if (authorised) {
+              core.info("PR merge push — authorised."); core.setOutput("revert", "false"); return;
             }
             const before = context.payload.before;
             if (!before || before === "0000000000000000000000000000000000000000") {
@@ -577,6 +702,16 @@ jobs:
             core.warning(`Unauthorised direct push by ${context.actor} — will revert to ${before}`);
             core.setOutput("revert", "true");
             core.setOutput("before", before);
+            // After two quick direct pushes the branch goes back to the first of them. Asked
+            // here and not after the reset: the reset is a push too, and the run it starts
+            // can cancel this one.
+            let beforeFromPr = "unknown";
+            try {
+              beforeFromPr = (await linked(before)) ? "yes" : "no";
+            } catch (e) {
+              core.warning(`No answer about ${before}: ${e.message}`);
+            }
+            core.setOutput("before-from-pr", beforeFromPr);
 
       - name: Mint CI-Bot token
         if: steps.check.outputs.revert == 'true'
@@ -585,21 +720,44 @@ jobs:
         with:
           app-id: ${{ secrets.ci-bot-app-id }}
           private-key: ${{ secrets.ci-bot-app-private-key }}
+          permission-contents: write
+          # Needed when the push to take back changed a workflow file.
+          permission-workflows: write
 
       - name: Force-reset branch to pre-push SHA
         if: steps.check.outputs.revert == 'true'
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          REPO_ID: ${{ github.event.repository.node_id }}
           BEFORE: ${{ steps.check.outputs.before }}
+          BEFORE_FROM_PR: ${{ steps.check.outputs.before-from-pr }}
           BRANCH: ${{ github.ref_name }}
           ACTOR: ${{ github.actor }}
         run: |
           echo "::warning::Reverting unauthorised direct push by ${ACTOR} on ${BRANCH} → ${BEFORE}"
-          gh api "repos/${{ github.repository }}/git/refs/heads/${BRANCH}" \
-            --method PATCH \
-            --field sha="${BEFORE}" \
-            --field force=true
+          # GitHub compares and resets in one call (beforeOid), so whatever came after this
+          # push is never thrown away, not even a merge that lands at this very moment.
+          if ! answer=$(gh api graphql \
+              -f repo="${REPO_ID}" -f ref="refs/heads/${BRANCH}" \
+              -f pushed="${GITHUB_SHA}" -f before="${BEFORE}" \
+              -f query='mutation($repo: ID!, $ref: GitRefname!, $pushed: GitObjectID!, $before: GitObjectID!) {
+                updateRefs(input: {repositoryId: $repo, refUpdates: [
+                  {name: $ref, beforeOid: $pushed, afterOid: $before, force: true}
+                ]}) { clientMutationId }
+              }') \
+            || ! jq -e '(has("errors") | not) and .data.updateRefs != null' <<<"${answer}" >/dev/null; then
+            echo "${answer}"
+            echo "::error::The direct push ${GITHUB_SHA} by ${ACTOR} was not taken back: ${BRANCH} has moved, or GitHub refused the reset. Look at ${BRANCH}; if the push is still on it, revert it by hand with a pull request."
+            exit 1
+          fi
           echo "Branch ${BRANCH} reset to ${BEFORE}."
+          case "${BEFORE_FROM_PR}" in
+            yes) exit 0 ;;
+            no) why="did not come from a merged pull request either" ;;
+            *) why="could not be checked, GitHub gave no answer" ;;
+          esac
+          echo "::error::The direct push by ${ACTOR} was taken back, but ${BRANCH} is now at ${BEFORE}, and that commit ${why}. Nothing more is reset automatically: look at that commit; if nobody reviewed it, revert it by hand with a pull request."
+          exit 1
 
   # ═══════════════════════════════════════════════════════════════════════════
   # CHECKS — only on pull_request events (avoids duplicate runs on push-to-dev)
@@ -632,6 +790,27 @@ jobs:
             echo "::error::Credential files must never be committed: $bad"; exit 1
           fi
           echo "ok — no credential files"
+      - name: No secrets in the new commits
+        if: inputs.secret-scan
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          range="origin/${BASE_REF}..${HEAD_SHA}"
+          # gitleaks ends green when git fails, so run the same git commands first.
+          count=$(git rev-list --count "$range" --)
+          echo "Commits to search: $count"
+          # Without this option git shows no diff for a merge, and a secret typed
+          # while resolving a conflict would be missed. Needs git 2.35 or newer.
+          git log -p -U0 --diff-merges=remerge "$range" > /dev/null
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/gitleaks.tgz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
+          # It finds the caller's .gitleaks.toml and .gitleaksignore by itself.
+          "$RUNNER_TEMP/gitleaks" git --no-banner --no-color --redact --verbose --log-opts="--diff-merges=remerge $range" .
       - name: Main must be clean of dev-only tooling
         if: github.base_ref == 'main'
         run: |
@@ -659,8 +838,8 @@ jobs:
           pkgs="ruff"
           [ -z "${{ inputs.ruff-version }}" ] || pkgs="ruff==${{ inputs.ruff-version }}"
           [ -z "${{ inputs.pyright-version }}" ] || pkgs="$pkgs pyright==${{ inputs.pyright-version }}"
-          ${{ inputs.has-yaml-lint }} && pkgs="$pkgs yamllint"
-          ${{ inputs.has-shellcheck }} && pkgs="$pkgs shellcheck-py"
+          ${{ inputs.has-yaml-lint }} && pkgs="$pkgs yamllint==1.38.0"
+          ${{ inputs.has-shellcheck }} && pkgs="$pkgs shellcheck-py==0.12.0.1"
           pip install $pkgs
           ruff --version
           [ -z "${{ inputs.pyright-version }}" ] || python -m pyright --version
@@ -673,10 +852,30 @@ jobs:
           python -m pyright
       - if: inputs.has-yaml-lint
         run: yamllint .
-      - if: inputs.has-shellcheck
+      - name: Shell scripts (shellcheck)
+        if: inputs.has-shellcheck
+        env:
+          SEVERITY: ${{ inputs.shellcheck-severity }}
+          EXCLUDE: ${{ inputs.shellcheck-exclude }}
         run: |
-          files=$(git ls-files '*.sh')
-          [ -n "$files" ] && shellcheck $files || echo "No .sh files."
+          case "$SEVERITY" in
+            none|error|warning|info|style) ;;
+            *) echo "::error title=shellcheck-severity::must be none, error, warning, info or style (got '$SEVERITY')."; exit 1 ;;
+          esac
+          set -f  # split the space-separated input on whitespace, never expand a glob
+          paths=('*.sh')
+          for p in $EXCLUDE; do paths+=(":(exclude)$p"); done
+          # A command of its own: `< <(git ...)` would hide an error of git.
+          git ls-files -z -- "${paths[@]}" > "$RUNNER_TEMP/shell-files"
+          mapfile -d '' -t files < "$RUNNER_TEMP/shell-files"
+          if [ "${#files[@]}" -eq 0 ]; then echo "No .sh files."; exit 0; fi
+          # All findings go to the log; only those from the chosen severity up fail the check.
+          shellcheck -- "${files[@]}" || true
+          if [ "$SEVERITY" = none ]; then exit 0; fi
+          if ! shellcheck --severity="$SEVERITY" -- "${files[@]}" > /dev/null; then
+            echo "::error title=shellcheck::There are findings of severity '$SEVERITY' or higher; see the list above."
+            exit 1
+          fi
       - name: Operator env gates
         run: |
           if [ -f tools/check-operator-env-gates.sh ]; then
@@ -949,13 +1148,36 @@ jobs:
             RCLONE_S3_NO_CHECK_BUCKET=true \
               rclone copy --no-traverse "$src" ":s3:${dest}"
           done
+      # download-artifact drops the artifact's name when it finds only one, so the shard
+      # number has to be inside the artifact: otherwise nobody can tell which one is missing.
+      - name: Collect shard coverage
+        if: always() && inputs.shard-coverage-path != '' && steps.coverage-store.outputs.kind != 'self-hosted'
+        continue-on-error: true
+        env:
+          ARTIFACT_PATH: ${{ inputs.shard-coverage-path }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          shopt -s nullglob
+          IFS=$'\n'
+          dest="${RUNNER_TEMP}/shard-coverage/shard-${SHARD}"
+          mkdir -p "$dest"
+          while IFS= read -r pattern; do
+            if [ -z "$pattern" ]; then continue; fi
+            # shellcheck disable=SC2206
+            matches=( $pattern )
+            for m in "${matches[@]}"; do
+              if [ -d "$m" ]; then cp -R "$m/." "$dest/"; elif [ -e "$m" ]; then cp "$m" "$dest/"; fi
+            done
+          done <<< "$ARTIFACT_PATH"
       - name: Upload shard coverage
         if: always() && inputs.shard-coverage-path != '' && steps.coverage-store.outputs.kind != 'self-hosted'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
         with:
           name: test-shard-coverage-${{ matrix.shard }}
-          path: ${{ inputs.shard-coverage-path }}
+          path: ${{ runner.temp }}/shard-coverage/
+          # .coverage.* are hidden files; without this the action leaves them out.
+          include-hidden-files: true
           retention-days: 1
           if-no-files-found: warn
 
@@ -1008,8 +1230,9 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
+          # Also holds what the shards of an earlier attempt of this run stored.
           pattern: test-shard-coverage-*
-          path: .
+          path: ${{ runner.temp }}/shard-coverage
           merge-multiple: true
       - name: Download shard coverage from the self-hosted store
         if: success() && inputs.shard-coverage-path != '' && steps.coverage-store.outputs.kind == 'self-hosted'
@@ -1027,17 +1250,37 @@ jobs:
           fi
           echo "::add-mask::${CI_S3_ACCESS_KEY}"
           echo "::add-mask::${CI_S3_SECRET_KEY}"
-          base="${CI_S3_BUCKET:-ci-artifacts}/reports/${GITHUB_REPOSITORY#*/}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/test-shard-coverage"
-          for i in $(seq 1 "${TOTAL:-1}"); do
-            RCLONE_S3_PROVIDER=Other \
-            RCLONE_S3_ENDPOINT="$CI_S3_ENDPOINT" \
-            RCLONE_S3_ACCESS_KEY_ID="$CI_S3_ACCESS_KEY" \
-            RCLONE_S3_SECRET_ACCESS_KEY="$CI_S3_SECRET_KEY" \
-            RCLONE_S3_REGION="${CI_S3_REGION:-garage}" \
-            RCLONE_S3_FORCE_PATH_STYLE=true \
-            RCLONE_S3_NO_CHECK_BUCKET=true \
-              rclone copy ":s3:${base}/test-shard-coverage-${i}/" "." \
-              || echo "::warning title=Coverage not downloaded::Shard ${i} coverage was not found on the self-hosted store."
+          # "Re-run failed jobs" runs only the red shards again. What the others stored is under
+          # an earlier attempt of the same run, so of the same commit: take the newest there is.
+          base="${CI_S3_BUCKET:-ci-artifacts}/reports/${GITHUB_REPOSITORY#*/}/${GITHUB_RUN_ID}"
+          root="${RUNNER_TEMP}/shard-coverage"
+          mkdir -p "$root"
+          shopt -s nullglob
+          for i in $(seq 1 "${TOTAL:?}"); do
+            for attempt in $(seq "$GITHUB_RUN_ATTEMPT" -1 1); do
+              try="${root}/try-${i}-${attempt}"
+              rc=0
+              RCLONE_S3_PROVIDER=Other \
+              RCLONE_S3_ENDPOINT="$CI_S3_ENDPOINT" \
+              RCLONE_S3_ACCESS_KEY_ID="$CI_S3_ACCESS_KEY" \
+              RCLONE_S3_SECRET_ACCESS_KEY="$CI_S3_SECRET_KEY" \
+              RCLONE_S3_REGION="${CI_S3_REGION:-garage}" \
+              RCLONE_S3_FORCE_PATH_STYLE=true \
+              RCLONE_S3_NO_CHECK_BUCKET=true \
+                rclone copy ":s3:${base}-${attempt}/test-shard-coverage/test-shard-coverage-${i}/" "$try" || rc=$?
+              # 3 = no such folder. Any other error says nothing about this attempt, so an
+              # older one must not take its place.
+              if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then break; fi
+              found=("$try"/.coverage.*)
+              if [ "$rc" -eq 0 ] && [ "${#found[@]}" -gt 0 ]; then
+                mv "$try" "${root}/shard-${i}"
+                if [ "$attempt" != "$GITHUB_RUN_ATTEMPT" ]; then echo "Shard ${i}: coverage from attempt ${attempt} of this run."; fi
+                break
+              fi
+            done
+            if [ ! -d "${root}/shard-${i}" ]; then
+              echo "::warning title=Coverage not downloaded::Shard ${i} coverage was not found on the self-hosted store."
+            fi
           done
       - name: Set up Python for coverage combine
         if: success() && inputs.shard-coverage-path != ''
@@ -1051,20 +1294,42 @@ jobs:
         if: success() && inputs.shard-coverage-path != ''
         env:
           FAIL_UNDER: ${{ inputs.shard-coverage-fail-under }}
+          TOTAL: ${{ needs.shard-plan.outputs.test-total }}
         run: |
           shopt -s nullglob
-          files=(.coverage.*)
-          if [ "${#files[@]}" -eq 0 ]; then
-            if [ "${FAIL_UNDER:-0}" -gt 0 ]; then
-              echo "::error title=Coverage not combined::No .coverage.* data files were downloaded, so the requested --fail-under=${FAIL_UNDER} gate cannot run."
+          # Not `-gt`: it cannot read 87.5, and the gate would be off without a word.
+          case "$FAIL_UNDER" in ''|0|-*) gate=0 ;; *) gate=1 ;; esac
+          dirs=()
+          missing=""
+          count=0
+          for i in $(seq 1 "${TOTAL:?}"); do
+            files=("${RUNNER_TEMP}/shard-coverage/shard-${i}"/.coverage.*)
+            if [ "${#files[@]}" -eq 0 ]; then
+              missing="${missing:+${missing}, }${i}"
+            else
+              dirs+=("${RUNNER_TEMP}/shard-coverage/shard-${i}")
+              count=$((count + ${#files[@]}))
+            fi
+          done
+          if [ -n "$missing" ]; then
+            if [ "$TOTAL" -eq 1 ]; then
+              text="No .coverage.* data files were downloaded"
+            else
+              text="The coverage of shard ${missing} (of ${TOTAL}) is missing. Run all jobs again ('Re-run all jobs'); if it stays away, look at the coverage steps of that shard"
+            fi
+            if [ "$gate" -eq 1 ]; then
+              echo "::error title=Coverage not combined::${text}. The requested --fail-under=${FAIL_UNDER} gate cannot run."
               exit 1
             fi
-            echo "::warning title=Coverage not combined::No .coverage.* data files were downloaded; nothing to combine."
-            exit 0
+            if [ "$count" -eq 0 ]; then
+              echo "::warning title=Coverage not combined::${text}. Nothing to combine."
+              exit 0
+            fi
+            echo "::warning title=Coverage incomplete::${text}. The numbers below may be too low."
           fi
-          python -m coverage combine
-          echo "Combined ${#files[@]} shard coverage file(s) into .coverage."
-          if [ "${FAIL_UNDER:-0}" -gt 0 ]; then
+          python -m coverage combine "${dirs[@]}"
+          echo "Combined ${count} shard coverage file(s) into .coverage."
+          if [ "$gate" -eq 1 ]; then
             python -m coverage report --fail-under="${FAIL_UNDER}"
           else
             python -m coverage report
@@ -1151,12 +1416,8 @@ jobs:
       - if: always()
         run: docker rm -f "${CI_MOSQUITTO_CONTAINER:-}" 2>/dev/null || true
 
-  # The e2e body, fanned out over the shard matrix. It keeps `needs: [frontend]`
-  # so legacy artifact mode (`spa-build-in-place: false`) still downloads a
-  # completed spa-dist. Dropping that gate needs caller-wrapper permission and
-  # ordering changes (an Actions API wait), so it is deferred to its own
-  # follow-up PR; do not remove the edge here. The aggregate `e2e` job keeps the
-  # check context.
+  # The e2e body, fanned out over the shard matrix. The aggregate `e2e` job keeps
+  # the check context.
   e2e-shard:
     if: inputs.has-e2e && github.event_name == 'pull_request'
     name: e2e-shard
@@ -1478,13 +1739,36 @@ jobs:
             RCLONE_S3_NO_CHECK_BUCKET=true \
               rclone copy --no-traverse "$src" ":s3:${dest}"
           done
+      # download-artifact drops the artifact's name when it finds only one, so the shard
+      # number has to be inside the artifact: otherwise nobody can tell which one is missing.
+      - name: Collect shard coverage
+        if: always() && inputs.shard-coverage-path != '' && steps.coverage-store.outputs.kind != 'self-hosted'
+        continue-on-error: true
+        env:
+          ARTIFACT_PATH: ${{ inputs.shard-coverage-path }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          shopt -s nullglob
+          IFS=$'\n'
+          dest="${RUNNER_TEMP}/shard-coverage/shard-${SHARD}"
+          mkdir -p "$dest"
+          while IFS= read -r pattern; do
+            if [ -z "$pattern" ]; then continue; fi
+            # shellcheck disable=SC2206
+            matches=( $pattern )
+            for m in "${matches[@]}"; do
+              if [ -d "$m" ]; then cp -R "$m/." "$dest/"; elif [ -e "$m" ]; then cp "$m" "$dest/"; fi
+            done
+          done <<< "$ARTIFACT_PATH"
       - name: Upload shard coverage
         if: always() && inputs.shard-coverage-path != '' && steps.coverage-store.outputs.kind != 'self-hosted'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
         with:
           name: e2e-shard-coverage-${{ matrix.shard }}
-          path: ${{ inputs.shard-coverage-path }}
+          path: ${{ runner.temp }}/shard-coverage/
+          # .coverage.* are hidden files; without this the action leaves them out.
+          include-hidden-files: true
           retention-days: 1
           if-no-files-found: warn
 
@@ -1538,8 +1822,9 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
+          # Also holds what the shards of an earlier attempt of this run stored.
           pattern: e2e-shard-coverage-*
-          path: .
+          path: ${{ runner.temp }}/shard-coverage
           merge-multiple: true
       - name: Download shard coverage from the self-hosted store
         if: success() && inputs.shard-coverage-path != '' && steps.coverage-store.outputs.kind == 'self-hosted'
@@ -1557,17 +1842,37 @@ jobs:
           fi
           echo "::add-mask::${CI_S3_ACCESS_KEY}"
           echo "::add-mask::${CI_S3_SECRET_KEY}"
-          base="${CI_S3_BUCKET:-ci-artifacts}/reports/${GITHUB_REPOSITORY#*/}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/e2e-shard-coverage"
-          for i in $(seq 1 "${TOTAL:-1}"); do
-            RCLONE_S3_PROVIDER=Other \
-            RCLONE_S3_ENDPOINT="$CI_S3_ENDPOINT" \
-            RCLONE_S3_ACCESS_KEY_ID="$CI_S3_ACCESS_KEY" \
-            RCLONE_S3_SECRET_ACCESS_KEY="$CI_S3_SECRET_KEY" \
-            RCLONE_S3_REGION="${CI_S3_REGION:-garage}" \
-            RCLONE_S3_FORCE_PATH_STYLE=true \
-            RCLONE_S3_NO_CHECK_BUCKET=true \
-              rclone copy ":s3:${base}/e2e-shard-coverage-${i}/" "." \
-              || echo "::warning title=Coverage not downloaded::Shard ${i} coverage was not found on the self-hosted store."
+          # "Re-run failed jobs" runs only the red shards again. What the others stored is under
+          # an earlier attempt of the same run, so of the same commit: take the newest there is.
+          base="${CI_S3_BUCKET:-ci-artifacts}/reports/${GITHUB_REPOSITORY#*/}/${GITHUB_RUN_ID}"
+          root="${RUNNER_TEMP}/shard-coverage"
+          mkdir -p "$root"
+          shopt -s nullglob
+          for i in $(seq 1 "${TOTAL:?}"); do
+            for attempt in $(seq "$GITHUB_RUN_ATTEMPT" -1 1); do
+              try="${root}/try-${i}-${attempt}"
+              rc=0
+              RCLONE_S3_PROVIDER=Other \
+              RCLONE_S3_ENDPOINT="$CI_S3_ENDPOINT" \
+              RCLONE_S3_ACCESS_KEY_ID="$CI_S3_ACCESS_KEY" \
+              RCLONE_S3_SECRET_ACCESS_KEY="$CI_S3_SECRET_KEY" \
+              RCLONE_S3_REGION="${CI_S3_REGION:-garage}" \
+              RCLONE_S3_FORCE_PATH_STYLE=true \
+              RCLONE_S3_NO_CHECK_BUCKET=true \
+                rclone copy ":s3:${base}-${attempt}/e2e-shard-coverage/e2e-shard-coverage-${i}/" "$try" || rc=$?
+              # 3 = no such folder. Any other error says nothing about this attempt, so an
+              # older one must not take its place.
+              if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then break; fi
+              found=("$try"/.coverage.*)
+              if [ "$rc" -eq 0 ] && [ "${#found[@]}" -gt 0 ]; then
+                mv "$try" "${root}/shard-${i}"
+                if [ "$attempt" != "$GITHUB_RUN_ATTEMPT" ]; then echo "Shard ${i}: coverage from attempt ${attempt} of this run."; fi
+                break
+              fi
+            done
+            if [ ! -d "${root}/shard-${i}" ]; then
+              echo "::warning title=Coverage not downloaded::Shard ${i} coverage was not found on the self-hosted store."
+            fi
           done
       - name: Set up Python for coverage combine
         if: success() && inputs.shard-coverage-path != ''
@@ -1581,20 +1886,42 @@ jobs:
         if: success() && inputs.shard-coverage-path != ''
         env:
           FAIL_UNDER: ${{ inputs.shard-coverage-fail-under }}
+          TOTAL: ${{ needs.shard-plan.outputs.e2e-total }}
         run: |
           shopt -s nullglob
-          files=(.coverage.*)
-          if [ "${#files[@]}" -eq 0 ]; then
-            if [ "${FAIL_UNDER:-0}" -gt 0 ]; then
-              echo "::error title=Coverage not combined::No .coverage.* data files were downloaded, so the requested --fail-under=${FAIL_UNDER} gate cannot run."
+          # Not `-gt`: it cannot read 87.5, and the gate would be off without a word.
+          case "$FAIL_UNDER" in ''|0|-*) gate=0 ;; *) gate=1 ;; esac
+          dirs=()
+          missing=""
+          count=0
+          for i in $(seq 1 "${TOTAL:?}"); do
+            files=("${RUNNER_TEMP}/shard-coverage/shard-${i}"/.coverage.*)
+            if [ "${#files[@]}" -eq 0 ]; then
+              missing="${missing:+${missing}, }${i}"
+            else
+              dirs+=("${RUNNER_TEMP}/shard-coverage/shard-${i}")
+              count=$((count + ${#files[@]}))
+            fi
+          done
+          if [ -n "$missing" ]; then
+            if [ "$TOTAL" -eq 1 ]; then
+              text="No .coverage.* data files were downloaded"
+            else
+              text="The coverage of shard ${missing} (of ${TOTAL}) is missing. Run all jobs again ('Re-run all jobs'); if it stays away, look at the coverage steps of that shard"
+            fi
+            if [ "$gate" -eq 1 ]; then
+              echo "::error title=Coverage not combined::${text}. The requested --fail-under=${FAIL_UNDER} gate cannot run."
               exit 1
             fi
-            echo "::warning title=Coverage not combined::No .coverage.* data files were downloaded; nothing to combine."
-            exit 0
+            if [ "$count" -eq 0 ]; then
+              echo "::warning title=Coverage not combined::${text}. Nothing to combine."
+              exit 0
+            fi
+            echo "::warning title=Coverage incomplete::${text}. The numbers below may be too low."
           fi
-          python -m coverage combine
-          echo "Combined ${#files[@]} shard coverage file(s) into .coverage."
-          if [ "${FAIL_UNDER:-0}" -gt 0 ]; then
+          python -m coverage combine "${dirs[@]}"
+          echo "Combined ${count} shard coverage file(s) into .coverage."
+          if [ "$gate" -eq 1 ]; then
             python -m coverage report --fail-under="${FAIL_UNDER}"
           else
             python -m coverage report
@@ -1610,8 +1937,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ inputs.python-version }}
-      - run: pip install bandit pip-audit
-      - run: bandit -r ${{ inputs.security-paths }} -ll -f json -o bandit-report.json
+      # Fixed versions (as for yamllint and shellcheck): a new release of a tool must not
+      # turn every repo red at once. Raise them here, by pull request.
+      - run: pip install bandit==1.9.4 pip-audit==2.10.1
+      # The report goes to the artifact; the second run prints the findings and decides.
+      - name: bandit
+        run: |
+          bandit -r ${{ inputs.security-paths }} -ll -f json -o bandit-report.json --exit-zero
+          bandit -r ${{ inputs.security-paths }} -ll
       # --cache-dir everywhere: platformdirs refuses the default ~/.cache on hosted runners
       # ("/home/runner, writable by another user"), which crashes pip-audit before it audits.
       - run: pip-audit --cache-dir "$RUNNER_TEMP/pip-audit-cache" --format json --output pip-audit.json || true
@@ -1740,22 +2073,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ inputs.python-version }}
-      - run: pip install yamllint
+      - run: pip install yamllint==1.38.0
       - run: yamllint .
       - name: HA config check
+        env:
+          HA_VERSION: ${{ inputs.ha-version }}
         run: |
           if [ ! -f secrets.yaml ] && [ -f secrets.yaml.example ]; then
             cp secrets.yaml.example secrets.yaml
           fi
-          # Pinned (not :stable): HA core rewrote the homeassistant start/shutdown
-          # trigger internals, breaking `platform: homeassistant` / `event: start`
-          # configs against the floating tag (see the 2026-06-30 dev-blog post,
-          # "Deprecation of the home_assistant_start flag of async_initialize_triggers",
-          # https://developers.home-assistant.io/blog/2026/06/30/async-initialize-triggers-home-assistant-start-deprecated/).
-          # 2026.6.4 is the last release before that rewrite line landed. Bumping
-          # this pin is a deliberate, tested action (verify consumer configs still
-          # validate) — not something to do casually.
-          docker run --rm -v "$PWD:/config" ghcr.io/home-assistant/home-assistant:2026.6.4 \
+          docker run --rm -v "$PWD:/config" "ghcr.io/home-assistant/home-assistant:${HA_VERSION}" \
             python -m homeassistant --script check_config --config /config
 
   addon-validate:

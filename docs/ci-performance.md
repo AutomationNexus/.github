@@ -55,12 +55,13 @@ runs as before. Coverage gates are enforced on the aggregate job after `coverage
 
 ## How to tune a repo
 
-Shard counts and routing are inputs on the shared workflow, and the caller's repository
-variables override them without a wrapper edit:
+Shard counts and routing are inputs on the shared workflow. The caller's repository variables
+work without a wrapper edit, but not in the same way: for the shard counts the variable wins,
+for the frontend and e2e runners the input `frontend-runner-labels` wins. (StackHull has its own `ci.yml` and reads neither.)
 
 | Variable / input | Values | Default |
 |---|---|---|
-| `CI_FRONTEND_RUNNER_LABELS` | JSON label array for frontend and e2e | the wrapper's `frontend-runner-labels` |
+| `CI_FRONTEND_RUNNER_LABELS` | JSON label array for frontend and e2e | used only when the wrapper sets no `frontend-runner-labels` |
 | `CI_TEST_SHARDS` / `test-shards` | 1–8 | 1 |
 | `CI_E2E_SHARDS` / `e2e-shards` | 1–8 | 1 |
 
@@ -104,5 +105,6 @@ Actions`); ARC jobs carry only the labels the workflow asked for, so the old
 `self-hosted` label test misread every ARC job as off-ARC.
 Policy record:
 `governance/registry.yml` exception `public-repo-ci-github-hosted`. The private
-repos are unaffected; public and private repo variables (`CI_*_RUNNER_LABELS`)
-still override the wrapper inputs at run time.
+repos are unaffected. `CI_FRONTEND_RUNNER_LABELS` does not move a job whose wrapper
+sets `frontend-runner-labels`; it does win over `heavy-runner-labels` and
+`runner-labels`.

@@ -6,16 +6,23 @@ Org-wide GitHub Actions reusable workflows, repo templates, and shared config fo
 
 | Workflow | Purpose | Key inputs / secrets |
 |----------|---------|----------------------|
-| `ci.yml` | Unified CI: guards + quick-checks + test + optional frontend/e2e/integration/security/ha/addon | `branch-model`, `auto-revert`, `runner-labels`, `heavy-runner-labels` (runner labels for test/frontend/e2e/integration; empty → `runner-labels`), `frontend-runner-labels` (frontend/e2e only; empty → `heavy-runner-labels`), `test-shards`/`e2e-shards` (parallel shards, default 1), `shard-coverage-path` (optional per-shard coverage hand-off), `shard-coverage-fail-under` (combined-coverage gate, default 0 = report only), `has-*`, `lint-paths`, `pyright-version` (exact pin; empty → pyright skipped — the default; runs `python -m pyright` in quick-checks, PRs only), `pyright-setup-cmd` (optional, runs just before pyright — e.g. install the project so imports resolve), `security-paths`, `pip-audit-requirements` (space-separated hash-pinned lock files; when set, pip-audit audits them and any known vulnerability fails the security job — empty → report-only audit of the runner, the default), `pip-audit-ignore-vulns` (ids to ignore, with the reason recorded at the caller), `pip-install-cmd`, `test-cmd`, `pre/post-test-cmd`, e2e-* (incl. `e2e-attempts`, `e2e-report-when`, `e2e-report-retention-days`), `spa-build-in-place` (build the SPA in test/e2e, no artifact), `artifact-store` · secrets: `ci-bot-app-id`, `ci-bot-app-private-key` |
+| `ci.yml` | Unified CI: guards + quick-checks + test + optional frontend/e2e/integration/security/ha/addon | `branch-model`, `auto-revert`, `runner-labels`, `heavy-runner-labels` (runner labels for test/frontend/e2e/integration; empty → `runner-labels`), `frontend-runner-labels` (frontend/e2e only; empty → `heavy-runner-labels`), `test-shards`/`e2e-shards` (parallel shards, default 1), `shard-coverage-path` (optional per-shard coverage hand-off), `shard-coverage-fail-under` (combined-coverage gate, default 0 = report only), `has-*`, `shellcheck-severity` (lowest severity that fails the check: `error`, `warning`, `info` or `style`; default `none` = only print), `shellcheck-exclude` (paths or globs to leave out), `secret-scan` (bool, default `false`; gitleaks over the new commits of a pull request, false positives go into the caller's `.gitleaks.toml` or `.gitleaksignore`), `ha-version` (Home Assistant version of the `has-ha-validate` check), `lint-paths`, `pyright-version` (exact pin; empty → pyright skipped — the default; runs `python -m pyright` in quick-checks, PRs only), `pyright-setup-cmd` (optional, runs just before pyright — e.g. install the project so imports resolve), `security-paths`, `pip-audit-requirements` (space-separated hash-pinned lock files; when set, pip-audit audits them and any known vulnerability fails the security job — empty → report-only audit of the runner, the default), `pip-audit-ignore-vulns` (ids to ignore, with the reason recorded at the caller), `pip-install-cmd`, `test-cmd`, `pre/post-test-cmd`, e2e-* (incl. `e2e-attempts`, `e2e-report-when`, `e2e-report-retention-days`), `spa-build-in-place` (build the SPA in test/e2e, no artifact), `artifact-store` · secrets: `ci-bot-app-id`, `ci-bot-app-private-key` |
 | `auto-merge.yml` | Event-driven, single-shot merge via CI-Bot App once the gate workflows are green (never holds a runner waiting) | `main-only` (bool, default `false`; repo has no `dev` branch, so `feature→main` PRs are squash-merged the same way `feature→dev` PRs are), `runner-labels`, `pr-number` / `head-sha` (for `workflow_run` callers; empty → derive from the event), `gate-workflow-paths` (default: ci.yml + semgrep.yml) · secrets: `ci-bot-app-id`, `ci-bot-app-private-key`. Also fires best-effort delivery-board fast-path dispatches: on a PR opened/reopened against `dev` (In Review) and after a successful merge (per-issue for a `dev` merge, full-sweep for a `main` merge) |
-| `promote-dev-to-main.yml` | Verifies dev CI, opens dev→main PR, waits for its CI, merges | `runner-labels`, `exclude-paths` (main-owned paths restored after a throwaway branch based on current main merges dev), `strip-dev-only-paths` (bool; deletes files matching `.github/dev-only-paths` from the promote branch, e.g. `CLAUDE.md`/`.claude/`), `bump-type` (`patch`/`minor`/`major`/`none`, default `patch`; bumps `pyproject.toml`'s version off the latest `vX.Y.Z` tag reachable on main, folded into the promote branch) · CI-Bot secrets. Also fires best-effort delivery-board full-sweep dispatches (Promote Pending, then Released) |
+| `promote-dev-to-main.yml` | Verifies dev CI, opens dev→main PR, waits for its CI, merges | `runner-labels`, `exclude-paths` (main-owned paths restored after a throwaway branch based on current main merges dev), `strip-dev-only-paths` (bool; deletes files matching `.github/dev-only-paths` from the promote branch, e.g. `CLAUDE.md`/`.claude/`), `bump-type` (`patch`/`minor`/`major`/`none`, default `patch`; bumps `pyproject.toml`'s version off the higher of the latest `vX.Y.Z` tag reachable on main and the version in main's file, folded into the promote branch), `dev-ci-wait-minutes` (number, default `5`; how long to wait for a running dev CI before the promote starts) · CI-Bot secrets. Also fires best-effort delivery-board full-sweep dispatches (Promote Pending, then Released) |
 | `release-docker.yml` | Tag (from pyproject) → build/push GHCR → Release → Trivy | `image-name`, `platforms`, `tag_name`, `has-frontend`, `build-cache`, `build-cache-ref`, `trivy-cache`, `scan-report-retention-days`, `artifact-store`, `has-validation` (deprecated, no effect; still accepted). Build & Push runs only when Prepare Release Tag succeeded with a non-empty tag and, with `has-frontend`, the frontend build succeeded, so a failed release never pushes an untagged `:latest` (#95). The image always gets the release tag; `latest` only when the release is the newest `vX.Y.Z` tag in the repository, and the bare major tag (e.g. `2`) only when it is the newest in that major, so rebuilding an older tag never moves them back (#115). Pre-release and other non-`vX.Y.Z` tags are ignored, and a release with such a tag gets neither (so a pre-release no longer gets an `X.Y.Z-rc` image alias either, only its own tag). The decision is made in Build & Push from the live tag list on `origin`, so re-running that job after a newer release still leaves the floating tags alone; the GitHub Release is marked Latest under the same rule. The GitHub Release body lists the tags actually pushed (#116) and records the pushed image digest, with a dated line for each rebuild that changed it |
 | `release-pypi.yml` | Tag (from pyproject) → build wheel → PyPI upload (token) → Release | `has-frontend`, `spa-build-in-publish` (build the SPA in the publish job, no artifact), `tag_name` · secret: `pypi-api-token` |
-| `semgrep.yml` | SAST scan | `runner-labels`. Semgrep is pip-installed into a venv (PEP 668) rather than run as a `container:` job — a job-level container buys nothing for a single pip package |
+| `semgrep.yml` | SAST scan | `runner-labels`, `fail-on-error` (bool, default `false`; fail on a finding of severity ERROR or a scan that did not work). Semgrep is pip-installed into a venv (PEP 668) rather than run as a `container:` job — a job-level container buys nothing for a single pip package |
 | `docs.yml` | MkDocs Material → GitHub Pages | none |
 | `add-to-project.yml` | Adds the triggering issue/PR to the org delivery Project (event-driven intake), then fires a best-effort `repository_dispatch` fast-path sync so the new issue's Status doesn't wait for `org-project-sync.yml`'s hourly cron | `project-url` (default `https://github.com/orgs/AutomationNexus/projects/1`), `runner-labels` · secrets: `ci-bot-app-id`, `ci-bot-app-private-key` |
 
 Tag: `@v1` (stable) tracks the current release for this repo's own reusable workflows and composite actions; consumers may instead pin those to a commit SHA for stricter security.
+
+How a change goes live, and how to take it back:
+
+1. Open a pull request to `master`. A person reviews and merges it.
+2. Write down the commit `v1` is at: `git fetch origin --tags --force && git rev-parse 'v1^{commit}'`.
+3. Move the tag while no promote or release runs: `git tag -f v1 origin/master && git push -f origin refs/tags/v1`. Every repo uses the new version from its next run on.
+4. Way back for all repos at once. First take every input that the old commit does not know, such as `dev-ci-wait-minutes`, out of the callers: an unknown input makes a caller fail at start. Only then move the tag back: `git tag -f v1 <old commit> && git push -f origin refs/tags/v1`.
 
 ### Action pinning
 
@@ -25,34 +32,40 @@ Every third-party action this repo's workflows and composite actions use is pinn
 hijacked upstream release therefore cannot change what runs in the reusable workflows and
 composite actions consumers call here, even though they run with the CI-Bot token. Local
 (`./...`) references and `automationnexus/.github/...` references are exempt; those are
-versioned by this repo's own `v1` tag. The `templates/` starter bundles are out of scope:
-they are scaffolded into new repos by `scripts/bootstrap-repo.sh`, not run from here.
+versioned by this repo's own `v1` tag. The `templates/` starter bundles follow the same rule,
+and their base images are pinned by digest with the tag kept readable
+(`python:3.11-slim@sha256:...`, the digest of the multi-arch index).
 
 - **Refresh:** `.github/dependabot.yml` runs weekly and opens one grouped
   `chore(deps)` pull request for all `github-actions` updates, rewriting both the SHA and the
   version comment for pins that sit on a tagged release. The one pin on an untagged commit
   (`aquasecurity/trivy-action`, following its master branch) keeps its comment as written, so
   check it by hand when that update lands. It covers `/` (the workflows) and each
-  composite-action directory; add a new composite action's directory there.
+  composite-action directory; add a new composite action's directory there. It also moves the
+  pins of the starter bundles, and each bundle ships its own `.github/dependabot.yml`, so a new
+  repo keeps them fresh by itself. `templates/D-infra-main-only/.github/workflows/build-image.yml.example`
+  is the exception: Dependabot does not read an `.example` file, so its pins are moved by hand
+  here, and by Dependabot once a repo has renamed the file.
 - **Enforcement:** `tests/test_action_pins.py` fails, naming `file:line`, on any third-party
   `uses:` that is not `owner/repo[/path]@<40 hex> # v...`, and checks the Dependabot config.
+  `tests/test_templates.py` does the same for the starter bundles, and fails on an image there
+  without a digest.
 - **Adding an action:** resolve the tag to its commit (`git ls-remote --tags
   https://github.com/<owner>/<repo>`; use the `^{}` line for annotated tags) and write that
   SHA with the release as the comment.
 
 
 **Runners (org-wide):** every `runner-labels` input defaults to the self-hosted ARC pool
-(`["linux","x64","k3s","ubuntu-latest"]`). Private repos run everything there. **Public
-repos** (`MediaRefinery`, `.github`'s own self-CI, and any repo that registers the same
-exception) run their secret-free CI and Semgrep jobs on GitHub-hosted standard runners
-by passing `["ubuntu-24.04"]` — recorded as the `public-repo-ci-github-hosted` exception
-in `governance/registry.yml`. Release, promote, deploy and any job that mints
-a CI-Bot token stay on ARC in private repos; public repos (where ARC refuses the job)
-run promote and release GitHub-hosted too, and `ci-health.yml` turns red if a private
-repo's privileged job starts off ARC. Label matching requires *all* labels, so a bare
-`runs-on: ubuntu-latest` silently resolves to GitHub's hosted pool (ARC also advertises
-that label, which is why `ubuntu-24.04` is the hosted-only spelling); always use the
-JSON-array form. `release-docker.yml` keeps a separate `publish-runner` input for the
+(`["linux","x64","k3s","ubuntu-latest"]`). **Private repos** run everything there. **Public
+repos** (`MediaRefinery`, `StackHull` and `.github` itself) run everything, promote and release
+included, on GitHub-hosted standard runners, because the ARC runner group does not accept
+public repos. They ask for a pinned version, never `ubuntu-latest`: `.github` and
+`MediaRefinery` pin `["ubuntu-24.04"]`, `StackHull` pins its own version. The rule is recorded
+as the `public-repo-ci-github-hosted` exception in `governance/registry.yml`, and
+`ci-health.yml` turns red if a private repo's privileged job starts off ARC. Label matching
+requires *all* labels, so a bare `runs-on: ubuntu-latest` silently resolves to GitHub's hosted
+pool, although ARC also advertises that label; always use the JSON-array form.
+`release-docker.yml` keeps a separate `publish-runner` input for the
 image build/push job.
 
 **Runtime overrides through the caller's repository variables (`vars`).** `ci.yml`
@@ -98,7 +111,7 @@ Every input below defaults to the behaviour that existed before it, unless the t
 | `frontend-runner-labels` | `ci.yml` | empty → `heavy-runner-labels` → `runner-labels` | JSON label array for `frontend` and `e2e` only. Splits heavy work across pools: e.g. frontend/e2e on `["linux","x64","k3s","gh-runner-cloud"]` while `test`/`integration` stay on the larger pool, so neither pool idles while the other queues. When empty, the caller repo's `CI_FRONTEND_RUNNER_LABELS` variable is consulted before `heavy-runner-labels`. Same no-fallback rule. |
 | `test-shards` | `ci.yml` | `1` | Number of parallel `test` shards (1–8). Each shard exports `CI_SHARD_INDEX` (1-based) and `CI_SHARD_TOTAL` to `$GITHUB_ENV` before `test-cmd`, so a caller's command (pytest-split, etc.) selects its slice. The aggregate `test` job keeps the `ci / test` check name and fails unless every shard succeeded. `shard-plan` resolves `vars.CI_TEST_SHARDS \|\| inputs.test-shards`, so a non-empty variable wins over this input. |
 | `e2e-shards` | `ci.yml` | `1` | Same for `e2e`: `CI_SHARD_INDEX`/`CI_SHARD_TOTAL` before `e2e-cmd`; the aggregate `e2e` job keeps `ci / e2e`. The e2e report artifact name gains a `-shard-<n>` suffix only when there is more than one shard. `shard-plan` resolves `vars.CI_E2E_SHARDS \|\| inputs.e2e-shards`, so a non-empty variable wins over this input. |
-| `shard-coverage-path` | `ci.yml` | empty | Coverage data files in coverage.py parallel format (e.g. `.coverage.*`). When set, every `test`/`e2e` shard stores them under a shard-suffixed artifact (honouring `artifact-store`), and the aggregate job downloads them all into the workspace and runs `python -m coverage combine`. Empty (default) adds no steps. A coverage threshold moves to `shard-coverage-fail-under`; drop `--cov-fail-under` from the per-shard command so it is not weakened. |
+| `shard-coverage-path` | `ci.yml` | empty | Coverage data files in coverage.py parallel format (e.g. `.coverage.*`). When set, every `test`/`e2e` shard stores them under a shard-suffixed artifact (honouring `artifact-store`), and the aggregate job downloads them all and runs `python -m coverage combine`. If the coverage of a shard is missing, that job names the shard; it fails when `shard-coverage-fail-under` is above 0 and warns when it is `0`. After "Re-run failed jobs" it takes the coverage of the other shards from the earlier attempts of the run. Empty (default) adds no steps. A coverage threshold moves to `shard-coverage-fail-under`; drop `--cov-fail-under` from the per-shard command so it is not weakened. |
 | `shard-coverage-fail-under` | `ci.yml` | `0` | Minimum combined coverage percentage enforced by the aggregate `test`/`e2e` job after `coverage combine` (`coverage report --fail-under=<n>`). `0` (default) runs `coverage report` for visibility only, with no gate. Only used with `shard-coverage-path`. |
 | `e2e-report-when` | `ci.yml` | `always` | `failure` uploads the e2e report only from a failed run. |
 | `e2e-report-retention-days` | `ci.yml` | `7` | Retention of the e2e report artifact on GitHub. |
@@ -107,7 +120,6 @@ Every input below defaults to the behaviour that existed before it, unless the t
 Other changes with no input:
 
 - `docker/build-push-action` runs with `DOCKER_BUILD_RECORD_UPLOAD=false`, so it no longer uploads a `*.dockerbuildx` build-record artifact. The build summary still renders.
-- Sharded `e2e` keeps `needs: [frontend]`, so legacy artifact mode (`spa-build-in-place: false`) downloads a completed `spa-dist-<run_id>` exactly as before. Dropping that gate needs caller-wrapper permission and ordering changes (an Actions API wait, which a called workflow cannot authorise itself: every caller grants only `contents`/`pull-requests`), so it is deferred to its own follow-up PR. The check name `ci / e2e` is unchanged, and nothing else in the shared workflow uses `needs: e2e`.
 - Sharded jobs run with `fail-fast: false`, so every shard reports its result; the aggregate jobs (`ci / test`, `ci / e2e`) fail unless every shard succeeded.
 - The `test`, `integration` and `e2e` jobs export `PYTEST_XDIST_AUTO_NUM_WORKERS` from the runner's cgroup CPU quota: `floor(quota/period)`, minimum 1, read from cgroup v2 `cpu.max` with a v1 `cpu.cfs_*` fallback. `pytest -n auto` then matches the pod limit instead of the node's CPUs. Nothing is exported when there is no quota, or when the variable is already set. The step never fails the job.
 - The same jobs then preload `libeatmydata` (input `skip-fsync`, default on) when the runner image has it, which the ARC runner image does. It writes `LD_PRELOAD` to `$GITHUB_ENV` for the rest of the job, so `fsync`/`fdatasync` return at once. Job storage is ephemeral, so nothing durable is lost. On the home runner pool (6-8 ms per fsync), SQLite's commit syncs made Uploadarr's suite 4x slower than on the cloud pool. A job that really needs syncs (for example a durability test) sets `skip-fsync: false`.
@@ -239,10 +251,21 @@ a different thing entirely, and is intentionally kept **off and unmanaged** org-
 
 ### This repo's own `master` merges
 
-`master` is guarded by the `protect-master` ruleset: PR required, required status checks,
-no direct push / deletion / non-fast-forward. There is **no required-approval rule** — a
-solo-owner org can't self-approve on GitHub, so review is a human responsibility, not a
-ruleset-enforced second sign-off. Policy for `.github`:
+The `protect-master` ruleset (`rulesets/protect-master.json`) covers `master`. What it enforces:
+
+- A change needs a PR and two green checks (`ci / quick-checks`, `semgrep / Semgrep`). Deleting
+  the branch and force-pushing are blocked.
+- **No approval is required** (`required_approving_review_count: 0`) — a solo-owner org can't
+  self-approve on GitHub.
+- **The CI-Bot App may bypass the whole ruleset** (`bypass_mode: always`). No other app, team or
+  person is on the bypass list.
+
+So "a human merges" below is a **working rule, not a technical lock**: nothing in the ruleset
+stops the CI-Bot, or anyone who holds its token or another token with write access, from merging
+their own PR. Whether the bot stays on the bypass list, and whether an approval becomes required,
+is open for the owner to decide.
+
+The working rule for people, agents and workflows in `.github`:
 
 - A human reviews the PR, then merges it manually (`gh pr merge`, or the web UI's **Merge**
   button) once required checks pass. `.github`'s native **Allow auto-merge** setting is off
@@ -251,8 +274,8 @@ ruleset-enforced second sign-off. Policy for `.github`:
 - **No bot auto-merge here.** Consumer repos use `auto-merge.yml` (CI-Bot merges `dev` PRs
   after green); `.github` deliberately does not — it owns every shared workflow and holds
   the CI-Bot key, so a person stays in the loop on every change to it.
-- CI-Bot never approves or merges `.github` PRs, and no agent/session may auto-approve or
-  self-merge them.
+- CI-Bot is not used to approve or merge `.github` PRs, or to push to `master`, and no
+  agent/session may auto-approve or self-merge them.
 
 ## CI/CD flow
 
@@ -274,6 +297,50 @@ Run the isolated regression suite with:
 ```bash
 python -m unittest tests/test_promote_reconcile.py
 ```
+
+The temporary branch is `sync/publish-main-promote-<run>-<n>`. It is used whenever
+`exclude-paths`, `strip-dev-only-paths: true` or `bump-type` other than `none` is set, because
+the reconciliation or version commit has to reach `main` through a PR like every other change,
+also when the CI-Bot makes it. (Earlier notes say a direct push was rejected even for the
+CI-Bot, although the ruleset files here name it as a bypass actor. Do not rely on either; use
+the PR.)
+
+### Auto-versioning (`bump-type`)
+
+`promote-dev-to-main.yml` takes a `workflow_dispatch` input `bump-type`: `patch` (default),
+`minor` or `major`. It computes the next `X.Y.Z`:
+
+- Source of truth: the latest `vX.Y.Z` git tag reachable on `main`. Fallback: the repo's version
+  source below; then `0.0.0` for a first-ever release.
+- **patch**: `Z += 1`, wrapping: once `Z` would exceed `99`, `Y += 1` and `Z` resets to `1`.
+- **minor**: `Y += 1`, `Z` resets to `1`.
+- **major**: `X += 1`, `Y` and `Z` reset to `1`.
+
+Two version sources feed that math, selected per repo by the promote input that is set; StackHull
+uses neither:
+
+- **pyproject-scoped** (the default): `bump-type` alone. The version is read from and written to
+  `[project].version` in `pyproject.toml` on the promote branch, and `release.yml` /
+  `release-docker.yml` / `release-pypi.yml` take the release tag from that field on a `main` push.
+  Scope: MediaRefinery, Uploadarr, Memberarr.
+- **StackHull** uses the same promote workflow with `bump-type: none`, so no version is computed. A
+  pull request on `dev` prepares the release first (version, release notes, changelog), the promote
+  carries it to `main` as it is, and a human then pushes the `vX.Y.Z` tag that starts its repo-local
+  `release.yml`. Never use `patch`, `minor` or `major` there: they count from the last tag and would
+  overwrite a prepared minor or major version.
+- **version-file-scoped**: `bump-type` plus the `version-file` input (e.g. `VERSION`), a bare
+  `X.Y.Z` file for a repo with no Python package. `promote-reconcile.py` creates the file if it
+  does not exist, with the same math and the same `0.0.0` seeding, so nothing is seeded by hand.
+  `release-tag.yml` reads the file on a `main` push and cuts the `vX.Y.Z` tag and GitHub Release
+  (no build or publish job). Scope: HomeAssistant, MikroTik_Systems, Proxmox_Systems.
+
+The promote PR title gets a `(Minor)` or `(Major)` suffix for visibility; the dispatch input, not
+the title, drives the bump. **Never hand-edit a version in `pyproject.toml` or `VERSION`**; the
+one exception is the release pull request in StackHull.
+
+The starter bundles for groups A and B carry the same wrappers for new repos. Having a
+`pyproject.toml` does not put a repo in this scope: group C ships one for its own build and test
+tooling, and its promote wrapper passes no `bump-type`.
 
 ## New repos
 

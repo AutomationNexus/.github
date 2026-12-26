@@ -45,6 +45,17 @@ def any_contains(items: list[str], needle: str) -> bool:
     return any(needle in item for item in items)
 
 
+def rule_matches(rule: str, shell: str, command: str) -> bool:
+    """Claude Code's matching: a star is any text, `:*` at the end means "starts with this"."""
+    if not (rule.startswith(f"{shell}(") and rule.endswith(")")):
+        return False
+    pattern = rule[len(shell) + 1 : -1]
+    if pattern.endswith(":*"):
+        pattern = pattern[:-2] + "*"
+    regex = ".*".join(re.escape(part) for part in pattern.split("*"))
+    return re.fullmatch(regex, command, re.DOTALL) is not None
+
+
 class RealRegistryDomainTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -175,6 +186,60 @@ class RealRegistryDomainTests(unittest.TestCase):
             self.assertFalse(set(permissions.get("ask", [])) & {"Bash(ssh:*)", "Bash(scp:*)"}, domain_id)
             missing = {"PowerShell" + item[4:] for item in deny if item.startswith("Bash(")} - set(deny)
             self.assertFalse(missing, f"{domain_id}: Bash deny without a PowerShell twin: {sorted(missing)}")
+
+    def test_live_writes_are_refused_at_the_root_and_at_every_desk(self) -> None:
+        # Writes to a host, a router or Home Assistant ask in the repo that owns the tool.
+        # `.claude/` does not cascade, so a session above that repo has to refuse them.
+        writes = [
+            r"tools\guarded-apply.cmd host-a some-change -ConfirmWrite",
+            "/c/work/cognitivesystems/Proxmox_Systems/tools/guarded-apply.cmd host-a some-change -confirmwrite",
+            r'"C:\work\cognitivesystems\MikroTik_Systems\tools\guarded-apply.cmd" hub some-change -Co',
+            r"HomeAssistant\tools\ha-request.cmd -Method POST -Path api/services/light/turn_on -ConfirmWrite",
+            r"tools\mirror-retention.cmd -ConfirmPrune",
+            r"tools\mirror-normalize.cmd -ConfirmMove",
+            "/c/work/cognitivesystems/HomeAssistant/tools/deploy-to-haos.cmd -ExpectedBranch dev",
+            r"C:\work\cognitivesystems\HomeAssistant\tools\deploy-to-haos.cmd -ExpectedBranch dev",
+            r"cognitivesystems\HomeAssistant\tools\push-dashboard.cmd",
+            r"tools\push-dashboard.cmd",
+            "./deploy-to-haos.cmd -ExpectedBranch dev",
+            r".\deploy-to-haos.cmd -ExpectedBranch dev",
+            "../HomeAssistant/tools/push-dashboard.cmd",
+            "~/work/cognitivesystems/HomeAssistant/tools/deploy-to-haos.cmd",
+            "$HOME/work/cognitivesystems/HomeAssistant/tools/push-dashboard.cmd",
+            "'C:/work/cognitivesystems/HomeAssistant/tools/deploy-to-haos.cmd' -ExpectedBranch dev",
+            "_worktrees/HomeAssistant-example/tools/deploy-to-haos.cmd",
+        ]
+        # At the root, reading about these tools stays free; a desk refuses some of it as before.
+        # Claude Code compares a pipe as a whole too, so a read that ends in "| head -c 500" is
+        # refused: its -c looks like the short form of -ConfirmWrite. "head -n" is the way.
+        reads_at_the_root = [
+            r"cognitivesystems\Proxmox_Systems\tools\guarded-apply.cmd host-a some-change",
+            r"cognitivesystems\HomeAssistant\tools\ha-request.cmd -Method GET -Path api/states",
+            "cognitivesystems/HomeAssistant/tools/ha-request.cmd -Method GET -Path api/states | head -n 5",
+            r"tools\mirror-retention.cmd",
+            "cat cognitivesystems/HomeAssistant/tools/deploy-to-haos.ps1",
+            "git log --oneline -- tools/push-dashboard.ps1 tools/guarded-apply.ps1",
+            "gh workflow run drift-check.yml --ref dev",
+            "ssh host-a uptime",
+        ]
+        root = REPO_ROOT / "workspace" / ".claude" / "settings.json"
+        desks = [REPO_ROOT / "workspace" / "domains" / d / ".claude" / "settings.json" for d in self.domains]
+        for path in [root, *desks]:
+            permissions = json.loads(path.read_text(encoding="utf-8"))["permissions"]
+            deny = permissions["deny"]
+            self.assertEqual(len(deny), len(set(deny)), f"{path}: a deny rule is there twice")
+            missing = {"PowerShell" + item[4:] for item in deny if item.startswith("Bash(")} - set(deny)
+            self.assertFalse(missing, f"{path}: Bash deny without a PowerShell twin: {sorted(missing)}")
+            for shell in ("Bash", "PowerShell"):
+                for command in writes:
+                    with self.subTest(settings=str(path.relative_to(REPO_ROOT)), shell=shell, command=command):
+                        self.assertTrue(any(rule_matches(rule, shell, command) for rule in deny))
+        permissions = json.loads(root.read_text(encoding="utf-8"))["permissions"]
+        for shell in ("Bash", "PowerShell"):
+            for command in reads_at_the_root:
+                with self.subTest(settings="root", shell=shell, command=command):
+                    hits = [r for kind in ("deny", "ask") for r in permissions.get(kind, []) if rule_matches(r, shell, command)]
+                    self.assertEqual(hits, [])
 
     def test_domain_desk_agents_have_valid_frontmatter(self) -> None:
         mutating = {"Edit", "Write", "NotebookEdit"}

@@ -16,7 +16,8 @@ docs it points to for the twins involved. You plan; you do not apply, and you do
 
 1. **Routing and order.** Which twins a task touches, in the order Proxmox host, then MikroTik,
    then Home Assistant, and what must be verified (read-only) before the next step is briefed.
-2. **One handoff brief per twin**, using the org handoff packet (see the org `CLAUDE.md`), plus:
+2. **One handoff brief per twin**, using the org handoff packet (field list: the workspace root's
+   `.claude/commands/dispatch.md`, one folder above the desk), plus:
    the single target device/host/entity, the single repo operator who will apply it, the path that
    keeps management alive and how long it is held (10 minutes) before the old path goes, the revert
    that is armed before the write, and the links (relative paths) to the private docs the repo

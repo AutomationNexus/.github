@@ -14,15 +14,19 @@ concurrency:
 
 jobs:
   ci:
-    uses: automationnexus/.github/.github/workflows/ci.yml@v1
+    # Relative ref, so this runs the ci.yml in this commit, not the released one behind
+    # @v1: a mistake in it must turn this repo's pull request red before every other
+    # repo gets it (same rule as self-semgrep.yml).
+    uses: ./.github/workflows/ci.yml
     with:
       branch-model: main-only
-      # Benchmark only: public-repo hosted standard runners (draft PR, not merged).
+      # Public repo: GitHub-hosted runners (the self-hosted pool refuses public repos).
       runner-labels: '["ubuntu-24.04"]'
       has-security: false
       lint-paths: 'scripts'
       has-yaml-lint: true
       has-shellcheck: true
+      shellcheck-severity: error
       # Without both of these the shared `test` job skips itself, which is how tests/
       # (promote-reconcile, the main-file guard, the governance scenarios) sat unrun in
       # this repo's own CI while every consumer repo gated on the logic they cover.
@@ -32,8 +36,8 @@ jobs:
       # the docs and test-standards jobs already pip-install. jsonschema is deliberately
       # left out: the validator treats it as optional and its hand-rolled checks are the
       # authoritative ones.
-      # ruff is for tests/test_templates.py, which lints the Python template bundles
-      # (Actions are off on the template-* repos, so this is the only CI they get). Keep
-      # it equal to ci.yml's ruff-version default; the test fails in CI if they drift.
+      # ruff is for tests/test_templates.py, which lints the Python template bundles (no
+      # other CI checks them). Keep it equal to ci.yml's ruff-version default; the test
+      # fails in CI if they drift.
       pip-install-cmd: 'python -m pip install --quiet pytest pyyaml ruff==0.16.2'
       test-cmd: 'python -m pytest tests -q'
