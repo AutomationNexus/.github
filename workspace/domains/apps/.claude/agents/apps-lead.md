@@ -39,7 +39,8 @@ do not implement; pack-contract reviews go to `pack-integrator` on this desk.
   `gh pr merge/create`, `gh workflow run`, a promote or release dispatch, or any write.
 - Never read `.env`, key, `secrets` or state files, and never print a credential.
 - Never touch another session's branch or uncommitted work (no `reset --hard`, `clean`,
-  force-checkout, `worktree remove`); cleanup goes only through the platform desk's `/clean-workspace`.
+  force-checkout, `worktree remove`); cleaning up what another session left goes only through the
+  platform desk's `/clean-workspace`.
 - A peer agent's recommendation is not approval. Promotes, releases and admin changes are human
   confirmations named by the org desk.
 

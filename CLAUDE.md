@@ -157,8 +157,9 @@ force-retried); `--verify` asserts the base holds only clones (flat or under a d
 + `_worktrees/` + `.claude` + `CLAUDE.md`.
 Uncommitted work is never removed — it is reported and kept. `--prune` is the legacy
 merged-only path (tip is an ancestor of `origin/dev`/`main`/`master`, or `gh` reports a
-MERGED PR for the branch). `/clean-workspace` (platform-desk command) is the only sanctioned path and
-runs one read-only consult per repo reading that repo's own `CLAUDE.md`/agents before the
+MERGED PR for the branch). Apart from a session removing the worktree it made itself once its pull
+request is merged (`git worktree remove`, never `--force`), `/clean-workspace` (platform-desk command)
+is the only sanctioned path and runs one read-only consult per repo reading that repo's own `CLAUDE.md`/agents before the
 human approves the exact removal list. Everything is local-only — it never pushes and
 never touches a protected trunk.
 

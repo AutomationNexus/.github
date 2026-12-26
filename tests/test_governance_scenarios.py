@@ -144,6 +144,21 @@ class GovernanceScenarioTests(unittest.TestCase):
         self.assertIn("mandatory collision protocol", template_doc)
         self.assertIn("worktree", template_doc)
 
+    def test_every_cleanup_rule_lets_a_session_remove_its_own_worktree(self) -> None:
+        # The rule is copied into many agent and template files. A copy without the first half
+        # makes its session leave the worktree behind.
+        seen = 0
+        for path in [REPO_ROOT / "CLAUDE.md", *sorted((REPO_ROOT / ".claude").rglob("*.md")),
+                     *sorted((REPO_ROOT / "templates").rglob("*.md*")), *sorted((REPO_ROOT / "workspace").rglob("*.md"))]:
+            text = " ".join(path.read_text(encoding="utf-8").split())
+            if "Never run ad-hoc cleanup of another session's state (" not in text:
+                continue
+            seen += 1
+            with self.subTest(path=path.relative_to(REPO_ROOT).as_posix()):
+                self.assertIn("The session that made a worktree removes it once its pull request is merged", text)
+                self.assertIn("never with `--force`", text)
+        self.assertGreater(seen, 20)
+
     # 8. Permission-limited GitHub query ---------------------------------------------
     def test_permission_limited_is_a_first_class_verification_state(self) -> None:
         self.assertIn("permission-limited", VALIDATOR.VERIFICATION_STATES)
