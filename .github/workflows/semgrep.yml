@@ -36,8 +36,7 @@ jobs:
       #
       # An earlier version of this comment claimed the ARC pods have no Docker
       # daemon. That was wrong: ci.yml's ha-validate job runs `docker run` on ARC
-      # today (verified on pod arc-sh-gh-runner-7phc8-runner-z5dtl), so Docker is
-      # available. Do not reintroduce that assumption.
+      # today, so Docker is available. Do not reintroduce that assumption.
       #
       # A venv rather than a bare `pip install` because both Ubuntu 24.04 bases
       # mark the system Python externally-managed (PEP 668).

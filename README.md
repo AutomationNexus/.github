@@ -56,17 +56,16 @@ and their base images are pinned by digest with the tag kept readable
 
 
 **Runners (org-wide):** every `runner-labels` input defaults to the self-hosted ARC pool
-(`["linux","x64","k3s","ubuntu-latest"]`). Private repos run everything there. **Public
-repos** (`MediaRefinery`, `.github`'s own self-CI, and any repo that registers the same
-exception) run their secret-free CI and Semgrep jobs on GitHub-hosted standard runners
-by passing `["ubuntu-24.04"]` — recorded as the `public-repo-ci-github-hosted` exception
-in `governance/registry.yml`. Release, promote, deploy and any job that mints
-a CI-Bot token stay on ARC in private repos; public repos (where ARC refuses the job)
-run promote and release GitHub-hosted too, and `ci-health.yml` turns red if a private
-repo's privileged job starts off ARC. Label matching requires *all* labels, so a bare
-`runs-on: ubuntu-latest` silently resolves to GitHub's hosted pool (ARC also advertises
-that label, which is why `ubuntu-24.04` is the hosted-only spelling); always use the
-JSON-array form. `release-docker.yml` keeps a separate `publish-runner` input for the
+(`["linux","x64","k3s","ubuntu-latest"]`). **Private repos** run everything there. **Public
+repos** (`MediaRefinery`, `StackHull` and `.github` itself) run everything, promote and release
+included, on GitHub-hosted standard runners, because the ARC runner group does not accept
+public repos. They ask for a pinned version, never `ubuntu-latest`: `.github` and
+`MediaRefinery` pin `["ubuntu-24.04"]`, `StackHull` pins its own version. The rule is recorded
+as the `public-repo-ci-github-hosted` exception in `governance/registry.yml`, and
+`ci-health.yml` turns red if a private repo's privileged job starts off ARC. Label matching
+requires *all* labels, so a bare `runs-on: ubuntu-latest` silently resolves to GitHub's hosted
+pool, although ARC also advertises that label; always use the JSON-array form.
+`release-docker.yml` keeps a separate `publish-runner` input for the
 image build/push job.
 
 **Runtime overrides through the caller's repository variables (`vars`).** `ci.yml`
@@ -252,10 +251,21 @@ a different thing entirely, and is intentionally kept **off and unmanaged** org-
 
 ### This repo's own `master` merges
 
-`master` is guarded by the `protect-master` ruleset: PR required, required status checks,
-no direct push / deletion / non-fast-forward. There is **no required-approval rule** — a
-solo-owner org can't self-approve on GitHub, so review is a human responsibility, not a
-ruleset-enforced second sign-off. Policy for `.github`:
+The `protect-master` ruleset (`rulesets/protect-master.json`) covers `master`. What it enforces:
+
+- A change needs a PR and two green checks (`ci / quick-checks`, `semgrep / Semgrep`). Deleting
+  the branch and force-pushing are blocked.
+- **No approval is required** (`required_approving_review_count: 0`) — a solo-owner org can't
+  self-approve on GitHub.
+- **The CI-Bot App may bypass the whole ruleset** (`bypass_mode: always`). No other app, team or
+  person is on the bypass list.
+
+So "a human merges" below is a **working rule, not a technical lock**: nothing in the ruleset
+stops the CI-Bot, or anyone who holds its token or another token with write access, from merging
+their own PR. Whether the bot stays on the bypass list, and whether an approval becomes required,
+is open for the owner to decide.
+
+The working rule for people, agents and workflows in `.github`:
 
 - A human reviews the PR, then merges it manually (`gh pr merge`, or the web UI's **Merge**
   button) once required checks pass. `.github`'s native **Allow auto-merge** setting is off
@@ -264,8 +274,8 @@ ruleset-enforced second sign-off. Policy for `.github`:
 - **No bot auto-merge here.** Consumer repos use `auto-merge.yml` (CI-Bot merges `dev` PRs
   after green); `.github` deliberately does not — it owns every shared workflow and holds
   the CI-Bot key, so a person stays in the loop on every change to it.
-- CI-Bot never approves or merges `.github` PRs, and no agent/session may auto-approve or
-  self-merge them.
+- CI-Bot is not used to approve or merge `.github` PRs, or to push to `master`, and no
+  agent/session may auto-approve or self-merge them.
 
 ## CI/CD flow
 
@@ -287,6 +297,50 @@ Run the isolated regression suite with:
 ```bash
 python -m unittest tests/test_promote_reconcile.py
 ```
+
+The temporary branch is `sync/publish-main-promote-<run>-<n>`. It is used whenever
+`exclude-paths`, `strip-dev-only-paths: true` or `bump-type` other than `none` is set, because
+the reconciliation or version commit has to reach `main` through a PR like every other change,
+also when the CI-Bot makes it. (Earlier notes say a direct push was rejected even for the
+CI-Bot, although the ruleset files here name it as a bypass actor. Do not rely on either; use
+the PR.)
+
+### Auto-versioning (`bump-type`)
+
+`promote-dev-to-main.yml` takes a `workflow_dispatch` input `bump-type`: `patch` (default),
+`minor` or `major`. It computes the next `X.Y.Z`:
+
+- Source of truth: the latest `vX.Y.Z` git tag reachable on `main`. Fallback: the repo's version
+  source below; then `0.0.0` for a first-ever release.
+- **patch**: `Z += 1`, wrapping: once `Z` would exceed `99`, `Y += 1` and `Z` resets to `1`.
+- **minor**: `Y += 1`, `Z` resets to `1`.
+- **major**: `X += 1`, `Y` and `Z` reset to `1`.
+
+Two version sources feed that math, selected per repo by the promote input that is set; StackHull
+uses neither:
+
+- **pyproject-scoped** (the default): `bump-type` alone. The version is read from and written to
+  `[project].version` in `pyproject.toml` on the promote branch, and `release.yml` /
+  `release-docker.yml` / `release-pypi.yml` take the release tag from that field on a `main` push.
+  Scope: MediaRefinery, Uploadarr, Memberarr.
+- **StackHull** uses the same promote workflow with `bump-type: none`, so no version is computed. A
+  pull request on `dev` prepares the release first (version, release notes, changelog), the promote
+  carries it to `main` as it is, and a human then pushes the `vX.Y.Z` tag that starts its repo-local
+  `release.yml`. Never use `patch`, `minor` or `major` there: they count from the last tag and would
+  overwrite a prepared minor or major version.
+- **version-file-scoped**: `bump-type` plus the `version-file` input (e.g. `VERSION`), a bare
+  `X.Y.Z` file for a repo with no Python package. `promote-reconcile.py` creates the file if it
+  does not exist, with the same math and the same `0.0.0` seeding, so nothing is seeded by hand.
+  `release-tag.yml` reads the file on a `main` push and cuts the `vX.Y.Z` tag and GitHub Release
+  (no build or publish job). Scope: HomeAssistant, MikroTik_Systems, Proxmox_Systems.
+
+The promote PR title gets a `(Minor)` or `(Major)` suffix for visibility; the dispatch input, not
+the title, drives the bump. **Never hand-edit a version in `pyproject.toml` or `VERSION`**; the
+one exception is the release pull request in StackHull.
+
+The starter bundles for groups A and B carry the same wrappers for new repos. Having a
+`pyproject.toml` does not put a repo in this scope: group C ships one for its own build and test
+tooling, and its promote wrapper passes no `bump-type`.
 
 ## New repos
 

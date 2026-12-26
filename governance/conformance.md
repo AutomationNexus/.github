@@ -51,7 +51,7 @@ repository was subsequently retired and removed from the live registry.
 | `template-ha-config` | template (E) | full-core | conformant | Synced live 2026-07-14 (commit `441b80c`). Same promotion. `secrets.yaml`-aware settings.json overlay was already correct, unrelated to the sync. |
 
 This table is the 2026-07 audit snapshot. Repos registered since then (`Memberarr`,
-`MikroTik_Systems`, `Proxmox_Systems`) are in `registry.yml` but have not been re-audited
+`MikroTik_Systems`, `Proxmox_Systems`, `Topology`) are in `registry.yml` but have not been re-audited
 here, and `CognitiveSystems` has since been renamed `StackHull`. The repo list and
 domain grouping are canonical in `registry.yml`.
 

@@ -18,14 +18,14 @@ this table is a convenience copy). Owning team `automationnexus-apps`.
 
 | Repo | Visibility | Runners | Branch flow | Notes |
 |---|---|---|---|---|
-| `StackHull` | **public** | GitHub-hosted `ubuntu-24.04` | `dev`/`main` | The product: installs and manages self-hosted apps and defines the pack contract; design-system reference implementation |
+| `StackHull` | **public** | GitHub-hosted, pinned version | `dev`/`main` | The product: installs and manages self-hosted apps and defines the pack contract; design-system reference implementation |
 | `Uploadarr` | private | ARC pools | `dev`/`main` | Ships as a StackHull pack; design-system adopter |
-| `Memberarr` | private | ARC pools | `dev`/`main` | Ships as a StackHull pack; design-system adopter (axe gate re-verification pending) |
+| `Memberarr` | private | ARC pools | `dev`/`main` | Ships as a StackHull pack; design-system adopter (registered palette override) |
 | `MediaRefinery` | **public** | GitHub-hosted `ubuntu-24.04` | `dev`/`main` | Not a pack; registered design-system exception (`mediarefinery-tailwind`) |
 
-All four repos are pyproject-scoped (auto-versioned) with a React frontend. `StackHull` is
-public and on the same `dev`/`main` flow (since 2026-12-21; it releases through a human-pushed
-tag, see below), and was the `stackhull` domain until that domain merged into `apps`
+All four repos keep their version in `pyproject.toml` and have a React frontend; the promote bumps
+it in all but `StackHull`. `StackHull` is public and on the same `dev`/`main` flow (since
+2026-12-21; it prepares its version on `dev` and releases through a human-pushed tag, see below), and was the `stackhull` domain until that domain merged into `apps`
 (2026-12-20). `StackHull` was renamed from CognitiveSystems; "CognitiveSystems" now means only
 the infrastructure brand and the `cognitivesystems` domain, never the product.
 
@@ -67,8 +67,9 @@ repo session. Needs the desk cannot meet go up, never sideways:
 
 ## Handoffs and handbacks
 
-Same packets as the org tier; full field lists are in the org `CLAUDE.md` ("Handoff packet",
-"Handback packet", "Agent result envelope"). For an app repo a handoff names the starting branch
+Same packets as the org tier; read the full field lists before writing one: the workspace root's
+`.claude/commands/dispatch.md` ("Handoff packet", "Handback packet", "Agent result envelope"),
+one folder up from this desk. For an app repo a handoff also names the starting branch
 (`origin/dev`), the repo's QA gate commands, the coverage baseline that must not drop, whether a
 pack file or the design-token vendoring is affected, the version impact, and the PR target
 (`dev`).
@@ -99,9 +100,10 @@ before any push, PR operation, dispatch or merge:
 
 - Feature branch → PR → `dev` → CI green → `auto-merge.yml` (CI-Bot, not GitHub's native
   auto-merge) → `dev` → human-dispatched `promote-dev-to-main.yml` (`bump-type`) → PR → `main` →
-  `release.yml`. **Never push `dev` or `main`.** Never hand-edit a version in `pyproject.toml`.
+  `release.yml`. **Never push `dev` or `main`.** Never hand-edit a version in `pyproject.toml`
+  (StackHull prepares it by pull request, see below).
 - Every app calls the org's shared workflows `@v1` (CI, auto-merge, promote, release, docs,
-  Semgrep). The wrappers stay thin; a new CI need is a generic input in `.github`, requested through
+  Semgrep); StackHull only auto-merge and promote (exception `stackhull-own-ci`). The wrappers stay thin; a new CI need is a generic input in `.github`, requested through
   the platform desk.
 - `CLAUDE.md` and `.claude/` are committed on `dev` and stripped from `main`
   (`strip-dev-only-paths: true` plus the repo's `.github/dev-only-paths`).
@@ -115,17 +117,18 @@ before any push, PR operation, dispatch or merge:
 - StackHull is on the same `dev`/`main` flow as the other repos (since 2026-12-21): feature branch →
   PR → `dev`, squash-merged by the shared `auto-merge.yml@v1` when checks pass (a PR that changes
   anything under `.github/` is merged by hand). Never push `dev` or `main` directly. `dev` reaches
-  `main` only through `promote-dev-to-main.yml` (`strip-dev-only-paths: true`, pyproject-scoped
-  `bump-type`).
-- A release is the promote plus a **human-pushed `vX.Y.Z` tag** on `main`, which triggers the
+  `main` only through `promote-dev-to-main.yml` (`strip-dev-only-paths: true`).
+- A pull request prepares the release on `dev` (version in `pyproject.toml`, release notes,
+  changelog), then the promote runs with **`bump-type: none`**. Never `patch`, `minor` or `major`:
+  they count from the last tag and would overwrite a prepared minor or major version.
+- A release is that promote plus a **human-pushed `vX.Y.Z` tag** on `main`, which triggers the
   repo's own `release.yml` (it refuses a tag whose commit is not on `main`, checks the tag against
   the package version, and publishes to PyPI by OIDC trusted publishing; no secret is stored).
   Unlike the other app repos the promote run does not cut the tag for StackHull.
 - Its CI runs on GitHub-hosted runners (public repo, exception `public-repo-ci-github-hosted`).
   Verify with `runner_name` in the job record, not with green checks.
-- Its `.claude/` team lives on `dev` like every other consumer: it was committed to `main` by
-  PR #192 (2026-12-20, while the repo was main-only), and the first promote strips it from `main`.
-  `sync-shared-claude.sh` targets it with PR base `dev`.
+- Its `.claude/` team lives on `dev` like every other consumer: the promote
+  strips it from `main`. `sync-shared-claude.sh` targets it with PR base `dev`.
 
 ### Stop points that need a human
 
@@ -172,11 +175,13 @@ zero violations on the WCAG 2.1 AA tags, both themes, three widths) and `design/
 (vendored **verbatim** at `src/styles/tokens.shared.css`, with only component-layer tokens kept
 locally). StackHull is the reference implementation of the shared layer. Change it in `.github`
 by PR and re-vendor; never patch a vendored copy or add a second widget library or CSS framework.
-**MediaRefinery is the one app exempt from the shared tokens** (exception `mediarefinery-tailwind`, a Tailwind
-frontend): do not "fix" it toward the shared tokens without a registry change first. Memberarr keeps the
+**MediaRefinery is the one app exempt from the shared tokens, the shared fonts and Radix** (exception
+`mediarefinery-tailwind`: Tailwind and Headless UI), not from the accessibility gate: do not "fix" it
+toward the shared tokens without a registry change first. Memberarr keeps the
 shared tokens but has a registered palette override (exception `memberarr-premiere-palette`, colour and
-typefaces only), and so does Uploadarr (exception `uploadarr-colour-themes`, nine user-selectable themes
-and a heading typeface).
+typefaces only), and so do Uploadarr (exception `uploadarr-colour-themes`, nine user-selectable themes
+and a heading typeface) and StackHull itself (exception `stackhull-colour-themes`, nine user-selectable
+themes and its own interface typeface).
 
 ### Pack contract
 
@@ -228,27 +233,30 @@ guarded-apply operators. Ports, addresses and hostnames for that work stay in th
 
 ### Public versus private runner rules
 
-- **Public repos (StackHull, MediaRefinery):** CI jobs run on GitHub-hosted runners with the label
-  **`ubuntu-24.04`**. Do not use a bare `ubuntu-latest`: the ARC pools advertise it too, so it does
-  not pin the hosted pool. Only **secret-free** jobs go hosted. Anything that mints the CI-Bot token
-  (`auto-revert`), and any release, promote or deploy job, stays on ARC. (StackHull's own
-  `release.yml` is repo-local and hosted.)
+- **Public repos (StackHull, MediaRefinery):** every job, promote and release included, runs on
+  GitHub-hosted runners with a **pinned version**, never `ubuntu-latest`: the ARC pools advertise
+  that label too, so it does not pin the hosted pool. MediaRefinery pins `ubuntu-24.04`; StackHull
+  pins its own version, and a leftover `ubuntu-latest` there is to be replaced, not copied. The ARC
+  runner group refuses public repos, so a job there that asks for the ARC labels never starts.
 - **Private repos (Uploadarr, Memberarr):** ARC pools only. A hosted label on a private repo is a
   finding (a bare `ubuntu-latest` silently lands on a hosted runner).
 - **Verify with `runner_name`** in the job records of a real run
   (`gh api repos/AutomationNexus/<repo>/actions/runs/<id>/jobs --jq '.jobs[] | {name, runner_name}'`),
   not with green checks: a job can pass on the wrong runner.
 
-### The ARC deadlock rule
+### Runner capacity
 
-The private ARC pool is small (the failure was learned on a pool of two runners). Each auto-merge
-run **holds a runner while it waits** for its PR's checks, so two or more PRs open at the same time
-can occupy every runner and starve all org CI, including the checks the waiters wait for. Therefore:
+The private repos of the whole org share 8 runners. An auto-merge run looks at the checks **once**
+and ends; it never holds a runner while it waits, so open PRs cannot block each other. What is left
+is plain capacity:
 
-- **Open PRs one at a time** across the private repos. Do not fan a multi-repo change out as
-  simultaneous PRs: open the next one when the previous has merged or its checks have finished.
-- If CI is stalled with every runner busy on waiters, cancel or re-run the extra auto-merge waiters
-  to free a runner (check first that a cancelled run has not already merged its PR), then continue.
+- Several PRs may be open at the same time. Many runs at once only wait longer in the queue; that
+  is no reason to cancel them.
+- A promote job in a private repo holds one runner for up to an hour while it waits for CI, so do
+  not start many promotes together.
+- Open PRs one after the other only where they change the same files, or where one needs the other
+  merged first. StackHull's protected branches accept only an up-to-date branch, so every merge
+  there makes its other open PRs run again.
 
 ## Where private facts live
 

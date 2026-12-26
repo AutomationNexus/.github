@@ -48,8 +48,7 @@ human_teams:
 
   # Domain teams: each holds write on exactly the repos of its own domain (see
   # `domains:` below). They replace the single app-maintainers team, which is retired in
-  # this registry; deleting the live GitHub team is a human-confirmed admin step that
-  # follows this change. (The former automationnexus-stackhull team was retired into
+  # this registry and deleted on GitHub. (The former automationnexus-stackhull team was retired into
   # automationnexus-apps on 2026-12-20 when the stackhull domain merged into apps.)
   - slug: automationnexus-cognitivesystems
     purpose: Owns the cognitivesystems domain -- the live-infrastructure digital twins (Proxmox_Systems, MikroTik_Systems, HomeAssistant) and the derived Topology diagram.
@@ -103,7 +102,8 @@ domains:
         owner: platform-engineer
         confirmation_class: human-confirmation-required
         entry_conditions: >
-          The workspace base holds anything beyond repo clones + .claude/ + CLAUDE.md (stale
+          The workspace base holds anything beyond repo clones + _worktrees/ + .claude/ +
+          CLAUDE.md (stale
           worktrees, merged or pending local branches, parked checkouts, orphan scratch/artifact
           dirs); run after multi-agent sweeps. Flow is scan (--check, read-only) -> one read-only
           consult per repo -> exact-item-list human approval -> --apply with the signed decisions
@@ -143,7 +143,7 @@ domains:
       The application repos on the org's shared CI, QA-gate, coverage-baseline and
       design-system stack -- Uploadarr, Memberarr and MediaRefinery (Uploadarr and
       Memberarr ship as StackHull packs) -- and the StackHull product repo itself
-      (public, main-only; defines the pack contract the app repos ship against). The
+      (public, dev/main; defines the pack contract the app repos ship against). The
       former stackhull domain was merged into apps on 2026-12-20.
     repos:
       - StackHull
@@ -397,17 +397,8 @@ repositories:
       for the dispatch endpoint to work -- see the new
       board-sync-cross-repo-dispatch exceptions entry below and
       docs/org-project.md's "Fast path (repository_dispatch)" section.
-      IMPORTANT (security-audit finding, unresolved as of this note):
-      because a GitHub App installation token's permissions aren't scoped
-      per call-site, granting the App org-installation-level Contents:write
-      reaching .github means every consumer repo's *existing*
-      ci-bot-app-id/ci-bot-app-private-key secrets -- not just this new
-      composite action's usage of them -- can mint an equivalent
-      .github-scoped Contents:write token from any workflow step in that
-      repo. The grant widens the blast radius of every consumer repo's
-      already-present CI-Bot secret, not just this dispatch mechanism.
-      Confirm .github's branch protection covers this before the grant is
-      made (see board-sync-cross-repo-dispatch exceptions entry below).
+      The grant and what it means for the CI-Bot secrets are described in that
+      exceptions entry.
 
   - repo: StackHull
     class: full
@@ -434,23 +425,22 @@ repositories:
       matching ## X.Y.Z section to src/stackhull/updates/release_notes.md (a unit test
       requires it for the shipped version) and updates CHANGELOG.md; the promote is
       then dispatched with bump-type: none, so the prepared commit is promoted as-is.
-      The promote wrapper runs on GitHub-hosted ubuntu-24.04 like the rest of the
-      public repos. A release is the promote plus a human-pushed vX.Y.Z tag on main,
+      A release is the promote plus a human-pushed vX.Y.Z tag on main,
       which triggers the repo-local release.yml (it refuses a tag whose commit is not
       on main, checks the tag against the package version, and publishes to PyPI by
       OIDC trusted publishing; no secret is stored). The former main-only exception was
-      retired the same day. Its CI jobs run on GitHub-hosted runners -- see exception
-      public-repo-ci-github-hosted. The product is also the org's frontend design-system
+      retired the same day. It keeps its own CI workflows (exception stackhull-own-ci),
+      and all its jobs run on GitHub-hosted runners (exception
+      public-repo-ci-github-hosted). The product is also the org's frontend design-system
       reference implementation (governance/design-system.md). The full-core .claude/
       team (core agents architect, qa-gatekeeper, reviewer, security-auditor; domain
       agents app-engineer, frontend-engineer; commands app, execute, qa, prepush,
-      release; settings.json) is committed on dev -- it was committed to main
-      (StackHull PR #192, 2026-12-20) while the repo was main-only, and the first
-      promote strips it from main as for every dev/main repo. Runtime state and
+      release; settings.json) is committed on dev and stripped from main by the
+      promote, as for every dev/main repo. Runtime state and
       CLAUDE.local.md are not tracked. sync-shared-claude.sh targets this repo with PR
       base dev like every other consumer; the shared-core files carry the
       <!-- repo-specific --> marker, so the repo-specific tails are preserved.
-      Branch protection protects dev and main with the seven CI checks (see
+      Classic branch protection on dev and main requires the seven CI checks (see
       governance/organogram.md). No CODEOWNERS file yet.
 
   - repo: MediaRefinery
@@ -540,7 +530,7 @@ repositories:
       build/publish job) landed in automationnexus/.github. Since then the consumer
       side has landed too (verified live 2026-12-19): HomeAssistant's own
       promote-dev-to-main.yml wrapper sets version-file: VERSION, its release.yml
-      calls release-tag.yml@v1, and vX.Y.Z tags exist (latest release v0.0.7), so
+      calls release-tag.yml@v1, and vX.Y.Z tags exist, so
       org-project-sync has a tag to compare HA merges against.
 
   - repo: MikroTik_Systems
@@ -555,16 +545,14 @@ repositories:
     owning_team: automationnexus-cognitivesystems
     state: active
     notes: >
-      Private live-router digital twin (the CognitiveSystems MikroTik fleet: a CHR hub
-      plus its spokes -- the Essen devices are retired; WireGuard, hotspot,
-      RADIUS/User-Manager) modeled 1:1 on HomeAssistant. Host-level (Proxmox) state is
-      tracked by the sibling Proxmox_Systems twin, not here; only the CHR side stays in
-      this repo. Live routers are canonical; the human local pull/review/PR path is
-      the sole route from live-router data into Git; guarded-apply.ps1 is local-only and
-      human-confirmed and is the only writer; a merge/promote/tag never writes to a
-      router and never pulls live data. CI is report-only: two repo-specific read-only
-      monitors (backup-health.yml, drift-check.yml) run on ARC beside the shared workflow
-      callers -- schedule/dispatch only, issues only, no commit/branch/PR/backup/config/
+      Private live-router digital twin of the MikroTik fleet, modeled 1:1 on
+      HomeAssistant. Host-level (Proxmox) state is tracked by the sibling
+      Proxmox_Systems twin, not here. Live routers are canonical; the human local
+      pull/review/PR path is the sole route from live-router data into Git;
+      guarded-apply.ps1 is local-only and human-confirmed and is the only writer; a
+      merge/promote/tag never writes to a router and never pulls live data. CI is
+      report-only: two repo-specific read-only monitors (backup-health.yml,
+      drift-check.yml) run on ARC beside the shared workflow callers -- schedule/dispatch only, issues only, no commit/branch/PR/backup/config/
       router write, and no age key (live SSH is opt-in via a dedicated read-only key).
       2026-11-14: clean restart -- the repo was deleted and recreated empty under the
       same name from the E (ha-config) starter bundle (no old history, PRs, issues or tags), then
@@ -584,7 +572,7 @@ repositories:
     sync_role: consumer
     domain: cognitivesystems
     owning_team: automationnexus-cognitivesystems
-    state: needs-verification
+    state: active
     notes: >
       Private digital twin of the Proxmox hosts, their VMs and the k3s/ARC runner pool,
       created 2026-12-19 from the E (ha-config) starter bundle and set up the same way as
@@ -595,11 +583,9 @@ repositories:
       live 2026-12-19: private, dev/main, promote-dev-to-main wrapper with
       version-file: VERSION and a release-tag.yml caller, the four core agents plus
       host-planner, host-engineer, host-auditor, host-inspector (read-only) and
-      rollout-operator on dev, four scaffold/import PRs merged. Still to verify before
-      state can move to active: the first promote that seeds VERSION and cuts the first
-      vX.Y.Z tag, and the settings.json deny list against the shared baseline (no
-      local clone sits at the workspace root yet, so the validator's local checks warn
-      and skip). sync-shared-claude.sh targets this repo (default TARGETS list and
+      rollout-operator on dev. Promoted and tagged since (VERSION on main, vX.Y.Z tags),
+      and its settings.json deny list holds the shared baseline.
+      sync-shared-claude.sh targets this repo (default TARGETS list and
       repo_prefix `px`); its first run is a separate human-confirmed step, and a shared
       file that lacks the repo-specific marker is skipped with a warning until it is
       migrated by hand. Private Free-plan repo, so no rulesets: CI guards plus
@@ -623,9 +609,12 @@ repositories:
       (x/y, waypoints, colours, editor-only notes/areas) is preserved across syncs by
       stable id. Single trunk main (main-only): no dev branch, no promote/release, and
       no pyproject.toml on purpose -- the diagram is derived and nothing is released
-      from it. Scheduled sync-diagram.yml (every 30 min + twin-updated dispatch +
-      workflow_dispatch) opens a PR only when the diagram changed; auto-merge lands
-      it once ci.yml and semgrep.yml are green. Requires its own CI_BOT_APP_ID /
+      from it. Scheduled sync-diagram.yml opens a PR only when the diagram changed;
+      auto-merge lands it once ci.yml and semgrep.yml are green. Its timer is set to 30
+      minutes, but GitHub starts it far less often (every 4 to 8 hours in December 2026),
+      and no twin sends the twin-updated dispatch it also listens for. After a twin
+      promote, start it by hand: gh workflow run sync-diagram.yml --repo
+      AutomationNexus/Topology. Requires its own CI_BOT_APP_ID /
       CI_BOT_APP_PRIVATE_KEY repo secrets (owner-set). Private Free-plan repo, so no
       rulesets: CI guards only.
 
@@ -662,33 +651,27 @@ exceptions:
       hourly cron sweep, never a job failure -- see docs/org-project.md's
       "Fast path (repository_dispatch)" section.
 
-      Blast-radius note: GitHub App installation-token permissions are not
-      scoped per call-site -- they're a property of the App's installation
-      grant. Once the org-installation-level Contents:write grant reaching
-      .github exists, every consumer repo's own pre-existing
-      ci-bot-app-id/ci-bot-app-private-key secrets (already present for that
-      repo's own CI-Bot mints, unrelated to this dispatch mechanism) can
-      mint an equivalent .github-scoped Contents:write token from any
-      workflow step in that repo -- not only via this composite action's
-      code path. Contents:write also permits pushing new branches/refs to
-      .github, not just firing repository_dispatch events. This is an
-      accepted, reviewed tradeoff (the alternative -- a distinct narrower
-      GitHub App per consumer repo -- was judged not worth the operational
-      overhead for a fail-open, best-effort latency optimization), not an
-      oversight, but it means the actual security boundary here is
-      .github's branch protection (protect-master ruleset) plus this
-      exception's review_trigger, not the token's nominal narrow scope.
+      GitHub App permissions belong to the App's installation, not to one call-site,
+      so this grant is wider than the dispatch it is used for. That is an accepted,
+      reviewed tradeoff: a separate narrower App per consumer repo was judged not
+      worth the operational overhead for a best-effort latency optimization.
+
+      The protect-master ruleset does not stop such a token
+      (rulesets/protect-master.json): the CI-Bot App is on its bypass list with mode
+      always, and the ruleset requires a PR and two green checks but no approval. So a
+      leaked CI-Bot token could open and merge its own PR into master. "A human merges
+      .github" is a working rule, not a technical lock. What this exception relies on is
+      that rule, careful handling of the CI-Bot credentials in every repo that holds
+      them, and the review_trigger below. Whether the bot stays on the bypass list and
+      whether an approval becomes required is open; the owner has not decided it yet.
     owner: automationnexus-platform
     review_trigger: >
       a consumer repo's dispatch payload gains fields beyond
       {owner, repo, issue_number|full_sweep}; any repo other than .github
       becomes a repository_dispatch target from this mechanism; the
       org-installation Contents:write grant reaching .github is widened
-      beyond Contents (permission-scope creep on the CI-Bot App's
-      installation, which -- per the blast-radius note above -- affects
-      every consumer repo's existing secret, not just this dispatch path);
-      or .github's protect-master ruleset changes in a way that would let a
-      Contents:write token bypass required review.
+      beyond Contents; the CI-Bot credentials are given to another repo or to a job
+      that does not need them; or a narrower App becomes practical.
 
   - id: uploadarr-colour-themes
     description: >
@@ -714,8 +697,12 @@ exceptions:
       shared token layer, Radix as the only headless widget library). Migrating a
       Tailwind+Headless-UI codebase onto the shared tokens is a self-contained program
       with no user-visible payoff for the other apps, so it is deliberately out of the
-      first wave (StackHull + Uploadarr). MediaRefinery is therefore exempt from
-      design/tokens.shared.css vendoring and from the Radix-only widget rule.
+      first wave (StackHull + Uploadarr). What differs, and nothing else: styling is
+      Tailwind CSS 3 utility classes with Tailwind's default palette, so
+      design/tokens.shared.css is not vendored and there is no Glacier palette; text uses
+      Tailwind's default system font stack, no self-hosted Inter or JetBrains Mono; the
+      headless library is Headless UI (its Dialog only), not Radix. Not exempt: the rest
+      of the contract, including the accessibility gate.
     owner: automationnexus-apps
     review_trigger: >
       MediaRefinery starts a visual redesign or gains a second frontend surface, or the
@@ -756,62 +743,51 @@ exceptions:
       the shared token layer gains brand palettes, or the premiere palette stops passing
       the axe gate in either theme.
 
+  - id: stackhull-own-ci
+    description: >
+      StackHull runs its own repo-local ci.yml, CodeQL, dependency-review, docs and
+      release workflows instead of the shared ci.yml, semgrep.yml, docs.yml and
+      release-pypi.yml. It is an installer with job types the shared CI does not have
+      (integration, lock and package checks), and its release starts from a human-pushed
+      tag and publishes by OIDC trusted publishing. Auto-merge and promote do use the
+      shared workflows at @v1. The other org rules -- the runner rule, dev/main flow,
+      dev-only stripping, the axe gate -- apply unchanged.
+    owner: automationnexus-apps
+    review_trigger: >
+      The shared ci.yml gains the job types StackHull needs, another repo asks for the
+      same jobs (then they become a shared workflow), or StackHull stops using the shared
+      auto-merge or promote workflow.
+
   - id: public-repo-ci-github-hosted
     description: >
-      Org runner rule (2026-12-21): every PUBLIC repo (.github, MediaRefinery,
-      StackHull) runs ALL of its actions -- CI, tests, auto-merge, promote, release,
-      docs, board digest and project sync -- on GitHub-hosted standard runners
-      (`ubuntu-24.04`, or StackHull's repo-local `ubuntu-latest` workflows).
-      Every PRIVATE repo (Uploadarr, Memberarr, HomeAssistant, MikroTik_Systems,
-      Proxmox_Systems) runs ALL of its actions on the ARC pools -- no hosted
-      runner labels anywhere. (The 5 live template-* repos were removed
-      2026-12-21; new repos are scaffolded from templates/ by bootstrap-repo.sh,
-      which rewrites a public repo's wrappers to ubuntu-24.04, step 2b.)
-      Public-repo callers of a shared workflow whose default is the ARC labels
-      (private repos) must pass `runner-labels: '["ubuntu-24.04"]'`: done in
-      MediaRefinery (ci, auto-merge, promote, release + publish-runner, semgrep,
-      docs, add-to-project) and StackHull (auto-merge; promote since 2026-12-21),
-      and in .github's own self-ci.yml, self-semgrep.yml, self-add-to-project.yml,
-      board-digest.yml and org-project-sync.yml. The shared docs.yml takes a
-      `runner-labels` input for that reason. The shared defaults stay ARC so that
-      private callers are never moved to hosted.
-      Public-repo standard runners are free and unmetered, the code they run is
-      already public, and moving that load off ARC frees local CPU for the private
-      repos (Uploadarr, Memberarr, and the infrastructure twins).
-      Constraints: the label is `ubuntu-24.04`, the GitHub-hosted-only label --
-      ARC also advertises `ubuntu-latest`, so `ubuntu-latest` cannot pin the
-      hosted pool. The org's self-hosted runner group no longer accepts public
-      repositories (allows_public_repositories=false, observed 2026-12-21), so a
-      public-repo job asking for the ARC labels queues with no runner at all.
-      Public-repo promote and release therefore run on GitHub-hosted ubuntu-24.04
-      too: since 2026-12-21 MediaRefinery's promote-dev-to-main.yml and release.yml
-      and StackHull's promote-dev-to-main.yml ask for `["ubuntu-24.04"]`, and
-      ci-health.yml itself runs on ubuntu-24.04. ci-health.yml exempts public
-      repos (MediaRefinery, StackHull) from its privileged-jobs-on-ARC gate, which now
-      applies to private repos only. The CI-Bot-token `auto-revert` job stays on
-      ARC (MediaRefinery does not enable it; a public repo that does must keep
-      its `runner-labels` on ARC). Public-repo Actions minutes and artifacts are free,
-      so the org's no-payment-method guard is unaffected. Measurements and
+      Org runner rule. Every PRIVATE repo (Uploadarr, Memberarr, HomeAssistant,
+      MikroTik_Systems, Proxmox_Systems, Topology) runs ALL of its actions on the org's
+      own ARC runners -- no hosted runner label anywhere. Every PUBLIC repo (.github,
+      MediaRefinery, StackHull) runs ALL of its actions -- CI, auto-merge, promote,
+      release, docs, project sync -- on GitHub-hosted standard runners and asks for a
+      pinned version, never `ubuntu-latest`: ARC advertises that label too, and what it
+      stands for changes over time.
+      The pinned version is each public repo's own choice: .github and MediaRefinery
+      pin `ubuntu-24.04`, StackHull pins the version its own CI is tested on
+      (`ubuntu-24.04` or `ubuntu-26.04`). A StackHull job that still asks for
+      `ubuntu-latest` is a leftover to move to a pinned version, not a pattern to copy.
+      A public-repo caller of a shared workflow must pass its pinned label as
+      `runner-labels` (release-docker.yml: also `publish-runner`). The shared defaults
+      stay ARC so that private callers are never moved to hosted; bootstrap-repo.sh
+      rewrites the wrappers of a new public repo.
+      Why: hosted standard runners are free and unmetered for public repos, their code
+      is already public, and it keeps the ARC runners for the private repos. The ARC
+      runner group does not accept public repositories (allows_public_repositories=false),
+      so a public-repo job asking for the ARC labels queues with no runner at all.
+      That is why public-repo promote and release run hosted as well: ci-health.yml
+      gates "privileged jobs on ARC" for private repos only. StackHull's release
+      authenticates to PyPI with OIDC trusted publishing and stores no secret. Check
+      where a job really ran by its runner_name, not by a green check. Measurements and
       rollout record: docs/ci-performance.md.
-      StackHull specifics (2026-12-19): every job in the last three runs of each
-      StackHull workflow, including its repo-local release.yml and the shared
-      auto-merge.yml qualify job, ran on a GitHub-hosted runner (runner_name "GitHub
-      Actions ..."). Running its release hosted is a
-      carve-out from the "release/promote/deploy never move" rule above, which
-      was written for the shared release workflows on private repos: StackHull's
-      release authenticates to PyPI with OIDC trusted publishing and stores no secret,
-      and ci-health.yml did not sweep it until 2026-12-21 (it now sweeps StackHull as a
-      public repo, so its hosted privileged jobs count as hosted-public, not off-ARC).
-      Its workflows ask for the bare
-      `ubuntu-latest` label, which does not pin the hosted pool the way
-      `ubuntu-24.04` does, so StackHull should move to the `ubuntu-24.04` convention
-      in its own PR. Since 2026-12-21 StackHull's promote-dev-to-main.yml asks for
-      `["ubuntu-24.04"]`, so its promote job runs GitHub-hosted like its CI and release.
-      StackHull's repo-local workflows still ask for the bare `ubuntu-latest` label;
-      moving them to `ubuntu-24.04` is a convention follow-up in its own PR.
     owner: automationnexus-platform
     review_trigger: >
-      any private repo resolving a hosted runner label; any public-repo hosted job
+      any private repo resolving a hosted runner label; a public repo adding a new use of
+      `ubuntu-latest`, or its pinned version being retired by GitHub; any public-repo hosted job
       other than promote, release or ci-health needing a secret, CI-Bot token,
       GHCR push or Garage access; a public repo enabling
       auto-revert while on hosted labels; hosted usage appearing on the org's
@@ -835,7 +811,7 @@ external_dependencies:
       Builds the container image that both ARC runner pools (one per Proxmox host) run
       their jobs in. Node and the Playwright Chromium build are baked into it, which is
       what removes the per-job setup cost measured in docs/ci-performance.md.
-    consumed_by: [platform, cognitivesystems]
+    consumed_by: [platform, cognitivesystems, apps]
     owning_team: automationnexus-platform
     state: active
     review_trigger: >
