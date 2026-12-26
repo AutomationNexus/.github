@@ -74,6 +74,14 @@ Steps, always in this order:
    too old, a header line is missing, or a row has an unknown, protected or repeated ID or no
    fingerprint. The error names the reason. Go back to step 2; never edit the file until it passes.
 
+   The scan is slow on a large workspace: 39 minutes for 133 worktrees and 140 branches on a busy
+   Windows PC. The age of the scan counts from its start, and `--apply` scans everything again
+   before it checks the age. When the scan of step 2 took longer than about 10 minutes, the normal
+   limit of 30 minutes is too short, so add `--scan-max-age-min 90` to the command of step 7. Two
+   scans and the approval have to fit into that time. The longer limit only allows an older scan:
+   every item is still compared with its approved fingerprint. Do not use it for a scan of an
+   earlier session, or to get past another refusal.
+
 7. **Apply** — `bash platform/.github/scripts/clean-workspace.sh --apply --decisions
    "$TMP/decisions.tsv" --report "$TMP/apply.tsv"`. Exit 4 means the state changed since
    the scan: discard the decisions file and restart at step 2. Exit 5 means an action was
