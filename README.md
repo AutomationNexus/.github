@@ -32,17 +32,24 @@ Every third-party action this repo's workflows and composite actions use is pinn
 hijacked upstream release therefore cannot change what runs in the reusable workflows and
 composite actions consumers call here, even though they run with the CI-Bot token. Local
 (`./...`) references and `automationnexus/.github/...` references are exempt; those are
-versioned by this repo's own `v1` tag. The `templates/` starter bundles are out of scope:
-they are scaffolded into new repos by `scripts/bootstrap-repo.sh`, not run from here.
+versioned by this repo's own `v1` tag. The `templates/` starter bundles follow the same rule,
+and their base images are pinned by digest with the tag kept readable
+(`python:3.11-slim@sha256:...`, the digest of the multi-arch index).
 
 - **Refresh:** `.github/dependabot.yml` runs weekly and opens one grouped
   `chore(deps)` pull request for all `github-actions` updates, rewriting both the SHA and the
   version comment for pins that sit on a tagged release. The one pin on an untagged commit
   (`aquasecurity/trivy-action`, following its master branch) keeps its comment as written, so
   check it by hand when that update lands. It covers `/` (the workflows) and each
-  composite-action directory; add a new composite action's directory there.
+  composite-action directory; add a new composite action's directory there. It also moves the
+  pins of the starter bundles, and each bundle ships its own `.github/dependabot.yml`, so a new
+  repo keeps them fresh by itself. `templates/D-infra-main-only/.github/workflows/build-image.yml.example`
+  is the exception: Dependabot does not read an `.example` file, so its pins are moved by hand
+  here, and by Dependabot once a repo has renamed the file.
 - **Enforcement:** `tests/test_action_pins.py` fails, naming `file:line`, on any third-party
   `uses:` that is not `owner/repo[/path]@<40 hex> # v...`, and checks the Dependabot config.
+  `tests/test_templates.py` does the same for the starter bundles, and fails on an image there
+  without a digest.
 - **Adding an action:** resolve the tag to its commit (`git ls-remote --tags
   https://github.com/<owner>/<repo>`; use the `^{}` line for annotated tags) and write that
   SHA with the release as the comment.

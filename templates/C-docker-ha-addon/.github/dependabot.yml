@@ -1,0 +1,28 @@
+# Weekly updates of the pinned actions and base images. CI-Bot auto-merges any
+# green pull request into `dev`, so a new major version is not proposed: it is taken by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+    groups: { actions-minor-patch: { patterns: ["*"], update-types: ["minor", "patch"] } }
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      # The org's own shared workflows stay at @v1, which moves by itself.
+      - dependency-name: "automationnexus/.github*"
+  - package-ecosystem: docker
+    directory: /
+    target-branch: dev
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+    groups: { docker-minor-patch: { patterns: ["*"], update-types: ["minor", "patch"] } }
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      # A new Python minor is decided by hand, together with python-version in ci.yml. New
+      # builds of the same tag (a new digest) still come.
+      - dependency-name: python
+        update-types: ["version-update:semver-minor"]

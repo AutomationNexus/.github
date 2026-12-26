@@ -9,6 +9,8 @@ updates:
     directories:
       - "/"
       - "/.github/actions/dispatch-project-sync"
+      # The starter bundles: a new repo starts with the pins that stand there.
+      - "/templates/C-docker-ha-addon/.github/workflows"
     schedule:
       interval: weekly
       day: monday
@@ -19,3 +21,23 @@ updates:
       github-actions:
         patterns:
           - "*"
+  # The base images of the starter bundles.
+  - package-ecosystem: docker
+    directories:
+      - "/templates/A-python-docker"
+      - "/templates/C-docker-ha-addon"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      template-images:
+        patterns:
+          - "*"
+    ignore:
+      # The bundles are on one Python minor (python-version in their ci.yml); moving it is a
+      # decision, a new build of the same tag is not.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
