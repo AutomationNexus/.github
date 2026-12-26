@@ -155,7 +155,21 @@ exact IDs in a `scan_id`-stamped, human-approved decisions file, after re-scanni
 comparing per-item fingerprints (state moved → exit 4; refused/failed → exit 5, never
 force-retried); `--verify` asserts the base holds only clones (flat or under a domain folder)
 + `_worktrees/` + `.claude` + `CLAUDE.md`.
-Uncommitted work is never removed — it is reported and kept. `--prune` is the legacy
+Uncommitted work is never removed — it is reported and kept. A worktree that may be in use (a git
+lock file, a `logs/HEAD` entry younger than 24 hours, or a state that cannot be read) is `active`
+and kept; one that holds a link to a folder is `protected` and the link is named (`git worktree remove`
+can empty the folder behind a junction; the script never removes the link itself). Both are looked at
+again right before a removal, activity last. A worktree at another commit than at the scan is kept, and a
+branch is deleted only while it still points at the commit of the scan. An approval cannot remove what the
+scan keeps. An edit hidden by `skip-worktree` or `assume-unchanged` counts as uncommitted work. An item ID
+that occurs twice, in the scan or in the decisions file, is refused (exit 3). The script never runs
+`git worktree prune`: it would erase the git data of a worktree that was moved by hand. So a worktree whose
+folder was deleted by hand stays registered and its branch stays. When the folder is really gone and was not
+just moved, a person clears that entry with `git -C <clone> worktree remove <old path>`; for a moved worktree
+on no branch that would drop the last pointer to its commits. A check that fails never counts as "nothing
+found": the item is kept or refused. `--dry-run` works only with `--apply`. The names of
+ignored secret files (never their contents) are the last field of an `@@ITEM` row, for the approval
+table; `--prune` keeps such a worktree and names them. `--prune` is the legacy
 merged-only path (tip is an ancestor of `origin/dev`/`main`/`master`, or `gh` reports a
 MERGED PR for the branch). `/clean-workspace` (platform-desk command) is the only sanctioned path and
 runs one read-only consult per repo reading that repo's own `CLAUDE.md`/agents before the
