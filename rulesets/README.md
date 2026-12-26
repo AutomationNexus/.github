@@ -22,6 +22,19 @@ that still lists an old context never sees it reported and blocks every PR —
 when a job that is a required check is renamed, update `protect-*.json` and
 every live ruleset in the same window as the `v1` move.
 
+## What the rulesets do not stop
+
+All three files name the CI-Bot App as the only bypass actor, with `bypass_mode: always`, and
+require **no approval** (`required_approving_review_count: 0`). They stop a direct push, a
+force-push, a branch deletion and a merge with red checks by everyone else. They do not make sure
+that a human looked at a change: whoever has write access can merge their own PR once the checks
+are green, and by these files the CI-Bot may bypass every rule.
+
+For `dev` and `main` this is what lets auto-merge and promote work. For `master` in this repo no
+workflow needs it: there "a human merges" is a working rule, not a technical lock. Whether the
+bot stays on the bypass list of `protect-master.json`, and whether an approval becomes required
+there, is open for the owner to decide.
+
 ## `.github` itself (`protect-master.json`)
 
 `.github`'s own trunk is `master` (no dev/main split — see the repo's `CLAUDE.md`). Apply:
