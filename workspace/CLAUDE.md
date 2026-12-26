@@ -122,10 +122,12 @@ gate and the adoption per repo. Read it before frontend work. What always holds:
 
 `promote-dev-to-main.yml` computes the next `X.Y.Z` from its input `bump-type` (`patch` by
 default, `minor`, `major`) and writes it on the promote branch. **Never hand-edit a version in
-`pyproject.toml` or `VERSION`** — both are fully automated.
+`pyproject.toml` or `VERSION`** — both are fully automated, except in StackHull.
 
-- In `pyproject.toml`: MediaRefinery, Uploadarr, Memberarr, StackHull. A StackHull release also
-  needs a human-pushed `vX.Y.Z` tag on `main`; the promote does not cut it.
+- In `pyproject.toml`: MediaRefinery, Uploadarr, Memberarr.
+- **StackHull**: a pull request prepares the version on `dev`, the promote runs with
+  `bump-type: none`, then a human pushes the `vX.Y.Z` tag on `main`. Never `patch`, `minor` or
+  `major` there: they count from the last tag and would overwrite a prepared minor or major version.
 - In a bare `VERSION` file: HomeAssistant, MikroTik_Systems, Proxmox_Systems.
 
 The version math, the two version sources and why a promote goes through a throwaway

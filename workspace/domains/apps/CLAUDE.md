@@ -23,9 +23,9 @@ this table is a convenience copy). Owning team `automationnexus-apps`.
 | `Memberarr` | private | ARC pools | `dev`/`main` | Ships as a StackHull pack; design-system adopter (registered palette override) |
 | `MediaRefinery` | **public** | GitHub-hosted `ubuntu-24.04` | `dev`/`main` | Not a pack; registered design-system exception (`mediarefinery-tailwind`) |
 
-All four repos are pyproject-scoped (auto-versioned) with a React frontend. `StackHull` is
-public and on the same `dev`/`main` flow (since 2026-12-21; it releases through a human-pushed
-tag, see below), and was the `stackhull` domain until that domain merged into `apps`
+All four repos keep their version in `pyproject.toml` and have a React frontend; the promote bumps
+it in all but `StackHull`. `StackHull` is public and on the same `dev`/`main` flow (since
+2026-12-21; it prepares its version on `dev` and releases through a human-pushed tag, see below), and was the `stackhull` domain until that domain merged into `apps`
 (2026-12-20). `StackHull` was renamed from CognitiveSystems; "CognitiveSystems" now means only
 the infrastructure brand and the `cognitivesystems` domain, never the product.
 
@@ -100,7 +100,8 @@ before any push, PR operation, dispatch or merge:
 
 - Feature branch → PR → `dev` → CI green → `auto-merge.yml` (CI-Bot, not GitHub's native
   auto-merge) → `dev` → human-dispatched `promote-dev-to-main.yml` (`bump-type`) → PR → `main` →
-  `release.yml`. **Never push `dev` or `main`.** Never hand-edit a version in `pyproject.toml`.
+  `release.yml`. **Never push `dev` or `main`.** Never hand-edit a version in `pyproject.toml`
+  (StackHull prepares it by pull request, see below).
 - Every app calls the org's shared workflows `@v1` (CI, auto-merge, promote, release, docs,
   Semgrep); StackHull only auto-merge and promote (exception `stackhull-own-ci`). The wrappers stay thin; a new CI need is a generic input in `.github`, requested through
   the platform desk.
@@ -116,9 +117,11 @@ before any push, PR operation, dispatch or merge:
 - StackHull is on the same `dev`/`main` flow as the other repos (since 2026-12-21): feature branch →
   PR → `dev`, squash-merged by the shared `auto-merge.yml@v1` when checks pass (a PR that changes
   anything under `.github/` is merged by hand). Never push `dev` or `main` directly. `dev` reaches
-  `main` only through `promote-dev-to-main.yml` (`strip-dev-only-paths: true`, pyproject-scoped
-  `bump-type`).
-- A release is the promote plus a **human-pushed `vX.Y.Z` tag** on `main`, which triggers the
+  `main` only through `promote-dev-to-main.yml` (`strip-dev-only-paths: true`).
+- A pull request prepares the release on `dev` (version in `pyproject.toml`, release notes,
+  changelog), then the promote runs with **`bump-type: none`**. Never `patch`, `minor` or `major`:
+  they count from the last tag and would overwrite a prepared minor or major version.
+- A release is that promote plus a **human-pushed `vX.Y.Z` tag** on `main`, which triggers the
   repo's own `release.yml` (it refuses a tag whose commit is not on `main`, checks the tag against
   the package version, and publishes to PyPI by OIDC trusted publishing; no secret is stored).
   Unlike the other app repos the promote run does not cut the tag for StackHull.

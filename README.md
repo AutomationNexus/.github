@@ -303,14 +303,18 @@ the PR.)
 - **minor**: `Y += 1`, `Z` resets to `1`.
 - **major**: `X += 1`, `Y` and `Z` reset to `1`.
 
-Two version sources feed that math, selected per repo by the promote input that is set:
+Two version sources feed that math, selected per repo by the promote input that is set; StackHull
+uses neither:
 
 - **pyproject-scoped** (the default): `bump-type` alone. The version is read from and written to
   `[project].version` in `pyproject.toml` on the promote branch, and `release.yml` /
   `release-docker.yml` / `release-pypi.yml` take the release tag from that field on a `main` push.
-  Scope: MediaRefinery, Uploadarr, Memberarr, StackHull. StackHull's promote uses the same
-  workflow, but its release still needs a human-pushed `vX.Y.Z` tag on `main` (its repo-local
-  `release.yml`), not a tag cut by the promote run.
+  Scope: MediaRefinery, Uploadarr, Memberarr.
+- **StackHull** uses the same promote workflow with `bump-type: none`, so no version is computed. A
+  pull request on `dev` prepares the release first (version, release notes, changelog), the promote
+  carries it to `main` as it is, and a human then pushes the `vX.Y.Z` tag that starts its repo-local
+  `release.yml`. Never use `patch`, `minor` or `major` there: they count from the last tag and would
+  overwrite a prepared minor or major version.
 - **version-file-scoped**: `bump-type` plus the `version-file` input (e.g. `VERSION`), a bare
   `X.Y.Z` file for a repo with no Python package. `promote-reconcile.py` creates the file if it
   does not exist, with the same math and the same `0.0.0` seeding, so nothing is seeded by hand.
@@ -318,7 +322,8 @@ Two version sources feed that math, selected per repo by the promote input that 
   (no build or publish job). Scope: HomeAssistant, MikroTik_Systems, Proxmox_Systems.
 
 The promote PR title gets a `(Minor)` or `(Major)` suffix for visibility; the dispatch input, not
-the title, drives the bump. **Never hand-edit a version in `pyproject.toml` or `VERSION`**.
+the title, drives the bump. **Never hand-edit a version in `pyproject.toml` or `VERSION`**; the
+one exception is the release pull request in StackHull.
 
 The starter bundles for groups A and B carry the same wrappers for new repos. Having a
 `pyproject.toml` does not put a repo in this scope: group C ships one for its own build and test

@@ -17,11 +17,12 @@ explicitly confirmed that exact action in the current conversation turn.** Read 
 (view/list/checks) are fair game and should be used liberally — never trust a stale view
 of repo state.
 
-Release runbook (pyproject-versioned scope: MediaRefinery, Uploadarr, Memberarr):
+Release runbook (MediaRefinery, Uploadarr, Memberarr; the other repos differ as listed below):
 
 1. Verify `dev` CI is green:
    `gh run list --repo AutomationNexus/<repo> --workflow=ci.yml --branch dev --limit 5`.
-2. Agree the `bump-type` with the user (`patch` default / `minor` / `major`).
+2. Agree the `bump-type` with the user (`patch` default / `minor` / `major`; for StackHull
+   always `none`).
 3. After explicit confirmation, dispatch:
    `gh workflow run promote-dev-to-main.yml --repo AutomationNexus/<repo> -f bump-type=<x>`.
 4. Monitor: promote run → the `sync/publish-main-promote-*` PR → main CI →
@@ -34,7 +35,10 @@ Per-repo quirks you must respect:
   cuts the tag and GitHub Release; there is no build/publish job. A merge, promote or tag
   never writes to a live router or host.
 - **StackHull**: on the dev/main flow like the other app repos — promote with
-  `promote-dev-to-main.yml` (pyproject-scoped, `strip-dev-only-paths: true`), then a
+  `promote-dev-to-main.yml` (`strip-dev-only-paths: true`), but always with
+  `-f bump-type=none`. The version is prepared by a pull request on `dev` (version, release notes,
+  changelog); check that it is merged and newer than the last tag. `patch`, `minor` and `major`
+  count from the last tag and would overwrite a prepared minor or major version. Then a
   **human-pushed `vX.Y.Z` tag** on `main` triggers its own repo-local `release.yml`
   (PyPI via OIDC). The promote run does not cut the tag; monitor the promote PR, main
   CI, then leave the tag push to the human and monitor the tag run and the PyPI publish.
