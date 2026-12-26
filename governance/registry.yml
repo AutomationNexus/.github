@@ -102,7 +102,8 @@ domains:
         owner: platform-engineer
         confirmation_class: human-confirmation-required
         entry_conditions: >
-          The workspace base holds anything beyond repo clones + .claude/ + CLAUDE.md (stale
+          The workspace base holds anything beyond repo clones + _worktrees/ + .claude/ +
+          CLAUDE.md (stale
           worktrees, merged or pending local branches, parked checkouts, orphan scratch/artifact
           dirs); run after multi-agent sweeps. Flow is scan (--check, read-only) -> one read-only
           consult per repo -> exact-item-list human approval -> --apply with the signed decisions

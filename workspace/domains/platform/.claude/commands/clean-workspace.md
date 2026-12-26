@@ -1,5 +1,5 @@
 ---
-description: Reclaim the workspace base (clones + .claude + CLAUDE.md) through scan, per-repo consult, exact-list confirmation, apply, and verify.
+description: Reclaim the workspace base (clones + _worktrees + .claude + CLAUDE.md) through scan, per-repo consult, exact-list confirmation, apply, and verify.
 argument-hint: "[--check]"
 ---
 

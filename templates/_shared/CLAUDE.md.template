@@ -105,16 +105,21 @@ target, and material options in the current turn — see the org root's `CLAUDE.
 
 - Do repo work on a feature branch inside the repo clone; never push to `dev`/`main`/`master`.
 - Pending work must live in a **pushed branch**. A local worktree or scratch directory is
-  disposable once its branch is pushed — don't leave stale worktrees, artifact directories,
+  disposable only once its branch is merged — don't leave stale worktrees, artifact directories,
   or orphan files in the workspace base.
-- The session that made a worktree removes it once its pull request is merged, with
-  `git worktree remove`, never with `--force`. If git refuses, it stays and is reported.
+- Once its pull request is merged, remove the worktree you made in this session with
+  `git worktree remove`, never with `--force`. Git deletes ignored files without a word, so look
+  first: `git status --short --ignored`, and `find . -mindepth 2 -name .git` for nested
+  repositories or worktrees. Ignored things you built yourself (`node_modules`, `.venv`, caches)
+  may go. If there is anything else you did not create in this session, or git refuses, keep the
+  worktree and report it.
 - Never run ad-hoc cleanup of another session's state (`git worktree remove`, `git clean`,
   `rm -rf`, force checkout). All other cleanup happens only through the platform desk's
   `/clean-workspace`: scan → per-repo read-only consult → exact-list human confirmation →
   apply → verify.
 - Uncommitted work is never cleaned; report it in the result envelope and it is kept.
-- The workspace base's target state is only repo clones + `.claude/` + `CLAUDE.md`.
+- The workspace base's target state is only repo clones (in domain folders) + `_worktrees/` +
+  `.claude/` + `CLAUDE.md`.
 
 ## Shared CI — do not inline
 

@@ -147,9 +147,12 @@ the same time as you. **Never trust a stale view of a repo's state.**
   you need to work off `dev`/`main` while another branch has dirty state, use
   `git worktree add ../<repo>-<purpose> -b <branch> origin/dev` instead of
   checking out over it.
-- When your pull request is merged, remove the worktree you made in this session
-  with `git worktree remove`, never with `--force`. If git refuses, leave it and
-  report it.
+- Once its pull request is merged, remove the worktree you made in this session with
+  `git worktree remove`, never with `--force`. Git deletes ignored files without a word, so look
+  first: `git status --short --ignored`, and `find . -mindepth 2 -name .git` for nested
+  repositories or worktrees. Ignored things you built yourself (`node_modules`, `.venv`, caches)
+  may go. If there is anything else you did not create in this session, or git refuses, keep the
+  worktree and report it.
 - A local checkout sitting on an old feature branch usually just means that
   branch's PR already merged — fetch and re-branch off the fresh
   `origin/dev`/`origin/main`, don't assume you need to reuse or clean it up

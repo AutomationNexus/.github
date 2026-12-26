@@ -146,7 +146,7 @@ holding ignored secrets (`.env`, keys) to `--apply`; a decisions file whose `sca
 (a domain desk) renders to `<root>/<d>/` only when that folder already exists.
 
 `scripts/clean-workspace.sh` reclaims the workspace root to its target end state — **repo
-clones + `.claude/` + `CLAUDE.md`**, with pending work surviving as pushed branches inside
+clones (in domain folders) + `_worktrees/` + `.claude/` + `CLAUDE.md`**, with pending work surviving as pushed branches inside
 the clones. It works in stages so it never guesses intent: `--check`/`--scan` (default,
 read-only) inventories clones, registered worktrees, parked checkouts, stray worktree
 dirs, and orphan scratch/artifact directories and classifies each (merged / active /
@@ -158,7 +158,8 @@ force-retried); `--verify` asserts the base holds only clones (flat or under a d
 Uncommitted work is never removed — it is reported and kept. `--prune` is the legacy
 merged-only path (tip is an ancestor of `origin/dev`/`main`/`master`, or `gh` reports a
 MERGED PR for the branch). Apart from a session removing the worktree it made itself once its pull
-request is merged (`git worktree remove`, never `--force`), `/clean-workspace` (platform-desk command)
+request is merged (`git worktree remove`, never `--force`, and only after a look at ignored files and
+nested repositories, see `workspace/CLAUDE.md`), `/clean-workspace` (platform-desk command)
 is the only sanctioned path and runs one read-only consult per repo reading that repo's own `CLAUDE.md`/agents before the
 human approves the exact removal list. Everything is local-only — it never pushes and
 never touches a protected trunk.
