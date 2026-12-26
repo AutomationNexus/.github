@@ -31,6 +31,11 @@ Groups A, B, C and E ship `auto-revert: true` in `ci.yml` and rely on the CI gua
 rulesets (`protect-dev`/`protect-main`) with the CI-Bot App as bypass actor — see
 `../rulesets/`.
 
+## Which bundles raise a version
+Groups A, B, C and E pass `bump-type` to the promote: A, B and C raise the version in
+`pyproject.toml`, E in `VERSION`. In group C a promote that an add-on change starts by itself
+passes `none`, so it makes no release. Group D has no promote.
+
 ## Runners: private repos on ARC, public repos on GitHub-hosted
 The org rule is visibility-based (governance exception `public-repo-ci-github-hosted` in
 `governance/registry.yml`):
