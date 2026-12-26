@@ -608,9 +608,12 @@ repositories:
       (x/y, waypoints, colours, editor-only notes/areas) is preserved across syncs by
       stable id. Single trunk main (main-only): no dev branch, no promote/release, and
       no pyproject.toml on purpose -- the diagram is derived and nothing is released
-      from it. Scheduled sync-diagram.yml (every 30 min + twin-updated dispatch +
-      workflow_dispatch) opens a PR only when the diagram changed; auto-merge lands
-      it once ci.yml and semgrep.yml are green. Requires its own CI_BOT_APP_ID /
+      from it. Scheduled sync-diagram.yml opens a PR only when the diagram changed;
+      auto-merge lands it once ci.yml and semgrep.yml are green. Its timer is set to 30
+      minutes, but GitHub starts it far less often (every 4 to 8 hours in December 2026),
+      and no twin sends the twin-updated dispatch it also listens for. After a twin
+      promote, start it by hand: gh workflow run sync-diagram.yml --repo
+      AutomationNexus/Topology. Requires its own CI_BOT_APP_ID /
       CI_BOT_APP_PRIVATE_KEY repo secrets (owner-set). Private Free-plan repo, so no
       rulesets: CI guards only.
 

@@ -360,8 +360,9 @@ re-organisation:
 - **Workspace refresh.** `workspace/` changed, so `scripts/sync-workspace.sh`
   must refresh the workspace-root copy (human-confirmed); the validator reports the
   drift until then.
-- **Memberarr CODEOWNERS** still names `automationnexus-platform`; it should name
-  `automationnexus-apps` like the other apps (Memberarr PR).
+- **Memberarr CODEOWNERS**: done. It names `automationnexus-apps` for the repo and
+  `automationnexus-security` for `.github/workflows/`, on `dev` and `main` (checked
+  2026-12-26).
 - **StackHull**: classic branch protection on `dev` and `main` (public repo, no
   ruleset), and no CODEOWNERS file yet. Still to do: every workflow asks for a pinned
   hosted runner version instead of `ubuntu-latest` (exception
