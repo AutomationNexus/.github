@@ -67,8 +67,6 @@ Steps, always in this order:
    a `git status` summary, and the human's options (normal PR, stash, explicit abandon).
    This command never stashes, resets, cleans, or discards.
 
-The legacy `--prune` (merged-only) path still works; it is also human-confirmed.
-
 Why this exists: the harness auto-removes an isolation worktree only when it is unchanged,
 so any worktree that did real work leaks after its PR merges; sibling worktrees, artifact
 and session-scratch directories, and dead worktree remnants accumulate the same way, and a
@@ -78,3 +76,5 @@ sweeps. Each repo's own `CLAUDE.md`/agents decide what in that repo is stale (on
 per repo), and only an exact human-approved list is ever removed. `/org-status` surfaces
 the same leftovers read-only; apart from a session removing the worktree it made itself,
 `/clean-workspace` is the only path that removes them.
+
+The legacy `--prune` (merged-only) path still works; it is also human-confirmed.
