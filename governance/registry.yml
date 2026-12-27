@@ -656,14 +656,14 @@ exceptions:
       reviewed tradeoff: a separate narrower App per consumer repo was judged not
       worth the operational overhead for a best-effort latency optimization.
 
-      The protect-master ruleset does not stop such a token
-      (rulesets/protect-master.json): the CI-Bot App is on its bypass list with mode
-      always, and the ruleset requires a PR and two green checks but no approval. So a
-      leaked CI-Bot token could open and merge its own PR into master. "A human merges
-      .github" is a working rule, not a technical lock. What this exception relies on is
-      that rule, careful handling of the CI-Bot credentials in every repo that holds
-      them, and the review_trigger below. Whether the bot stays on the bypass list and
-      whether an approval becomes required is open; the owner has not decided it yet.
+      The protect-master ruleset stops such a token only in part
+      (rulesets/protect-master.json): nobody is on its bypass list, so a direct push
+      to master is refused, but it asks for a PR and green checks, not for an approval.
+      So a leaked CI-Bot token could open its own PR into master and merge it once the
+      checks are green. "A human merges .github" is a working rule, not a technical
+      lock. What this exception relies on is that rule, careful handling of the CI-Bot
+      credentials in every repo that holds them, and the review_trigger below. Whether
+      an approval becomes required is open; the owner has not decided it yet.
     owner: automationnexus-platform
     review_trigger: >
       a consumer repo's dispatch payload gains fields beyond

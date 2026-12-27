@@ -251,19 +251,19 @@ a different thing entirely, and is intentionally kept **off and unmanaged** org-
 
 ### This repo's own `master` merges
 
-The `protect-master` ruleset (`rulesets/protect-master.json`) covers `master`. What it enforces:
+The `protect-master` ruleset covers `master`. What its file, `rulesets/protect-master.json`,
+enforces:
 
-- A change needs a PR and two green checks (`ci / quick-checks`, `semgrep / Semgrep`). Deleting
-  the branch and force-pushing are blocked.
+- A change needs a PR and the green checks that the file names. Deleting the branch and
+  force-pushing are blocked.
 - **No approval is required** (`required_approving_review_count: 0`) — a solo-owner org can't
   self-approve on GitHub.
-- **The CI-Bot App may bypass the whole ruleset** (`bypass_mode: always`). No other app, team or
-  person is on the bypass list.
+- **Nobody may bypass it**: the bypass list is empty, and the CI-Bot App has to keep these rules
+  like everyone else.
 
-So "a human merges" below is a **working rule, not a technical lock**: nothing in the ruleset
-stops the CI-Bot, or anyone who holds its token or another token with write access, from merging
-their own PR. Whether the bot stays on the bypass list, and whether an approval becomes required,
-is open for the owner to decide.
+So "a human merges" below is a **working rule, not a technical lock**: the CI-Bot, or anyone who
+holds its token or another token with write access, can still merge their own PR once the checks
+are green. Whether an approval becomes required is open for the owner to decide.
 
 The working rule for people, agents and workflows in `.github`:
 

@@ -2,9 +2,7 @@
   "name": "protect-master",
   "target": "branch",
   "enforcement": "active",
-  "bypass_actors": [
-    { "actor_id": 4168350, "actor_type": "Integration", "bypass_mode": "always" }
-  ],
+  "bypass_actors": [],
   "conditions": { "ref_name": { "include": ["refs/heads/master"], "exclude": [] } },
   "rules": [
     { "type": "deletion" },
