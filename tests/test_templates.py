@@ -142,6 +142,15 @@ class BundleSettings(unittest.TestCase):
             job["with"]["bump-type"], "${{ github.event_name == 'push' && 'none' || inputs.bump-type }}"
         )
 
+    def test_a_promote_gives_exactly_the_rights_the_shared_one_asks_for(self) -> None:
+        # With less it does not even start; more is a right that nothing uses.
+        asked = load_yaml(SHARED_WORKFLOWS / "promote-dev-to-main.yml")["permissions"]
+        promotes = sorted(TEMPLATES.glob("*/.github/workflows/promote-dev-to-main.yml"))
+        self.assertTrue(promotes)
+        for path in promotes:
+            with self.subTest(bundle=path.parents[2].name):
+                self.assertEqual(load_yaml(path)["permissions"], asked)
+
     def test_the_config_bundle_releases_from_its_version_file(self) -> None:
         promote = self.workflow("E-ha-config", "promote-dev-to-main.yml")["jobs"]["promote"]["with"]
         release = self.workflow("E-ha-config", "release.yml")

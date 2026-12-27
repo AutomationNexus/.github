@@ -20,10 +20,10 @@ on:
     paths:
       - "REPLACE_ME_ADDON_DIR/**"
 
+# Reading is enough: the promote writes with the CI-Bot token.
 permissions:
-  actions: write
-  contents: write
-  pull-requests: write
+  actions: read
+  contents: read
 
 concurrency:
   group: promote-dev-to-main

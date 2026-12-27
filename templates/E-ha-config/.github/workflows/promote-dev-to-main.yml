@@ -7,10 +7,10 @@ on:
         options: [patch, minor, major]
         default: patch
 
+# Reading is enough: the promote writes with the CI-Bot token.
 permissions:
-  actions: write
-  contents: write
-  pull-requests: write
+  actions: read
+  contents: read
 
 concurrency:
   group: promote-dev-to-main
