@@ -28,8 +28,9 @@ repo clones in the workspace, in priority order:
    never reach `main`.
 4. **Rulesets / branch protection**: MediaRefinery carries the rulesets
    `protect-dev`/`protect-main` with the CI-Bot App as the only bypass actor, `.github`
-   carries `protect-master`, and StackHull uses classic branch protection on `dev` and
-   `main` instead of rulesets; private repos rely on CI guards. Re-check live. The ARC runner image is
+   carries `protect-master` with no bypass actor, and StackHull uses classic branch
+   protection on `dev` and `main` instead of rulesets; private repos rely on CI guards.
+   Compare the live rules with the files in `rulesets/`. The ARC runner image is
    an external dependency
    (`external_dependencies:` in `governance/registry.yml`) — review how the runner pools
    reference it and that its source repo stays public.

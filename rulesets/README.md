@@ -24,16 +24,19 @@ every live ruleset in the same window as the `v1` move.
 
 ## What the rulesets do not stop
 
-All three files name the CI-Bot App as the only bypass actor, with `bypass_mode: always`, and
-require **no approval** (`required_approving_review_count: 0`). They stop a direct push, a
-force-push, a branch deletion and a merge with red checks by everyone else. They do not make sure
-that a human looked at a change: whoever has write access can merge their own PR once the checks
-are green, and by these files the CI-Bot may bypass every rule.
+`protect-dev.json` and `protect-main.json` name the CI-Bot App as the only bypass actor, with
+`bypass_mode: always`: this is what lets auto-merge and promote work. `protect-master.json` names
+nobody, because no workflow needs a bypass in this repo. All three require **no approval**
+(`required_approving_review_count: 0`). They stop a direct push, a force-push, a branch deletion
+and a merge with red checks by everyone who is not on the bypass list. They do not make sure that
+a human looked at a change: whoever has write access can merge their own PR once the checks are
+green, and on `dev` and `main` the CI-Bot may bypass every rule.
 
-For `dev` and `main` this is what lets auto-merge and promote work. For `master` in this repo no
-workflow needs it: there "a human merges" is a working rule, not a technical lock. Whether the
-bot stays on the bypass list of `protect-master.json`, and whether an approval becomes required
-there, is open for the owner to decide.
+So "a human merges" stays a working rule for `master` too, not a technical lock. Whether an
+approval becomes required there is open for the owner to decide.
+
+GitHub keeps its own copy of a ruleset and does not read these files. After a change here, change
+the live ruleset too, and read the live one before you rely on it.
 
 ## `.github` itself (`protect-master.json`)
 
