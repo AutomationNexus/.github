@@ -16,6 +16,7 @@ name: Auto-merge
 #   - all gate runs green        → merge
 #   - any gate run failed        → fail (visible red check)
 #   - any gate run still pending → exit 0; a later completion event re-invokes
+#   - a gate run was cancelled   → exit 0 without a merge; a new run re-invokes
 #   - stale event (SHA moved)    → exit 0; a newer event re-invokes
 # Callers MUST therefore re-invoke on completion of every gate workflow — see
 # the consumer wrapper shape in README.md ("Auto-merge mechanism (org-wide)"):
@@ -231,20 +232,31 @@ jobs:
             --field per_page=100 \
             --jq '[.workflow_runs[]]')
 
+          # A cancelled run that a newer run of the same workflow replaced says nothing.
           gate_json=$(jq --argjson paths "${GATE_PATHS}" \
-            '[.[] | select(.path as $p | $paths | index($p))]' <<<"${runs_json}")
+            '[.[] | select(.path as $p | $paths | index($p))]
+             | . as $all
+             | [.[] | . as $run | select($run.conclusion != "cancelled" or
+                 ([$all[] | select(.path == $run.path and .run_number > $run.run_number)] | length) == 0)]' \
+            <<<"${runs_json}")
 
           ci_count=$(jq '[.[] | select(.path == ".github/workflows/ci.yml")] | length' <<<"${runs_json}")
           total=$(jq 'length' <<<"${gate_json}")
           pending=$(jq '[.[] | select(.status != "completed")] | length' <<<"${gate_json}")
-          failing=$(jq '[.[] | select(.status == "completed" and (.conclusion | IN("success", "skipped", "neutral") | not))] | length' <<<"${gate_json}")
+          cancelled=$(jq '[.[] | select(.conclusion == "cancelled")] | length' <<<"${gate_json}")
+          failing=$(jq '[.[] | select(.status == "completed" and (.conclusion | IN("success", "skipped", "neutral", "cancelled") | not))] | length' <<<"${gate_json}")
 
-          echo "PR #${PR} @ ${PR_SHA}: gate_runs=${total} gate_pending=${pending} gate_failing=${failing} ci_runs=${ci_count}"
+          echo "PR #${PR} @ ${PR_SHA}: gate_runs=${total} gate_pending=${pending} gate_cancelled=${cancelled} gate_failing=${failing} ci_runs=${ci_count}"
           jq -r '.[] | "- \(.name) [\(.path)] status=\(.status) conclusion=\(.conclusion // "")"' <<<"${gate_json}"
 
           if [ "${failing}" -gt 0 ]; then
             echo "::error::One or more gate checks failed for PR #${PR} (${PR_SHA})."
             exit 1
+          fi
+
+          if [ "${cancelled}" -gt 0 ]; then
+            echo "::notice::A gate check of PR #${PR} was cancelled; not merging. Run it again to continue."
+            exit 0
           fi
 
           if [ "${ci_count}" -eq 0 ] || [ "${pending}" -gt 0 ]; then

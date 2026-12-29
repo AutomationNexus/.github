@@ -236,7 +236,14 @@ class ResolveScriptEvents(ResolveHarness, unittest.TestCase):
 class ResolveScriptMainPush(ResolveHarness, unittest.TestCase):
     """Main push: the tag comes from pyproject.toml / VERSION and is created and pushed."""
 
-    def main_push(self, name: str, version: str, existing_tag: str | None = None) -> tuple[tuple[int, dict, str], str]:
+    def main_push(
+        self,
+        name: str,
+        version: str,
+        existing_tag: str | None = None,
+        later_push: tuple[str, str] | None = None,
+    ) -> tuple[tuple[int, dict, str], str]:
+        """`later_push` = subjects of a merge commit after the tag and of the commit it merged."""
         base = Path(tempfile.mkdtemp(dir=self.tmp))
         origin, work = base / "origin.git", base / "work"
         git("init", "-q", "--bare", str(origin), cwd=base, env=self.env)
@@ -250,7 +257,20 @@ class ResolveScriptMainPush(ResolveHarness, unittest.TestCase):
         if existing_tag:
             git("tag", "-a", existing_tag, "-m", "old", cwd=work, env=self.env)
             git("push", "-q", "origin", existing_tag, cwd=work, env=self.env)
-        result = self.resolve(name, work, EVENT_NAME="push", TRIGGER_REF="refs/heads/main", REF_NAME="main")
+        if later_push:
+            merge, merged = later_push
+            git("checkout", "-q", "-b", "side", cwd=work, env=self.env)
+            git("commit", "-q", "--allow-empty", "-m", merged, cwd=work, env=self.env)
+            git("checkout", "-q", "main", cwd=work, env=self.env)
+            git("merge", "-q", "--no-ff", "-m", merge, "side", cwd=work, env=self.env)
+        result = self.resolve(
+            name,
+            work,
+            EVENT_NAME="push",
+            TRIGGER_REF="refs/heads/main",
+            REF_NAME="main",
+            GITHUB_SHA=git("rev-parse", "HEAD", cwd=work, env=self.env).strip(),
+        )
         return result, git("ls-remote", "--tags", str(origin), cwd=work, env=self.env)
 
     def test_new_version_is_tagged_and_pushed(self) -> None:
@@ -260,12 +280,35 @@ class ResolveScriptMainPush(ResolveHarness, unittest.TestCase):
                 self.assert_resolves(result, "main_push")
                 self.assertIn(f"refs/tags/{GOOD}", remote_tags)
 
-    def test_existing_tag(self) -> None:
-        # pypi and tag report noop (nothing to release); docker rebuilds the existing tag.
+    def test_tag_of_this_commit_completes_the_release(self) -> None:
         for name in RELEASE_WORKFLOWS:
             with self.subTest(workflow=name):
                 result, _ = self.main_push(name, "1.2.3", existing_tag=GOOD)
-                self.assert_resolves(result, "main_push" if name == "release-docker.yml" else "noop")
+                self.assert_resolves(result, "main_push")
+
+    def test_version_of_another_commit_fails(self) -> None:
+        promote = "Merge pull request #9 from o/sync/publish-main-promote-7-1-1"
+        for name in RELEASE_WORKFLOWS:
+            for later_push in (
+                (promote, "chore(promote): reconcile dev onto main, bump version to 1.2.3"),
+                ("Merge pull request #9 from o/hotfix", "fix: something"),
+            ):
+                with self.subTest(workflow=name, later_push=later_push):
+                    result, _ = self.main_push(name, "1.2.3", existing_tag=GOOD, later_push=later_push)
+                    self.assert_rejected(result)
+                    self.assertIn("::error title=Version used twice::v1.2.3", result[2])
+
+    def test_promote_without_a_bump_only_warns(self) -> None:
+        # pypi and tag report noop (nothing to release); docker builds the existing tag.
+        for name in RELEASE_WORKFLOWS:
+            for later_push in (
+                ("Merge pull request #9 from o/sync/publish-main-promote-7-1-1", "chore(promote): reconcile dev onto main"),
+                ("Merge pull request #9 from o/dev", "feat: something"),
+            ):
+                with self.subTest(workflow=name, later_push=later_push):
+                    result, _ = self.main_push(name, "1.2.3", existing_tag=GOOD, later_push=later_push)
+                    self.assert_resolves(result, "main_push" if name == "release-docker.yml" else "noop")
+                    self.assertIn("::warning title=No new version::v1.2.3", result[2])
 
     def test_unsafe_version_fails_before_anything_is_pushed(self) -> None:
         for name in RELEASE_WORKFLOWS:

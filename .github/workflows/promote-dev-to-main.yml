@@ -29,7 +29,8 @@ on:
       bump-type:
         description: >-
           Version bump to apply to pyproject.toml's [project].version before merging, based on
-          the latest vX.Y.Z tag reachable on main: 'patch' (default) increments Z, wrapping
+          the higher of the latest vX.Y.Z tag reachable on main and the version in main's
+          file: 'patch' (default) increments Z, wrapping
           1-99 into a Y bump when it would exceed 99; 'minor' increments Y and resets Z to 1;
           'major' increments X and resets Y and Z to 1; 'none' skips version bumping entirely
           (e.g. for an add-on-only auto-promote that must not touch the app version). Requires
@@ -48,32 +49,43 @@ on:
         required: false
         default: ""
         type: string
+      dev-ci-wait-minutes:
+        description: >-
+          How long to wait for the running CI of dev before the promote starts. Raise it for
+          a repo whose dev CI takes longer; more than 60 does not fit into the job's time limit.
+        required: false
+        default: 5
+        type: number
     secrets:
       ci-bot-app-id:
         required: true
       ci-bot-app-private-key:
         required: true
 
+# GITHUB_TOKEN only reads the runs of dev's CI; the CI-Bot token below does all the rest.
 permissions:
-  actions: write
-  contents: write
-  pull-requests: write
+  actions: read
+  contents: read
 
 jobs:
   promote:
     name: Promote dev to main
     runs-on: ${{ fromJSON(inputs.runner-labels) }}
-    # Must exceed the promotion-PR CI wait below (120 attempts x 30s = 60 min)
-    # plus setup/merge overhead, or the job is killed before the loop can report
-    # its own timeout. At 30 this cap was half a single wait cycle, so the
+    # Must exceed the wait for dev's CI (dev-ci-wait-minutes, up to 60 min) and the
+    # promotion-PR CI wait below (until the token is 55 min old) plus setup/merge
+    # overhead, or the job is killed before the loop can report its own timeout.
+    # Expressions cannot add numbers, so this is a fixed number. At 30 this cap was
+    # half a single wait cycle, so the
     # "Timed out waiting for promotion PR CI" error was unreachable: a slow CI
     # run silently cancelled the job and stranded a green promotion PR that
     # nothing else merges (auto-merge.yml deliberately skips sync/publish-main-*
     # heads). Keep this above the loop budget if either number changes.
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - name: Require green dev CI
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          DEV_CI_WAIT_MINUTES: ${{ inputs.dev-ci-wait-minutes }}
         with:
           script: |
             const { owner, repo } = context.repo;
@@ -91,14 +103,15 @@ jobs:
             // run "on branch dev", and a pull_request-triggered run can be newer than the
             // real push-triggered dev CI run -- without this filter that stale/unrelated
             // run outranks the actual dev CI result and can wrongly fail this gate.
+            const tries = Math.max(1, Math.round(Number(process.env.DEV_CI_WAIT_MINUTES) * 4) || 0);
             let run;
-            for (let attempt = 1; attempt <= 20; attempt++) {
+            for (let attempt = 1; attempt <= tries; attempt++) {
               const { data } = await github.rest.actions.listWorkflowRuns({
                 owner, repo, workflow_id: ci.id, branch: "dev", event: "push", per_page: 1,
               });
               run = data.workflow_runs[0];
               if (run && run.status === "completed") break;
-              core.info(`Attempt ${attempt}/20: latest dev CI run is ${run ? run.status : "not found yet"}, waiting...`);
+              core.info(`Attempt ${attempt}/${tries}: latest dev CI run is ${run ? run.status : "not found yet"}, waiting...`);
               await new Promise((r) => setTimeout(r, 15000));
             }
             if (!run || run.conclusion !== "success") {
@@ -115,10 +128,21 @@ jobs:
           private-key: ${{ secrets.ci-bot-app-private-key }}
           owner: ${{ github.repository_owner }}
           # Narrowed to just this repo (companion hardening, same as
-          # auto-merge.yml). No permission-* input is added, so the default
-          # "all permissions the App has for this repo" behavior is
-          # unchanged -- this only narrows which repo the token reaches.
+          # auto-merge.yml), and to the rights the promote uses.
           repositories: ${{ github.event.repository.name }}
+          # The wait for the promotion PR's CI reads the workflow runs.
+          permission-actions: read
+          # Push, merge and delete the promote branch.
+          permission-contents: write
+          permission-pull-requests: write
+          # Needed as soon as a promote brings a changed workflow file to main.
+          permission-workflows: write
+
+      # The token lives one hour; the script below asks how old it is before a new round
+      # and while it waits for the promotion PR's CI.
+      - name: Note the age of the token
+        id: token-age
+        run: echo "minted_at=$(date +%s)" >> "$GITHUB_OUTPUT"
 
       - name: Mint .github dispatch token
         id: github-token
@@ -158,10 +182,15 @@ jobs:
           fetch-depth: 1
           token: ${{ steps.github-token.outputs.token }}
           # This checkout only ever reads workflow tooling (never commits
-          # here) and the whole directory is rm -rf'd before this job's own
-          # git add -A -- persisting the .github-scoped token into
+          # here) and the whole directory leaves the work folder before this
+          # job's own git add -A -- persisting the .github-scoped token into
           # .git/config anyway would be an unnecessary residual credential.
           persist-credentials: false
+
+      # actions/checkout can only write inside the work folder. The helper is workflow
+      # tooling, never promotion content, and every round of the script needs it.
+      - name: Move the helper out of the work folder
+        run: mv ".promotion-workflow-tools-${GITHUB_RUN_ID}" "${RUNNER_TEMP}/promotion-workflow-tools"
 
       - name: Promote dev to main via PR (CI-Bot)
         env:
@@ -172,7 +201,8 @@ jobs:
           STRIP_DEV_ONLY_PATHS: ${{ inputs.strip-dev-only-paths }}
           BUMP_TYPE: ${{ inputs.bump-type }}
           VERSION_FILE: ${{ inputs.version-file }}
-          PROMOTION_TOOLS_DIR: .promotion-workflow-tools-${{ github.run_id }}
+          PROMOTION_TOOLS_DIR: ${{ runner.temp }}/promotion-workflow-tools
+          TOKEN_MINTED_AT: ${{ steps.token-age.outputs.minted_at }}
         run: |
           set -euo pipefail
           ahead=$(gh api "repos/${REPO}/compare/main...dev" --jq '.ahead_by')
@@ -220,16 +250,40 @@ jobs:
             fi
           }
 
+          # main moved while this promote ran: close its pull request, then let the caller
+          # start the next round, or stop when the rounds or the token's hour run out.
+          new_round_or_stop() {
+            echo "Closing #${pr}, it was built from an older main..."
+            gh pr close "${pr}" --repo "${REPO}" --delete-branch \
+              || echo "::warning::Could not close #${pr}; close it by hand."
+            if [ "${RETRY}" -ge 3 ] || [ "$(( $(date +%s) - TOKEN_MINTED_AT ))" -ge 1200 ]; then
+              echo "::error::main moved, start a new promote."; exit 1
+            fi
+            sleep 5
+          }
+
+          # An earlier run that failed can have left its pull request open, and nothing else
+          # closes it. The callers' concurrency group keeps two promotes from running at once,
+          # so none of these belongs to a running one.
+          if leftovers=$(gh pr list --repo "${REPO}" --base main --state open --limit 100 \
+              --json number,headRefName,isCrossRepository \
+              --jq '.[] | select((.isCrossRepository | not) and (.headRefName | startswith("sync/publish-main-promote-"))) | .number'); then
+            for old_pr in ${leftovers}; do
+              echo "Closing #${old_pr}, an earlier promote left it open..."
+              gh pr close "${old_pr}" --repo "${REPO}" --delete-branch \
+                || echo "::warning::Could not close #${old_pr}; close it by hand."
+            done
+          else
+            echo "::warning::Could not look for pull requests an earlier promote left open."
+          fi
+
           # A reconciliation branch starts from a fresh main snapshot, then merges dev. This
           # handles historical dev/main divergence (not just a main update during this run):
           # the resulting PR already contains main as an ancestor. If main moves while the PR
           # is being validated or merged, rebuild the whole branch from fresh refs and retry.
           #
-          # Known limit: the CI wait below is nested inside this loop, so its 60-minute
-          # budget is per-attempt, not total. Three conflict retries against a slow CI can
-          # still exceed the job's 90-minute cap and cancel the job. That path needs main to
-          # move twice mid-promote, so it is left as a documented edge rather than a
-          # wall-clock deadline refactor; revisit if it is ever observed in practice.
+          # The CI wait below ends when the token is 55 minutes old, in whatever round that
+          # is: after an hour every call is refused, and the merge still needs some minutes.
           for RETRY in 1 2 3; do
             HEAD_BRANCH="dev"
 
@@ -238,7 +292,7 @@ jobs:
               git config user.name "github-actions[bot]"
               git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
               git fetch origin main dev
-              TEMP_BRANCH="sync/publish-main-promote-${{ github.run_id }}-${RETRY}"
+              TEMP_BRANCH="sync/publish-main-promote-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${RETRY}"
               git checkout -B "${TEMP_BRANCH}" origin/main
               NEW_VERSION=$(python3 "${PROMOTION_TOOLS_DIR}/scripts/promote-reconcile.py" \
                 --main-ref origin/main \
@@ -251,8 +305,6 @@ jobs:
                 echo "Bumping version to ${NEW_VERSION}"
               fi
 
-              # The helper checkout is workflow tooling, never promotion content.
-              rm -rf "${PROMOTION_TOOLS_DIR}"
               git add -A
               if git diff --cached --quiet; then
                 echo "No changes needed after reconciling dev onto main."
@@ -291,7 +343,9 @@ jobs:
 
             head_sha=$(gh pr view "${pr}" --repo "${REPO}" --json headRefOid --jq '.headRefOid')
             echo "Waiting for CI on promotion PR #${pr} (head ${head_sha})..."
-            for attempt in $(seq 1 120); do
+            attempt=0
+            while true; do
+              attempt=$((attempt + 1))
               runs_json=$(gh api "repos/${REPO}/actions/runs" \
                 --method GET \
                 --field event=pull_request \
@@ -308,8 +362,8 @@ jobs:
               if [ "${failing}" -gt 0 ]; then
                 echo "::error::Promotion PR #${pr} CI failed."; exit 1
               fi
-              if [ "${attempt}" -eq 120 ]; then
-                echo "::error::Timed out waiting for promotion PR #${pr} CI."; exit 1
+              if [ "$(( $(date +%s) - TOKEN_MINTED_AT ))" -ge 3300 ]; then
+                echo "::error::The CI of promotion PR #${pr} is not done, and the token of this run ends soon. When that CI is green, merge #${pr} by hand, or start a new promote."; exit 1
               fi
               sleep 30
             done
@@ -317,34 +371,48 @@ jobs:
             mergeable=$(gh pr view "${pr}" --repo "${REPO}" --json mergeable --jq '.mergeable')
             if [ "${mergeable}" = "CONFLICTING" ]; then
               echo "::warning::Promotion PR #${pr} has merge conflicts (main moved during the snapshot window)."
-              if [ -n "${NEEDS_TEMP_BRANCH}" ] && [ "${RETRY}" -lt 3 ]; then
-                echo "Closing #${pr} and retrying from a fresh main snapshot..."
-                gh pr close "${pr}" --repo "${REPO}" --delete-branch
-                sleep 5
+              if [ -n "${NEEDS_TEMP_BRANCH}" ]; then
+                new_round_or_stop
                 continue
               fi
-              echo "::error::Promotion PR #${pr} still conflicts after retries."; exit 1
+              echo "::error::Promotion PR #${pr} has merge conflicts."; exit 1
             fi
 
             echo "Merging promotion PR #${pr} (CI-Bot)..."
-            set +e
+            merge_args=(--merge)
             if [ "${HEAD_BRANCH}" != "dev" ]; then
-              merge_out=$(gh pr merge "${pr}" --repo "${REPO}" --merge --delete-branch 2>&1)
-            else
-              merge_out=$(gh pr merge "${pr}" --repo "${REPO}" --merge 2>&1)
+              merge_args+=(--delete-branch)
             fi
-            merge_rc=$?
-            set -e
-            echo "${merge_out}"
-            if [ "${merge_rc}" -eq 0 ]; then
+            outcome=""
+            for merge_try in 1 2 3; do
+              if merge_out=$(gh pr merge "${pr}" --repo "${REPO}" "${merge_args[@]}" 2>&1); then
+                echo "${merge_out}"
+                outcome=merged; break
+              fi
+              echo "${merge_out}"
+              # The merge can have gone through although the answer was an error.
+              pr_state=$(gh pr view "${pr}" --repo "${REPO}" --json state,mergeable \
+                --jq '.state + " " + .mergeable') || pr_state="UNKNOWN UNKNOWN"
+              case "${pr_state}" in
+                MERGED*) outcome=merged; break ;;
+                CLOSED*) outcome=closed; break ;;
+                *CONFLICTING) outcome=conflict; break ;;
+              esac
+              if grep -qiE "conflict|cannot be cleanly created" <<<"${merge_out}"; then
+                outcome=conflict; break
+              fi
+              if [ "${merge_try}" -lt 3 ]; then
+                echo "::warning::Merge try ${merge_try}/3 of promotion PR #${pr} failed; trying again in 20 seconds."
+                sleep 20
+              fi
+            done
+            if [ "${outcome}" = "merged" ]; then
               echo "Merged promotion PR #${pr}."
               dispatch_project_sync_full_sweep  # Released
               break
             fi
-            if echo "${merge_out}" | grep -qi "conflict" && [ -n "${NEEDS_TEMP_BRANCH}" ] && [ "${RETRY}" -lt 3 ]; then
-              echo "::warning::Merge failed on a conflict; retrying from a fresh main snapshot..."
-              gh pr close "${pr}" --repo "${REPO}" --delete-branch || true
-              sleep 5
+            if [ "${outcome}" = "conflict" ] && [ -n "${NEEDS_TEMP_BRANCH}" ]; then
+              new_round_or_stop
               continue
             fi
             echo "::error::Failed to merge promotion PR #${pr}."; exit 1

@@ -46,6 +46,7 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Check Pages enabled
+        id: pages_check
         run: |
           code="$(curl -sS -o /tmp/pages.json -w '%{http_code}' \
             -H "Authorization: Bearer ${GITHUB_TOKEN}" \
