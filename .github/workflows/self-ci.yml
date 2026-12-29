@@ -26,6 +26,7 @@ jobs:
       lint-paths: 'scripts'
       has-yaml-lint: true
       has-shellcheck: true
+      shellcheck-severity: error
       # Without both of these the shared `test` job skips itself, which is how tests/
       # (promote-reconcile, the main-file guard, the governance scenarios) sat unrun in
       # this repo's own CI while every consumer repo gated on the logic they cover.

@@ -82,14 +82,17 @@ CI_BOT_APP_ID=4168350 CI_BOT_APP_PRIVATE_KEY_PATH=/path/to/ci-bot.private-key.pe
 
 `scripts/bootstrap-repo.sh` in this repo does, for a given repo + group:
 
-0. If the repo is still **empty** (no commits): compose `templates/_shared/` + the group
+0. Check that the values it needs are set, before it changes anything.
+1. Set repo secrets `CI_BOT_APP_ID`, `CI_BOT_APP_PRIVATE_KEY` (reads values from your local
+   env), and for group B `PYPI_API_TOKEN`.
+2. If the repo is still **empty** (no commits): compose `templates/_shared/` + the group
    overlay into it with `scripts/compose-template.sh` and push the first commit on `main`.
    A repo that already has commits is only wired (scaffold skipped).
-1. Set repo secrets `CI_BOT_APP_ID`, `CI_BOT_APP_PRIVATE_KEY` (reads values from your local env).
-2. For group B: set `PYPI_API_TOKEN`.
 3. Public repo: rewrite every workflow on the base branch to GitHub-hosted
-   `["ubuntu-24.04"]` (and switch `auto-revert` off — its job mints a CI-Bot token and
-   stays on ARC). Private repo: nothing — the ARC labels in the bundle are already right.
+   `["ubuntu-24.04"]`, switch `auto-revert` off (its job mints a CI-Bot token and stays on
+   ARC) and take the `pull_request_target` trigger out of `auto-merge.yml` (GitHub blocks it
+   in public repos; `workflow_run` does its work). Private repo: nothing — the ARC labels in
+   the bundle are already right.
 4. Create `dev` branch from `main` and set **default branch = dev** (skip for group D /
    main-only; group C keeps `main`). Then `allow_auto_merge=false`.
 5. Public repo: apply `rulesets/protect-main.json` (+ `protect-dev.json` unless
@@ -110,7 +113,7 @@ scripts/bootstrap-repo.sh <owner/repo> <group:A|B|C|D|E> <public|private>
 | B python-pypi | `ci.yml` `security-paths`; ensure `pyproject.toml` version; add `PYPI_API_TOKEN` secret |
 | C docker-ha-addon | Search-and-replace `REPLACE_ME` across `ci.yml`/`release.yml`/`promote-dev-to-main.yml`/`tools/*.py` (image name, add-on dir name); delete `sync-addon-stable` in `release.yml` and the `push:` trigger in `promote-dev-to-main.yml` if the repo ships no add-on folder — see `templates/C-docker-ha-addon/README.md` |
 | D infra-main-only | `build-image.yml` `IMAGE` + Dockerfile path |
-| E ha-config | provide `secrets.yaml.example` |
+| E ha-config | nothing in the workflows (the first promote creates `VERSION`); provide `secrets.yaml.example` |
 
 ## After bootstrap: verify
 

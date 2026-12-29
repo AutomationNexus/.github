@@ -1,10 +1,16 @@
 on:
   workflow_dispatch:
+    inputs:
+      bump-type:
+        description: Version bump to apply on promote
+        type: choice
+        options: [patch, minor, major]
+        default: patch
 
+# Reading is enough: the promote writes with the CI-Bot token.
 permissions:
-  actions: write
-  contents: write
-  pull-requests: write
+  actions: read
+  contents: read
 
 concurrency:
   group: promote-dev-to-main
@@ -16,6 +22,10 @@ jobs:
     with:
       runner-labels: '["linux","x64","k3s","ubuntu-latest"]'
       strip-dev-only-paths: true
+      # No pyproject.toml in this repo: the promote raises the version in the bare VERSION
+      # file (and creates it the first time). release.yml makes the tag from it.
+      version-file: VERSION
+      bump-type: ${{ inputs.bump-type }}
     secrets:
       ci-bot-app-id: ${{ secrets.CI_BOT_APP_ID }}
       ci-bot-app-private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}

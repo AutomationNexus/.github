@@ -49,7 +49,7 @@ jobs:
     runs-on: ["linux", "x64", "k3s", "ubuntu-latest"]
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: dev
 
@@ -66,17 +66,17 @@ jobs:
       - name: Mint CI-Bot token
         if: steps.check.outputs.exists == 'true'
         id: bot-token
-        uses: actions/create-github-app-token@v1
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.CI_BOT_APP_ID }}
           private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
       - if: steps.check.outputs.exists == 'true'
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: dev
           token: ${{ steps.bot-token.outputs.token }}
       - if: steps.check.outputs.exists == 'true'
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
       - name: Check if sync is needed
@@ -108,7 +108,7 @@ jobs:
       - name: Open PR to dev
         id: cpr
         if: steps.check.outputs.exists == 'true' && steps.sync_check.outputs.needed == 'true'
-        uses: peter-evans/create-pull-request@v7
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           token: ${{ steps.bot-token.outputs.token }}
           commit-message: "chore(addon): sync stable pin to ${{ needs.docker-release.outputs.tag_name }}"

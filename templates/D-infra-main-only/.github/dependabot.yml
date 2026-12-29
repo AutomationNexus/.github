@@ -1,0 +1,16 @@
+# Weekly updates of the pinned actions. CI-Bot auto-merges any
+# green pull request into `main`, so a new major version is not proposed: it is taken by hand.
+version: 2
+updates:
+  # Once the repo has a Dockerfile, pin its base image (`<image>:<tag>@sha256:...`) and add an
+  # entry like this one with `package-ecosystem: docker`; without a Dockerfile that entry fails.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+    groups: { actions-minor-patch: { patterns: ["*"], update-types: ["minor", "patch"] } }
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      # The org's own shared workflows stay at @v1, which moves by itself.
+      - dependency-name: "automationnexus/.github*"

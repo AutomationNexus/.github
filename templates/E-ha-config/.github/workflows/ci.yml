@@ -18,11 +18,8 @@ jobs:
     uses: automationnexus/.github/.github/workflows/ci.yml@v1
     with:
       branch-model: main-dev
-      # The starter bundle ships this false so it passes Guard Main Source Branch before
-      # it has a live 'dev' branch. A repo bootstrapped from this bundle (bootstrap-repo.sh)
-      # gets a real 'dev' branch and should flip this back to true (or omit it) once
-      # bootstrapped.
-      main-source-require-dev: false
+      # A pull request into main comes from dev, or from the promote workflow's own branch.
+      main-source-allow-glob: 'sync/publish-main-*'
       # HA config repos are typically private on Free plan -> rely on guards.
       auto-revert: true
       runner-labels: '["linux","x64","k3s","ubuntu-latest"]'

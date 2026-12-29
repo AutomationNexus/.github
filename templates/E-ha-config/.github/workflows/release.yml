@@ -1,0 +1,30 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+    # Only a promote changes VERSION. The first commit of a new repo has no such file yet
+    # and must not start a release. (Path filters do not apply to a pushed tag.)
+    paths: [VERSION]
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Existing git tag to make the release for again (e.g. v0.0.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  release-tag:
+    uses: automationnexus/.github/.github/workflows/release-tag.yml@v1
+    with:
+      runner-labels: '["linux","x64","k3s","ubuntu-latest"]'
+      version-file: VERSION
+      tag_name: ${{ inputs.tag_name || '' }}
