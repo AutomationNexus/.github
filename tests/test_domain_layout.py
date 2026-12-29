@@ -215,7 +215,8 @@ class RepoFactory:
             git(repo, "merge", "--quiet", "--no-ff", "-m", f"merge {branch}", branch)
             git(repo, "push", "--quiet", "origin", "dev")
         wt.parent.mkdir(parents=True, exist_ok=True)
-        git(repo, "worktree", "add", "--quiet", str(wt), branch)
+        # an old entry in logs/HEAD: a worktree made less than a day ago counts as in use
+        git(repo, "worktree", "add", "--quiet", str(wt), branch, env={"GIT_COMMITTER_DATE": NOW_DATE})
 
 
 def org_github_clone(factory: RepoFactory, dest: Path) -> Path:

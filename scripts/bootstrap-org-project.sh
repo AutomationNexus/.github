@@ -20,9 +20,10 @@
 #     If it is currently configured to auto-add Pull requests too, switch it
 #     to Issues-only there -- this script cannot see or change it via the API.
 #
-# The script is idempotent for custom fields: it finds the Project by title
-# (creating it only if absent), then creates any custom field that is
-# missing. The Status field's pipeline options are handled separately below
+# The script is idempotent for custom fields: it works on the Project with the
+# fixed number below, then creates any custom field that is missing. It never
+# creates a Project on its own: only --create does, and only when that number
+# does not exist. The Status field's pipeline options are handled separately below
 # and are CREATE-ONLY, not idempotent-by-replace -- see the comment there.
 #
 # Requirements:
@@ -30,14 +31,26 @@
 #   - python3 on PATH (used for JSON parsing, matching the other scripts here).
 #
 # Usage:
-#   scripts/bootstrap-org-project.sh            # create/reconcile
+#   scripts/bootstrap-org-project.sh            # reconcile the existing board
 #   scripts/bootstrap-org-project.sh --dry-run  # print what it would do; no writes
+#   scripts/bootstrap-org-project.sh --create   # make the board when it does not exist
 set -euo pipefail
+# On Windows, python3 reads and writes piped text in the old code page without this.
+export PYTHONUTF8=1
 
 OWNER="AutomationNexus"
 TITLE="AutomationNexus — Delivery"
+# The same number as PROJECT_NUMBER in org-project-sync.yml and board-digest.yml.
+NUMBER=1
 DRY_RUN=false
-[[ "${1:-}" == "--dry-run" ]] && DRY_RUN=true
+CREATE=false
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY_RUN=true ;;
+    --create) CREATE=true ;;
+    *) echo "ERROR: unknown argument: $arg (known: --dry-run, --create)" >&2; exit 2 ;;
+  esac
+done
 
 run() {
   if $DRY_RUN; then
@@ -47,17 +60,25 @@ run() {
   fi
 }
 
-# --- locate or create the project ------------------------------------------
-NUMBER="$(gh project list --owner "$OWNER" --format json \
-  | python3 -c "import sys,json;print(next((str(p['number']) for p in json.load(sys.stdin)['projects'] if p['title']=='$TITLE'),''))")"
+# --- locate the project (or, with --create, make it) -------------------------
+# By number, never by title: a title that was changed or read wrongly would look
+# like a missing board. A lookup that fails ends the script here (set -e).
+NUMBERS="$(gh project list --owner "$OWNER" --closed --limit 1000 --format json \
+  | python3 -c "import sys,json;print('\n'.join(str(p['number']) for p in json.load(sys.stdin)['projects']))")"
 
-if [[ -z "$NUMBER" ]]; then
-  echo "Project '$TITLE' not found -- creating."
+if ! grep -qxF "$NUMBER" <<<"$NUMBERS"; then
+  if ! $CREATE; then
+    echo "ERROR: ${OWNER} has no Project #$NUMBER that this login can see. Nothing was changed." >&2
+    echo "       To make a new board, run this again with --create." >&2
+    exit 1
+  fi
+  echo "Project #$NUMBER not found -- creating '$TITLE'."
   if $DRY_RUN; then
     echo "DRY: gh project create --owner $OWNER --title '$TITLE'"; exit 0
   fi
   NUMBER="$(gh project create --owner "$OWNER" --title "$TITLE" --format json \
     | python3 -c "import sys,json;print(json.load(sys.stdin)['number'])")"
+  echo "Created. Put $NUMBER into NUMBER in this script and PROJECT_NUMBER in the board workflows."
 fi
 echo "Project #$NUMBER (${OWNER})"
 
