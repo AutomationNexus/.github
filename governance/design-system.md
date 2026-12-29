@@ -61,7 +61,10 @@ contract unifies the substrate, not the screens.
 2. Consumers re-vendor the file verbatim, keeping its generated header, and run their own
    gates. A `scripts/sync-design.sh --check` (PR-based, modelled on
    `sync-shared-claude.sh`) is the **desired** mechanism; until it exists, re-vendoring is
-   a manual copy with the header intact and a hash check in review.
+   a manual copy with the header intact and a hash check in review. The current file: git blob
+   `fb861e3676a9664ddb460862e17ca928b5286f39`, sha256 (LF line ends)
+   `00bd29d242d10c6da99a68821d0da4a20c27e90438bf5261b8fb442012acd598`. A PR that changes the
+   file updates both values here.
 3. A repo that cannot adopt part of the contract records it under `exceptions:` in
    `registry.yml` — rationale, owner, review trigger — rather than documenting a local
    workaround.
@@ -70,14 +73,14 @@ contract unifies the substrate, not the screens.
 
 | Repo | Shared tokens | Fonts | Widget policy | a11y gate | State |
 |---|---|---|---|---|---|
-| StackHull | canonical source (`00bd29d2…`); its own vendored copy differs from `design/tokens.shared.css` only in the header comment (checked 2026-12-19); palette is the registered `stackhull-colour-themes` override (nine user-selectable themes, Glacier among them) | Archivo + JetBrains Mono Variable, latin slice | native today; Radix per-widget going forward | Playwright + axe, green | `active` |
+| StackHull | vendored; differs from the canonical `design/tokens.shared.css` only in the header comment; palette is the registered `stackhull-colour-themes` override (nine user-selectable themes, Glacier among them) | Archivo + JetBrains Mono Variable, latin slice | native today; Radix per-widget going forward | Playwright + axe, green | `active` |
 | Uploadarr | vendored + aliased onto the shared names (#110); palette is the registered `uploadarr-colour-themes` override (nine user-selectable themes, Glacier among them) | Inter + JetBrains Mono Variable, plus Red Hat Display Variable for headings and large numbers, latin slices | **Native-first migration complete** (§1 rule 1, one widget per PR — Uploadarr #126, #128–#134): Dialog, ConfirmDialog, Drawer, Sheet and the command palette are native `<dialog>`; Checkbox and Switch are native `<input type="checkbox">`. Radix remains for DropdownMenu, Tabs and Tooltip only, each behind `components/primitives/` (boundary test-enforced), with the Tabs widget need stated in its wrapper and in Uploadarr's ADR 0006. The widget policy needs no `exceptions:` entry | CI-enforced axe gate in the shared `ci / e2e` job (#114): every dashboard route × 1440/1024/390 × both themes at **zero violations** (`axe-playwright-python`, WCAG 2.1 AA tags), with the allowlist in `tests/e2e_frontend/test_a11y_axe.py` empty by design (a new entry must name the milestone that deletes it, and a stale entry fails the run); green on merged `dev` since 2026-11-24. Each migrated widget also has its own scan of its interactive states (`test_a11y_widget_*.py`: same rule set, widths and themes, no deferral list) | `active` |
-| Memberarr | vendored at `frontend/src/styles/tokens.shared.css`, byte-identical to `design/tokens.shared.css` (git blob checked 2026-12-19); self-hosted `fonts.css` present; palette is the registered `memberarr-premiere-palette` override, colour and typefaces only | Inter + JetBrains Mono Variable, latin slice (self-hosted via `fonts.css`) | not re-audited | `tests/e2e_frontend/test_a11y_axe.py` is present; its CI result and zero-violation status were not re-run for this table | `needs-verification` |
-| MediaRefinery | Tailwind today — registered exception | — | Headless UI — registered exception | — | `exception` |
+| Memberarr | vendored at `frontend/src/styles/tokens.shared.css`, byte-identical to `design/tokens.shared.css` (same git blob); self-hosted `fonts.css` present; palette is the registered `memberarr-premiere-palette` override, colour and typefaces only | Inter + JetBrains Mono Variable, latin slice (self-hosted via `fonts.css`) | native; Radix for Tabs only (`frontend/src/components/Tabs.tsx`) | `tests/e2e_frontend/test_a11y_axe.py` in the shared `ci / e2e` job: 1440/1024/390 × both themes, WCAG 2.1 AA tags, empty deferral list; green on merged `dev` (checked 2026-12-25) | `active` |
+| MediaRefinery | not vendored: Tailwind CSS 3 with its default palette — registered exception | Tailwind's default system font stack — same exception | Headless UI (`Dialog` only), no Radix — same exception | applies in full; the exception does not cover it | `exception` |
 
 ## 6. Reference implementation
 
 StackHull `frontend/`: `src/styles/tokens.css` (imports the shared file) →
 `base.css` → `components.css` → `pages/*.css`; `e2e/visual.spec.ts` (invariant-based —
-no pixel baselines) and `scripts/check-selectors.mjs`. New repos start from these, not
+no pixel baselines). New repos start from these, not
 from a blank sheet.

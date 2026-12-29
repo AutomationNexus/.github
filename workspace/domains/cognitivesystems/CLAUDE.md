@@ -13,7 +13,7 @@ cascades up; `.claude/` does not), so the contracts below also bind work done in
 > appear here; they live in the private twin repos' `docs/` and are linked below by path.
 
 "CognitiveSystems" here is the infrastructure **brand** and the domain id. It is not a repo name
-(the product repo is `StackHull`, in the stackhull domain).
+(the product repo is `StackHull`, in the apps domain).
 
 ## Scope
 
@@ -31,9 +31,7 @@ source of facts:
 | `HomeAssistant` | The Home Assistant installation | `HomeAssistant/docs/` |
 | `Topology` | Derived network/homelab diagram, generated from the three twins | the twins' `docs/` (the diagram is never canonical) |
 
-Paths above are relative to the clones. In the domain layout they sit directly under this
-folder; in the flat transition layout they are siblings of it (`../<Repo>/...`). `Proxmox_Systems`
-may not have a local clone yet; its twin scaffolding is created through `/new-repo`.
+Paths above are relative to the clones, which sit directly under this folder.
 Read the relevant `docs/` before planning: the desk is deliberately free of the specifics.
 
 ## When to open a session here
@@ -64,8 +62,9 @@ desk never runs one and never delegates around one.
 
 ## Handoffs and handbacks
 
-Same packets as the org tier; the full field lists are in the org `CLAUDE.md` ("Handoff packet",
-"Handback packet", "Agent result envelope"). For a twin repo a handoff additionally states:
+Same packets as the org tier; read the full field lists before writing one: the workspace root's
+`.claude/commands/dispatch.md` ("Handoff packet", "Handback packet", "Agent result envelope"),
+one folder up from this desk. For a twin repo a handoff additionally states:
 
 - the **target twin and device/host** the change is scoped to, and the single repo operator who
   will apply it (one device at a time);

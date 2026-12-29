@@ -121,8 +121,9 @@ not a defect to silently fix; it's a signal to check whether the
   shared token rules, adoption status). Its data half is `../design/tokens.shared.css`,
   the file every React SPA vendors at `src/styles/tokens.shared.css`.
 - `organogram.md` — rendered hierarchy, domains, and repo/team/task matrix.
-- `../workspace/CLAUDE.md` — org-root operating protocol for a session opened
-  at the workspace root.
+- `../workspace/CLAUDE.md` — the rules every session loads. The full org-root
+  operating protocol, the handoff and handback packets and the agent result
+  envelope: `../workspace/.claude/commands/dispatch.md`.
 - `../templates/_shared/CLAUDE.md.template` — repo-tier risk-track model
   (Tracks A–D) that every full repo's `/execute` implements.
 - `../docs/ai-migration.md` — model-tier mapping and per-repo AI rollout

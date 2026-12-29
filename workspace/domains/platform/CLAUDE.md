@@ -34,9 +34,8 @@ Rule of thumb: open Claude at the **lowest folder that contains every repo you w
 | Add a generic input to a shared workflow because a consumer repo needs new CI behavior | **here** (the consumer repo hands the need up; see "Reusable workflows") |
 | Work that spans domains (a release, an audit, governance, cleanup, a new repo) | the workspace root (org desk) |
 
-The `.github` clone lives at `platform/.github` once the layout move has happened (until then it
-sits flat at `<root>/.github`). The workspace scripts find the root through the
-`.an-workspace-root` marker file, so they work from either location.
+The `.github` clone lives at `platform/.github`. The workspace scripts find the root through the
+`.an-workspace-root` marker file, so they also work from a worktree in `<root>/_worktrees/`.
 
 ## Routing to the repo teams
 
@@ -59,8 +58,9 @@ secrets, rulesets, sync scripts) and `qa-gatekeeper`.
 
 ## Handoffs and handbacks
 
-The platform desk uses the same packets as the org tier; the full field lists are in the org
-`CLAUDE.md` ("Handoff packet", "Handback packet", "Agent result envelope"). In short:
+The platform desk uses the same packets as the org tier; the full field lists are in the
+workspace root's `.claude/commands/dispatch.md` ("Handoff packet", "Handback packet", "Agent
+result envelope"), one folder up from this desk. In short:
 
 - **Handoff out** (to a consumer repo session): repo, order relative to the other repos, goal and
   non-goals, exact paths, the shared-workflow input it now relies on, QA gate, PR target, version
@@ -97,8 +97,8 @@ again right before any push, PR operation, dispatch or merge:
   `v1` exists; do not create `v2`/`latest`.
 - A contract change is checked against a consumer's wrapper (`.github/workflows/*.yml` in an app
   repo): validate YAML by reasoning through triggers, permissions and token logic, and `bash -n`
-  scripts. Not every consumer is on the floating tag: StackHull pins `auto-merge.yml` by commit
-  SHA, so a `v1` change reaches it only when its pin is bumped.
+  scripts. Every consumer follows the floating tag, StackHull included, so a moved `v1` reaches
+  all of them at once.
 
 ### CI-Bot App
 
