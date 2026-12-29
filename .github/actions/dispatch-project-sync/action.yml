@@ -3,10 +3,10 @@ description: >-
   Mints a .github-scoped CI-Bot App token and fires a repository_dispatch
   event (event_type: project-sync) at automationnexus/.github. This triggers
   org-project-sync.yml's near-instant targeted-sync fast path instead of
-  waiting for its hourly cron -- see org-project-sync.yml's
+  waiting for its scheduled sweep -- see org-project-sync.yml's
   repository_dispatch trigger / targeted_sync() and docs/org-project.md's
   "Fast path (repository_dispatch)" section. Best-effort: a failed dispatch
-  becomes a ::warning::, never a step/job failure -- the hourly sweep remains
+  becomes a ::warning::, never a step/job failure -- the scheduled sweep remains
   the real reconciliation safety net. Reference from another shared workflow
   via the full path (actions resolve via owner/repo@ref, unlike reusable
   *workflow* files, which run in the caller's context):
@@ -65,8 +65,8 @@ runs:
         # Best-effort fast path: no -e here on purpose. A dispatch failure
         # (e.g. tested before the CI-Bot App's org-installation-level
         # Contents:write grant on .github exists, or a transient API error)
-        # must never fail the caller's job -- the hourly org-project-sync.yml
-        # cron sweep is the real reconciliation safety net, this is only a
+        # must never fail the caller's job -- the scheduled org-project-sync.yml
+        # sweep is the real reconciliation safety net, this is only a
         # latency optimization.
 
         dispatch() {
@@ -75,7 +75,7 @@ runs:
               -f "client_payload[owner]=${OWNER}" \
               -f "client_payload[repo]=${REPO}" \
               "$@" >/dev/null 2>&1; then
-            echo "::warning::project-sync dispatch failed for ${OWNER}/${REPO} (best-effort fast path; the hourly cron remains the safety net)."
+            echo "::warning::project-sync dispatch failed for ${OWNER}/${REPO} (best-effort fast path; the scheduled sweep remains the safety net)."
           fi
         }
 

@@ -24,7 +24,8 @@ concurrency:
 env:
   PROJECT_NUMBER: "1"
   OWNER: AutomationNexus
-  REPOS: "MediaRefinery Uploadarr HomeAssistant"
+  # Every active repo of governance/registry.yml; tests/test_repo_lists.py compares them.
+  REPOS: ".github,StackHull,MediaRefinery,Uploadarr,Memberarr,HomeAssistant,MikroTik_Systems,Proxmox_Systems,Topology"
 
 jobs:
   digest:
@@ -38,7 +39,7 @@ jobs:
           app-id: ${{ secrets.CI_BOT_APP_ID }}
           private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: MediaRefinery,Uploadarr,HomeAssistant
+          repositories: ${{ env.REPOS }}
           permission-organization-projects: read
           permission-pull-requests: read
           permission-issues: read
@@ -66,7 +67,7 @@ jobs:
 
           OWNER = os.environ["OWNER"]
           NUMBER = int(os.environ["PROJECT_NUMBER"])
-          REPOS = os.environ["REPOS"].split()
+          REPOS = os.environ["REPOS"].split(",")
           BOT_TOKEN = os.environ["BOT_TOKEN"]
           ISSUE_TOKEN = os.environ["GH_TOKEN_ISSUE"]
 
@@ -244,7 +245,7 @@ jobs:
           for repo in REPOS:
               try:
                   raw = bot_gh(
-                      "api", f"repos/{OWNER}/{repo}/releases",
+                      "api", f"repos/{OWNER}/{repo}/releases?per_page=100",
                       "--jq", "[.[] | {tag_name, published_at}]",
                   )
                   releases = json.loads(raw) if raw else []

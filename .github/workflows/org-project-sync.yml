@@ -32,7 +32,8 @@ concurrency:
 env:
   PROJECT_NUMBER: "1"
   OWNER: AutomationNexus
-  REPOS: "MediaRefinery Uploadarr HomeAssistant"
+  # Every active repo of governance/registry.yml; tests/test_repo_lists.py compares them.
+  REPOS: ".github,StackHull,MediaRefinery,Uploadarr,Memberarr,HomeAssistant,MikroTik_Systems,Proxmox_Systems,Topology"
 
 jobs:
   sync:
@@ -46,9 +47,9 @@ jobs:
           app-id: ${{ secrets.CI_BOT_APP_ID }}
           private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: MediaRefinery,Uploadarr,HomeAssistant
+          repositories: ${{ env.REPOS }}
           permission-pull-requests: read
-          permission-issues: read  # for Area/Type on private-repo issues; no-op until the CI-Bot App is granted Issues:read
+          permission-issues: read
           permission-contents: read
           permission-organization-projects: write
 
@@ -68,7 +69,7 @@ jobs:
 
           OWNER = os.environ["OWNER"]
           NUMBER = int(os.environ["PROJECT_NUMBER"])
-          REPOS = os.environ["REPOS"].split()
+          REPOS = os.environ["REPOS"].split(",")
           DRY_RUN = os.environ["DRY_RUN"].lower() == "true"
           WRITE_PROBE = os.environ["WRITE_PROBE"].lower() == "true"
 
@@ -146,14 +147,6 @@ jobs:
               if HAS_AREA_TYPE else {}
           )
 
-          # Closed-issue -> Done reconciliation is an enhancement, not core: if
-          # the "Done" Status option isn't on the board yet, skip this feature
-          # entirely rather than failing the run (same pattern as Area/Type
-          # above). Done is just another option on the existing Status field,
-          # not a separate field, so this reads from `options` rather than
-          # querying a dedicated field like areaType above.
-          HAS_DONE = "Done" in options
-
           def set_single_select(item_id, field_id, option_id):
               graphql("""
                 mutation($project:ID!,$item:ID!,$field:ID!,$option:String!){
@@ -164,6 +157,32 @@ jobs:
 
           def set_status(item_id, option_id):
               set_single_select(item_id, status["id"], option_id)
+
+          failed_writes = []
+
+          def write_card(item_id, field_id, option_id, move):
+              # One card that cannot be written must not stop the others.
+              # end_red_on_failed_writes() reports it when all is done.
+              try:
+                  set_single_select(item_id, field_id, option_id)
+                  return True
+              except subprocess.CalledProcessError as exc:
+                  # Not str(exc): that is the whole command with its query.
+                  reason = exc.stderr or f"gh ended with {exc.returncode}"
+              except Exception as exc:  # noqa: BLE001 - listed, and the run ends red
+                  reason = str(exc) or type(exc).__name__
+              failed_writes.append(f"{move}: {' '.join(reason.split())[:200]}")
+              return False
+
+          def end_red_on_failed_writes():
+              if not failed_writes:
+                  return
+              write_summary([
+                  "",
+                  f"### Writes that failed: {len(failed_writes)}",
+                  *(f"- {line}" for line in failed_writes),
+              ])
+              fail(f"{len(failed_writes)} write(s) to the board failed; the other cards are done")
 
           def write_probe():
               if "Backlog" not in options:
@@ -229,14 +248,9 @@ jobs:
               if not verified:
                   fail(f"Write probe verification failed: {assert_error}")
 
-          # Done sits just below Released, not tied with it: an issue
-          # already at Done can still advance to Released if a linked PR
-          # is later found to have actually shipped (Done -> Released is
-          # a correction, not a downgrade), while the never-downgrade
-          # guard below still stops every ordinary pipeline stage
-          # (Backlog..Promote Pending) from overwriting Done, and stops
-          # Done itself from ever overwriting Released. Released remains
-          # the sole ceiling.
+          # Done sits just below Released, not tied with it: an issue already at
+          # Done can still advance to Released if a linked PR is later found to
+          # have actually shipped (a correction, not a downgrade).
           RANK = {
               "Backlog": 0,
               "In Progress": 1,
@@ -247,14 +261,11 @@ jobs:
               "Released": 6,
           }
 
-          STATUS_BUCKET = {
-              "In Progress": "in_progress_detected",
-              "In Review": "in_review",
-              "On Dev": "on_dev",
-              "Promote Pending": "promote_pending",
-              "Released": "released",
-              "Done": "done",
-          }
+          # An open issue can lose ground: its pull request is closed without a
+          # merge, or it is opened again. Only these stages are set backwards. A
+          # closed issue only moves forward.
+          BACKWARD_TARGETS = {"Backlog", "In Progress", "In Review"}
+          MAX_BACKWARD_MOVES = 15
 
           # Hoisted to module scope (out of reconcile()) so targeted_sync()'s
           # single-issue repository_dispatch fast path can reuse the same
@@ -264,6 +275,10 @@ jobs:
           # release_ref_cache persists for the lifetime of one workflow run
           # (one process) -- same caching behavior as before the refactor.
           release_ref_cache = {}
+
+          # These repos ship when a person pushes a version tag, some time after the
+          # promote. There a commit on main is not released yet.
+          TAG_RELEASED_REPOS = {"StackHull"}
 
           def release_ref(repo, counts):
               # Latest semver vX.Y.Z tag reachable from main. None if unresolved (e.g. no
@@ -305,16 +320,18 @@ jobs:
               # HEAD" - true for both a fast-forwarded release and a
               # squash/rebuild-style promote that folds the same commit forward,
               # and false for anything still only on dev (status "ahead" or
-              # "diverged" relative to main). release_ref() is still invoked
-              # here (result unused for the decision) purely so its
-              # ref_resolution_errors accounting/caching keeps reporting tag
+              # "diverged" relative to main). Only a repo in
+              # TAG_RELEASED_REPOS is compared with its newest version tag. For
+              # the others release_ref() is still invoked (result unused) so
+              # that its ref_resolution_errors accounting keeps reporting tag
               # lookup health for the summary - see #37.
-              release_ref(repo, counts)
+              tag = release_ref(repo, counts)
+              shipped = tag if repo in TAG_RELEASED_REPOS else "main"
               merge_oid = (pr.get("mergeCommit") or {}).get("oid")
-              if merge_oid is None:
+              if merge_oid is None or shipped is None:
                   return "On Dev"
               try:
-                  compare = gh("api", f"repos/{OWNER}/{repo}/compare/main...{merge_oid}")
+                  compare = gh("api", f"repos/{OWNER}/{repo}/compare/{shipped}...{merge_oid}")
                   if compare.get("status") in ("identical", "behind"):
                       return "Released"
                   return "On Dev"
@@ -325,7 +342,7 @@ jobs:
           def pr_stage(pr, counts):
               # Classifies a single linked PR into one pipeline stage, or
               # None if it isn't (yet) pipeline-classifiable -- e.g. a
-              # `.github` PR merged to `master` (out of REPOS scope), or a
+              # `.github` PR merged to `master` (no release there), or a
               # CLOSED-unmerged PR. Reuses the pre-redesign PR-classification
               # logic verbatim (previously applied to the PR's own board
               # item; now applied to each of an issue's linked PRs). Pure
@@ -338,14 +355,12 @@ jobs:
                   return None
               state = pr["state"]
               if state == "OPEN":
-                  if pr["baseRefName"] == "dev":
-                      return "In Review"
                   if (
                       pr["baseRefName"] == "main"
                       and pr["headRefName"].startswith("sync/publish-main-promote-")
                   ):
                       return "Promote Pending"
-                  return None
+                  return "In Progress" if pr["isDraft"] else "In Review"
               if state == "MERGED" and pr["baseRefName"] == "dev":
                   return released_or_ondev(repo, pr, counts)
               if state == "MERGED" and pr["baseRefName"] == "main":
@@ -356,22 +371,64 @@ jobs:
                       # landed on main - deliberately
                       # broader than just the "-promote-" prefix, see gap-2
                       # notes.
+                      if repo in TAG_RELEASED_REPOS:
+                          return released_or_ondev(repo, pr, counts)
                       return "Released"
                   return None
               # MERGED to a base other than dev/main, or CLOSED unmerged.
               return None
 
-          def classify_and_set(entry, counts):
-              # Classifies one issue-item and writes its Status if the
-              # classification advances past the current value. This is the
-              # single source of Status-derivation logic, shared unmodified
-              # by reconcile()'s full sweep (looping over a page of Project
-              # items) and targeted_sync()'s single-issue repository_dispatch
-              # fast path (one ad hoc GraphQL fetch) -- neither caller
-              # duplicates any of the branching below.
-              item_id = entry["item_id"]
+          def target_status(issue, current, counts):
+              # The Status this issue should have. Equal to `current` when
+              # nothing is known that would change it.
+              linked_prs = issue["linked_prs"]
+              counts["linked_prs_resolved"] += len(linked_prs)
+              if issue["state"] == "OPEN" and issue["state_reason"] == "REOPENED":
+                  # What was merged did not settle it: that says nothing about
+                  # the work that is left.
+                  linked_prs = [pr for pr in linked_prs if pr["state"] != "MERGED"]
+              stages = [(pr["state"], pr_stage(pr, counts)) for pr in linked_prs]
+              # The least advanced one: the issue has shipped when all of its
+              # merged PRs have. "Released" is final for a closed issue, so it
+              # must not come too early.
+              merged = min((stage for state, stage in stages if state == "MERGED" and stage is not None),
+                           key=RANK.get, default=None)
+
+              if issue["state"] == "CLOSED":
+                  # Without a classifiable linked PR it is a completed
+                  # deliverable with no versioned release (meta/decision work,
+                  # a .github-only change, wontfix, etc). A PR that is still
+                  # open says nothing about an issue that is closed.
+                  if issue["state_reason"] in ("NOT_PLANNED", "DUPLICATE"):
+                      return "Done"
+                  return merged or "Done"
+
+              # Work that is still open decides, also when an earlier linked PR
+              # was merged or released already.
+              still_open = [stage for state, stage in stages if state == "OPEN" and stage is not None]
+              if still_open:
+                  return max(still_open, key=RANK.get)
+              if merged:
+                  return merged
+              if issue["has_active_linked_branch"]:
+                  # A branch is linked to the issue (via `gh issue develop
+                  # --checkout` or the issue page's "Create a branch" button --
+                  # a plain `git checkout -b` never populates linkedBranches).
+                  return "In Progress"
+              if current not in (None, "Done") and any(state != "CLOSED" for state, _ in stages):
+                  # A PR that says nothing about the stage (e.g. merged to
+                  # `master` in .github) is no reason to call it not started.
+                  return current
+              return "Backlog"
+
+          def plan_move(entry, counts):
+              # Returns the move one issue card needs, or None. This is the
+              # single source of Status logic, shared by reconcile()'s full
+              # sweep and targeted_sync()'s single-issue fast path. It writes
+              # nothing: apply_moves() does, once the whole plan is known.
               current = entry["current_status"]
               issue = entry["issue"]
+              is_open = issue["state"] == "OPEN"
               counts["issues_scanned"] += 1
 
               # The board-digest.yml tracking issue is a perpetual
@@ -380,98 +437,70 @@ jobs:
               # ever touches its Status, even if it's ever closed/reopened.
               if is_delivery_digest_issue(issue):
                   counts["digest_issue_skipped"] += 1
-                  return
-              if current == "Released":
+                  return None
+              if current == "Released" and not is_open:
                   counts["released_skipped"] += 1
-                  return
-              if current == "Blocked":
+                  return None
+              if current == "Blocked" and is_open:
                   counts["blocked_skipped"] += 1
-                  return
-
-              linked_prs = issue.get("linked_prs") or []
-              counts["linked_prs_resolved"] += len(linked_prs)
-              stages = [pr_stage(pr, counts) for pr in linked_prs]
-              classified = [stage for stage in stages if stage is not None]
-              max_stage = max(classified, key=lambda stage: RANK[stage]) if classified else None
-
-              if max_stage is not None:
-                  # A classifiable linked PR always wins, regardless of the
-                  # issue's own open/closed state - the deliverable's real
-                  # pipeline position is what matters (e.g. a Released
-                  # linked PR means Released even if the issue itself was
-                  # never formally closed).
-                  target = max_stage
-              elif issue["state"] == "CLOSED":
-                  # Closed, no classifiable linked PR: a completed
-                  # deliverable with no versioned release (meta/decision
-                  # work, a .github-only change, wontfix, etc). Only if
-                  # the board actually has the "Done" option yet - it may
-                  # not, until scripts/bootstrap-org-project.sh is next run
-                  # against the live board - skip (not fail) if absent,
-                  # same fail-open pattern as Area/Type above.
-                  if not HAS_DONE:
-                      counts["done_skipped_no_option"] += 1
-                      return
-                  target = "Done"
-              elif issue.get("has_active_linked_branch") and "In Progress" in options:
-                  # A branch is linked to the issue (via `gh issue develop
-                  # --checkout` or the issue page's "Create a branch" button
-                  # -- a plain `git checkout -b` never populates
-                  # linkedBranches) but no classifiable PR yet: actively
-                  # being worked. Falls into the same generic
-                  # rank-compare-and-set tail below unchanged, so the
-                  # never-downgrade rule applies automatically -- In
-                  # Progress (rank 1) only ever gets written when current is
-                  # None (-1) or Backlog (0).
-                  target = "In Progress"
-              else:
-                  # Open issue, no classifiable linked PR, no active linked
-                  # branch: default a status-less item (e.g. a freshly
-                  # auto-added issue) to Backlog. Never overrides an
-                  # existing status.
-                  if current is None and "Backlog" in options:
-                      if not DRY_RUN:
-                          set_status(item_id, options["Backlog"])
-                      counts["backlog_defaulted"] += 1
-                  else:
-                      counts["open_no_pr_unchanged"] += 1
-                  return
-
-              if current is None:
-                  cur_rank = -1
-              elif current in RANK:
-                  cur_rank = RANK[current]
-              else:
+                  return None
+              if current not in (None, "Blocked") and current not in RANK:
                   counts["manual_unknown_skipped"] += 1
-                  return
+                  return None
 
-              tgt_rank = RANK[target]
-              if tgt_rank == cur_rank:
+              target = target_status(issue, current, counts)
+              if target == current:
                   counts["already_correct"] += 1
-                  return
-              if tgt_rank < cur_rank:
+                  return None
+              if target not in options:
+                  # E.g. "Done" before scripts/bootstrap-org-project.sh has run
+                  # against the board: skip, do not fail.
+                  counts["option_missing_skipped"] += 1
+                  return None
+              backward = RANK[target] < RANK.get(current, -1)
+              if backward and not (is_open and target in BACKWARD_TARGETS):
                   counts["regressions_suppressed"] += 1
-                  return
+                  return None
+              return {
+                  "item_id": entry["item_id"],
+                  "card": f"{issue['repository']['name']}#{issue['number']}",
+                  "from": current or "no status",
+                  "to": target,
+                  "backward": backward,
+              }
 
-              counts["would_update"] += 1
-              counts[STATUS_BUCKET[target]] += 1
-              if not DRY_RUN:
-                  set_status(item_id, options[target])
-                  counts["updated"] += 1
+          def apply_moves(moves, counts):
+              # The list names repo and number only, never a title: this repo's
+              # run summaries are public.
+              backward = sum(move["backward"] for move in moves)
+              write_summary([
+                  f"### Card moves: {len(moves)}, of which backward: {backward}",
+                  *(f"- {move['card']}: {move['from']} -> {move['to']}"
+                    + (" (backward)" if move["backward"] else "") for move in moves),
+                  "",
+              ])
+              if backward > MAX_BACKWARD_MOVES:
+                  message = (f"{backward} cards would move backward, the limit is {MAX_BACKWARD_MOVES}. "
+                             "Nothing was moved.")
+                  write_summary([f"**{message}**"])
+                  fail(message)
+              if DRY_RUN:
+                  return
+              for move in moves:
+                  text = f"{move['card']}: {move['from']} -> {move['to']}"
+                  if write_card(move["item_id"], status["id"], options[move["to"]], text):
+                      counts["updated"] += 1
 
           def new_counts():
               # Shared counts-dict shape for both reconcile()'s full sweep
               # and targeted_sync()'s single-issue fast path, so
-              # classify_and_set() and either caller's write_summary() can
+              # plan_move() and either caller's write_summary() can
               # always rely on every key existing.
               return {
                   "issues_scanned": 0, "non_issue_items": 0,
                   "digest_issue_skipped": 0, "linked_prs_resolved": 0,
-                  "would_update": 0, "updated": 0, "already_correct": 0,
-                  "in_progress_detected": 0, "in_review": 0, "on_dev": 0,
-                  "promote_pending": 0, "released": 0, "done": 0,
-                  "backlog_defaulted": 0, "open_no_pr_unchanged": 0,
-                  "done_skipped_no_option": 0, "released_skipped": 0,
+                  "updated": 0, "already_correct": 0,
+                  "option_missing_skipped": 0, "released_skipped": 0,
                   "blocked_skipped": 0, "manual_unknown_skipped": 0,
                   "regressions_suppressed": 0, "errors": 0,
                   "ref_resolution_errors": 0,
@@ -495,7 +524,9 @@ jobs:
                               }
                               ... on Issue {
                                 url
+                                number
                                 state
+                                stateReason
                                 title
                                 repository { name owner { login } }
                                 labels(first:20){ nodes { name } }
@@ -503,7 +534,7 @@ jobs:
                                   nodes {
                                     number
                                     state
-                                    merged
+                                    isDraft
                                     baseRefName
                                     headRefName
                                     mergeCommit { oid }
@@ -540,7 +571,9 @@ jobs:
                       linked_branches = (content.get("linkedBranches") or {}).get("nodes") or []
                       issue = {
                           "url": content["url"],
+                          "number": content["number"],
                           "state": content["state"],
+                          "state_reason": content.get("stateReason"),
                           "title": content.get("title"),
                           "repository": content["repository"],
                           "linked_prs": linked_prs,
@@ -558,6 +591,7 @@ jobs:
                           labels = [label["name"] for label in (content.get("labels") or {}).get("nodes", [])]
                           all_items.append({
                               "item_id": item["id"],
+                              "card": f"{content['repository']['name']}#{content['number']}",
                               "labels": labels,
                               "repository": content.get("repository"),
                               "current_area_type": current_area_type,
@@ -569,8 +603,8 @@ jobs:
               counts = new_counts()
               counts["non_issue_items"] = non_issue_items
 
-              for entry in issue_items:
-                  classify_and_set(entry, counts)
+              moves = [move for entry in issue_items if (move := plan_move(entry, counts))]
+              apply_moves(moves, counts)
 
               # Area/Type auto-fill pass: independent of Status above, and a no-op
               # entirely when the board has no Area/Type field. Never overrides a
@@ -598,9 +632,11 @@ jobs:
                       if target_name is None:
                           counts["area_type_no_match"] += 1
                           continue
-                      if not DRY_RUN:
-                          set_single_select(entry["item_id"], area_type_field["id"], area_type_options[target_name])
-                      counts["area_type_set"] += 1
+                      if DRY_RUN or write_card(
+                          entry["item_id"], area_type_field["id"], area_type_options[target_name],
+                          f"{entry['card']}: Area/Type {target_name}",
+                      ):
+                          counts["area_type_set"] += 1
 
               # No cross-check pass in the issue-centric model: the old pass
               # independently REST-swept open PRs and compared their expected
@@ -618,27 +654,17 @@ jobs:
                   f"- Non-issue items on board (legacy PR cards, untouched): {counts['non_issue_items']}",
                   f"- Delivery-digest tracking issue skipped: {counts['digest_issue_skipped']}",
                   f"- Linked PRs resolved (across all scanned issues): {counts['linked_prs_resolved']}",
-                  f"- Would update: {counts['would_update']}",
+                  f"- Would update: {len(moves)}",
                   f"- Actual updated: {counts['updated']}",
                   f"- Already correct: {counts['already_correct']}",
-                  (
-                      f"- Target buckets: In Progress {counts['in_progress_detected']}, "
-                      f"In Review {counts['in_review']}, "
-                      f"On Dev {counts['on_dev']}, "
-                      f"Promote Pending {counts['promote_pending']}, "
-                      f"Released {counts['released']}, Done {counts['done']}"
+                  "- Target buckets: " + ", ".join(
+                      f"{name} {sum(move['to'] == name for move in moves)}" for name in RANK
                   ),
-                  f"- Defaulted to Backlog (item-added, no classifiable linked PR yet): {counts['backlog_defaulted']}",
-                  f"- Open, no classifiable linked PR (untouched): {counts['open_no_pr_unchanged']}",
-                  (
-                      f"- Closed, no classifiable linked PR, but Done option absent on board (skipped): "
-                      f"{counts['done_skipped_no_option']}"
-                      + ("" if HAS_DONE else " (Done field not yet on board - run bootstrap-org-project.sh)")
-                  ),
-                  f"- Already Released (untouched): {counts['released_skipped']}",
-                  f"- Blocked (untouched): {counts['blocked_skipped']}",
+                  f"- Status option absent on board (skipped): {counts['option_missing_skipped']}",
+                  f"- Closed and Released (untouched): {counts['released_skipped']}",
+                  f"- Open and Blocked (untouched): {counts['blocked_skipped']}",
                   f"- Unknown custom status (untouched): {counts['manual_unknown_skipped']}",
-                  f"- Regressions suppressed (never downgraded, incl. Released/Done never overwritten): "
+                  f"- Regressions suppressed (kept at the further stage): "
                   f"{counts['regressions_suppressed']}",
                   f"- Release-ref/compare errors (fail-open to On Dev): {counts['errors']}",
                   f"- Ref-resolution failures (tag-list/compare lookup errors, cached fail-open to null): "
@@ -650,6 +676,7 @@ jobs:
                       + ("" if HAS_AREA_TYPE else " (field absent on board - skipped)")
                   ),
               ])
+              end_red_on_failed_writes()
 
           def targeted_sync(payload):
               # repository_dispatch fast path. A `full_sweep` payload (e.g. a
@@ -658,7 +685,7 @@ jobs:
               # dispatch-project-sync/action.yml and
               # promote-dev-to-main.yml's dispatch_project_sync_full_sweep().
               # Otherwise fetch and classify the one named issue. Status
-              # only, no Area/Type -- that stays an hourly-only enhancement,
+              # only, no Area/Type -- that stays an enhancement of the full sweep,
               # keeping this path small.
               if payload.get("full_sweep"):
                   reconcile()
@@ -699,14 +726,16 @@ jobs:
                   repository(owner:$owner, name:$repo){
                     issue(number:$number){
                       url
+                      number
                       state
+                      stateReason
                       title
                       repository { name owner { login } }
                       closedByPullRequestsReferences(first:20, includeClosedPrs:true){
                         nodes {
                           number
                           state
-                          merged
+                          isDraft
                           baseRefName
                           headRefName
                           mergeCommit { oid }
@@ -717,6 +746,7 @@ jobs:
                       projectItems(first:10){
                         nodes {
                           id
+                          isArchived
                           project { number }
                           fieldValues(first:100) { nodes { ... on ProjectV2ItemFieldSingleSelectValue {
                             field { ... on ProjectV2FieldCommon { id } }
@@ -733,7 +763,7 @@ jobs:
                   write_summary([
                       "### Org Project Sync (targeted)",
                       f"- GraphQL lookup failed for {repo}#{issue_number}: {exc} -- skipped "
-                      f"(best-effort fast path; the hourly cron sweep remains the safety net).",
+                      f"(best-effort fast path; the scheduled sweep remains the safety net).",
                   ])
                   return
 
@@ -754,7 +784,15 @@ jobs:
                   write_summary([
                       "### Org Project Sync (targeted)",
                       f"- Issue {repo}#{issue_number} is not (yet) on Project {OWNER}#{NUMBER} -- skipped "
-                      f"(intake may not have run yet; the hourly sweep will pick it up once it has).",
+                      f"(intake may not have run yet; the scheduled sweep will pick it up once it has).",
+                  ])
+                  return
+              if project_item["isArchived"]:
+                  # The full sweep never sees these: a project's `items` leaves
+                  # them out, an issue's `projectItems` does not.
+                  write_summary([
+                      "### Org Project Sync (targeted)",
+                      f"- The card of {repo}#{issue_number} is archived -- skipped.",
                   ])
                   return
 
@@ -766,26 +804,31 @@ jobs:
               linked_branches = (issue_node.get("linkedBranches") or {}).get("nodes") or []
               issue = {
                   "url": issue_node["url"],
+                  "number": issue_node["number"],
                   "state": issue_node["state"],
+                  "state_reason": issue_node.get("stateReason"),
                   "title": issue_node.get("title"),
                   "repository": issue_node["repository"],
                   "linked_prs": linked_prs,
                   "has_active_linked_branch": any(node.get("ref") for node in linked_branches),
               }
 
-              classify_and_set(
+              move = plan_move(
                   {"item_id": project_item["id"], "current_status": current, "issue": issue},
                   counts,
               )
+              moves = [move] if move else []
+              apply_moves(moves, counts)
 
               write_summary([
                   "### Org Project Sync (targeted)",
                   f"- Issue: {issue['url']}",
-                  f"- Would update: {counts['would_update']}",
+                  f"- Would update: {len(moves)}",
                   f"- Actual updated: {counts['updated']}",
                   f"- Already correct: {counts['already_correct']}",
                   f"- Regression suppressed: {counts['regressions_suppressed']}",
               ])
+              end_red_on_failed_writes()
 
           DISPATCH_PAYLOAD_RAW = os.environ.get("DISPATCH_PAYLOAD", "")
 

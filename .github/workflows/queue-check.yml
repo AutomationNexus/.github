@@ -1,0 +1,139 @@
+# Turns red when the org's own runners stop taking jobs. Private repos run
+# everything on them (exception public-repo-ci-github-hosted in
+# governance/registry.yml), so a job that finds no runner waits up to 24 hours
+# and then ends as "cancelled", without any message.
+#
+# This check itself runs on a GitHub-hosted runner, so it works when the own
+# runners do not. Read-only. Not a reusable workflow - like ci-health.yml it is a
+# standalone scheduled workflow that lives only in this repo.
+name: Queue Check
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 */4 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: queue-check
+  cancel-in-progress: false
+
+env:
+  OWNER: AutomationNexus
+  # Every active private repo of governance/registry.yml; tests/test_repo_lists.py compares them.
+  REPOS: "Uploadarr,Memberarr,HomeAssistant,MikroTik_Systems,Proxmox_Systems,Topology"
+
+jobs:
+  queue:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Mint CI-Bot App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.CI_BOT_APP_ID }}
+          private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ env.REPOS }}
+          permission-actions: read
+
+      - name: Look for jobs without a runner
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import subprocess
+
+          OWNER = os.environ["OWNER"]
+          REPOS = os.environ["REPOS"].split(",")
+          MAX_WAIT_MINUTES = 60
+          # A newer push also cancels a run, often before its jobs had a runner.
+          # That happens within a few minutes and is not a fault.
+          CANCELLED_AFTER_MINUTES = 10
+          CANCELLED_WITHIN = datetime.timedelta(hours=24)
+
+          now = datetime.datetime.now(datetime.timezone.utc)
+
+          def api(path):
+              result = subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True)
+              return json.loads(result.stdout)
+
+          def when(value):
+              return datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+          def minutes(start, end):
+              return int((end - when(start)).total_seconds() // 60)
+
+          def runs(repo, query):
+              found = []
+              page = 1
+              while True:
+                  batch = api(f"repos/{OWNER}/{repo}/actions/runs?{query}&per_page=100&page={page}")["workflow_runs"]
+                  found += batch
+                  if len(batch) < 100:
+                      return found
+                  page += 1
+
+          def jobs(repo, run):
+              return api(f"repos/{OWNER}/{repo}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+
+          def waiting(repo):
+              # A run counts as in progress as soon as one of its jobs has started,
+              # so both states can hold a job that waits. "pending" and "waiting"
+              # runs wait for another run or for an approval, not for a runner.
+              for run in runs(repo, "status=queued") + runs(repo, "status=in_progress"):
+                  listed = jobs(repo, run)
+                  since = [job["created_at"] for job in listed if job["status"] == "queued"]
+                  if not listed and run["status"] == "queued":
+                      since = [run["run_started_at"]]
+                  longest = max((minutes(start, now) for start in since), default=0)
+                  if longest > MAX_WAIT_MINUTES:
+                      yield run, f"waits for a runner since {longest} minutes"
+
+          def given_up(repo):
+              # A job waits up to a day before GitHub cancels it, so the run can be
+              # a day older than the cancellation.
+              created = (now - datetime.timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+              for run in runs(repo, f"status=cancelled&created=%3E%3D{created}"):
+                  if now - when(run["updated_at"]) > CANCELLED_WITHIN:
+                      continue
+                  longest = max(
+                      (minutes(job["created_at"], when(job["completed_at"])) for job in jobs(repo, run)
+                       if job["conclusion"] == "cancelled" and not job.get("runner_name")),
+                      default=0,
+                  )
+                  if longest >= CANCELLED_AFTER_MINUTES:
+                      yield run, f"was cancelled after {longest} minutes without a runner"
+
+          problems = []
+          lines = ["# Queue check", ""]
+          for repo in REPOS:
+              try:
+                  found = [*waiting(repo), *given_up(repo)]
+              except subprocess.CalledProcessError as exc:
+                  problems.append(f"{repo}: could not read the runs (gh ended with {exc.returncode})")
+                  lines.append(f"- {repo}: not readable")
+                  continue
+              # This repo's logs are public: repo, run and workflow file, no titles or branches.
+              problems += [
+                  f"{repo}: run {run['id']} ({os.path.basename(run['path'])}) {text}. "
+                  f"https://github.com/{OWNER}/{repo}/actions/runs/{run['id']}"
+                  for run, text in found
+              ]
+              lines.append(f"- {repo}: {len(found) or 'no'} run(s) without a runner")
+          if problems:
+              lines += ["", "## Look at the runners", "", *(f"- {problem}" for problem in problems)]
+
+          print("\n".join(lines))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+              handle.write("\n".join(lines) + "\n")
+          for problem in problems:
+              print(f"::error title=Jobs without a runner::{problem}")
+          raise SystemExit(1 if problems else 0)
+          PY
