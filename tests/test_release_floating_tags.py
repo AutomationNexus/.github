@@ -59,7 +59,7 @@ def step(job: str, *, step_id: str | None = None, name: str | None = None) -> di
     raise AssertionError(f"no step {step_id or name!r} in job {job}")
 
 
-def meta_tags(tag: str, *, latest: bool, major: bool) -> str:
+def meta_tags(tag: str, *, latest: bool, major: bool, extra: str = "") -> str:
     """metadata-action's `tags` output, in its order: main version (the major when that
     line is enabled, it has the higher priority), then the rest, then `latest`."""
     refs = [f"{IMAGE}:{tag}"]
@@ -67,6 +67,8 @@ def meta_tags(tag: str, *, latest: bool, major: bool) -> str:
         refs.insert(0, f"{IMAGE}:{tag[1:].split('.')[0]}")
     if latest:
         refs.append(f"{IMAGE}:latest")
+        if extra:
+            refs.append(f"{IMAGE}:{extra}")
     return "\n".join(refs)
 
 
@@ -220,13 +222,14 @@ class ResolveFloatingTags(Harness, unittest.TestCase):
 class CheckImageTags(Harness, unittest.TestCase):
     """Build & Push refuses to push tags that disagree with the floating decision."""
 
-    def check(self, tag: str, latest: str, major: str, produced: str) -> int:
+    def check(self, tag: str, latest: str, major: str, produced: str, extra: str = "") -> int:
         rc, _, _ = self.run_script(
             step("build-and-push", name="Check the image tags")["run"],
             self.tmp,
             TAG=tag,
             FLOAT_LATEST=latest,
             FLOAT_MAJOR=major,
+            EXTRA_FLOATING_TAG=extra,
             META_TAGS=produced,
         )
         return rc
@@ -246,6 +249,22 @@ class CheckImageTags(Harness, unittest.TestCase):
     def test_rejects_missing_tags(self) -> None:
         self.assertNotEqual(self.check("v1.4.0", "true", "true", meta_tags("v1.4.0", latest=False, major=True)), 0)
         self.assertNotEqual(self.check("v1.4.0", "true", "true", f"{IMAGE}:latest\n{IMAGE}:1"), 0)
+
+    def test_extra_floating_tag_goes_with_latest(self) -> None:
+        moved = meta_tags("v2.3.4", latest=True, major=True, extra="stable")
+        kept = meta_tags("v2.3.4", latest=False, major=True)
+        self.assertEqual(self.check("v2.3.4", "true", "true", moved, extra="stable"), 0)
+        self.assertEqual(self.check("v2.3.4", "false", "true", kept, extra="stable"), 0)
+        # missing though latest moves; there though latest stays; there though not asked for
+        self.assertNotEqual(
+            self.check("v2.3.4", "true", "true", meta_tags("v2.3.4", latest=True, major=True), extra="stable"), 0
+        )
+        self.assertNotEqual(self.check("v2.3.4", "false", "true", f"{kept}\n{IMAGE}:stable", extra="stable"), 0)
+        self.assertNotEqual(self.check("v2.3.4", "true", "true", moved), 0)
+
+    def test_release_tag_cannot_be_the_extra_tag(self) -> None:
+        self.assertNotEqual(self.check("stable", "false", "false", f"{IMAGE}:stable", extra="stable"), 0)
+        self.assertEqual(self.check("stable", "false", "false", f"{IMAGE}:stable"), 0)
 
     def test_sanitized_release_tag(self) -> None:
         # metadata-action turns a '+' (not allowed in a Docker tag) into '-'.
@@ -290,6 +309,10 @@ class MetadataWiring(unittest.TestCase):
                     "enable=${{ steps.floating.outputs.float_major == 'true' }}"
                 ),
                 "type=raw,value=latest,enable=${{ steps.floating.outputs.float_latest == 'true' }}",
+                (
+                    "type=raw,value=${{ inputs.extra-floating-tag }},enable=${{ inputs.extra-floating-tag != '' "
+                    "&& steps.floating.outputs.float_latest == 'true' }}"
+                ),
             ],
         )
 
@@ -303,6 +326,7 @@ class MetadataWiring(unittest.TestCase):
         check = step("build-and-push", name="Check the image tags")["env"]
         self.assertEqual(check["FLOAT_LATEST"], "${{ steps.floating.outputs.float_latest }}")
         self.assertEqual(check["FLOAT_MAJOR"], "${{ steps.floating.outputs.float_major }}")
+        self.assertEqual(check["EXTRA_FLOATING_TAG"], "${{ inputs.extra-floating-tag }}")
         build = step("build-and-push", step_id="build")["with"]
         self.assertEqual(build["tags"], "${{ steps.meta.outputs.tags }}")
 
@@ -316,6 +340,64 @@ class MetadataWiring(unittest.TestCase):
             gh_release["with"].get("make_latest"),
             "${{ needs.build-and-push.outputs.float_latest == 'true' && 'true' || 'false' }}",
         )
+
+
+@unittest.skipUnless(BASH, "bash is required")
+class BuildInputs(Harness, unittest.TestCase):
+    """build-network, extra-floating-tag and build-timeout-minutes."""
+
+    def accepts(self, network: str = "", extra: str = "") -> bool:
+        script = step("prepare", name="Check the build inputs")["run"]
+        self.assertNotIn("${{", script)
+        rc, _, log = self.run_script(script, self.tmp, BUILD_NETWORK=network, EXTRA_FLOATING_TAG=extra)
+        self.assertEqual("::error" in log, rc != 0, log)
+        return rc == 0
+
+    def test_defaults_change_nothing(self) -> None:
+        workflow = load()
+        inputs = workflow[True]["workflow_call"]["inputs"]
+        defaults = {n: inputs[n]["default"] for n in ("build-network", "extra-floating-tag", "build-timeout-minutes")}
+        self.assertEqual(defaults, {"build-network": "", "extra-floating-tag": "", "build-timeout-minutes": 45})
+        self.assertEqual(
+            workflow["jobs"]["build-and-push"]["timeout-minutes"], "${{ inputs.build-timeout-minutes }}"
+        )
+        self.assertTrue(self.accepts())
+
+    def test_accepted_values(self) -> None:
+        self.assertTrue(self.accepts(network="host"))
+        for extra in ("stable", "_x", "v-next", "Stable-2.x", "a" * 128):
+            with self.subTest(extra=extra):
+                self.assertTrue(self.accepts(extra=extra))
+
+    def test_refused_values(self) -> None:
+        for network in ("none", "HOST", "host ", "container:x", "$(touch PWNED)"):
+            with self.subTest(network=network):
+                self.assertFalse(self.accepts(network=network))
+        for extra in ("latest", "buildcache", "2", "2.1", "v2", "v1.2.3", "x,enable=true", "{{major}}", "a b",
+                      "a\nb", "-x", "a" * 129, "$(touch PWNED)"):
+            with self.subTest(extra=extra):
+                self.assertFalse(self.accepts(extra=extra))
+
+    def test_checked_before_the_release_tag_exists(self) -> None:
+        names = [s.get("name") for s in load()["jobs"]["prepare"]["steps"]]
+        self.assertLess(names.index("Check the build inputs"), names.index("Resolve tag"))
+        self.assertEqual(
+            step("prepare", name="Check the build inputs")["env"],
+            {"BUILD_NETWORK": "${{ inputs.build-network }}", "EXTRA_FLOATING_TAG": "${{ inputs.extra-floating-tag }}"},
+        )
+
+    def test_host_network_reaches_the_builder_and_the_build(self) -> None:
+        buildx = next(
+            s
+            for s in load()["jobs"]["build-and-push"]["steps"]
+            if str(s.get("uses", "")).startswith("docker/setup-buildx-action@")
+        )
+        self.assertEqual(
+            buildx["with"], {"driver-opts": "${{ inputs.build-network == 'host' && 'network=host' || '' }}"}
+        )
+        build = step("build-and-push", step_id="build")["with"]
+        self.assertEqual(build["network"], "${{ inputs.build-network }}")
+        self.assertEqual(build["allow"], "${{ inputs.build-network == 'host' && 'network.host' || '' }}")
 
 
 @unittest.skipUnless(BASH, "bash is required")
@@ -352,6 +434,11 @@ class ReleaseBody(Harness, unittest.TestCase):
                     self.assertEqual(self.listed(body), expected)
                     self.assertIn(f"docker pull {IMAGE}:v0.2.7\n", body)
                     self.assertEqual("`latest` follows only the newest" in body, not latest)
+
+    def test_lists_the_extra_floating_tag(self) -> None:
+        body = self.body("v0.2.7", meta_tags("v0.2.7", latest=True, major=True, extra="stable"))
+        self.assertEqual(self.listed(body), ["0", "v0.2.7", "latest", "stable"])
+        self.assertIn(f"docker pull {IMAGE}:v0.2.7\n", body)
 
     def test_pulls_the_pushed_reference(self) -> None:
         body = self.body("v1.2.3+build", f"{IMAGE}:v1.2.3-build")
