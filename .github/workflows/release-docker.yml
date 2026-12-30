@@ -94,6 +94,29 @@ on:
         required: false
         default: "github"
         type: string
+      build-network:
+        description: >-
+          Network of the image build: empty (default; Docker's bridge network, as always) or
+          "host", for a build whose RUN steps download packages on a runner where the bridge
+          network has no way out. With "host" the RUN steps share the runner's own network,
+          so they can also reach what listens on its localhost.
+        required: false
+        default: ""
+        type: string
+      extra-floating-tag:
+        description: >-
+          One more floating image tag, for example "stable". It moves only when `latest`
+          moves. Empty (default) = none. Not allowed: latest, buildcache and anything that
+          starts with a digit or looks like a version (v1...). Do not use the tag of your own
+          build-cache-ref either.
+        required: false
+        default: ""
+        type: string
+      build-timeout-minutes:
+        description: "Time limit (minutes) of the Build & Push job"
+        required: false
+        default: 45
+        type: number
     outputs:
       tag_name:
         description: "Resolved release tag"
@@ -118,6 +141,32 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: Check the build inputs
+        # Before Resolve tag: a wrong value must stop the run before a release tag exists.
+        # extra-floating-tag also ends up in a comma-separated metadata-action line, where
+        # a value such as `x,enable=true` would move the tag on every rebuild.
+        env:
+          BUILD_NETWORK: ${{ inputs.build-network }}
+          EXTRA_FLOATING_TAG: ${{ inputs.extra-floating-tag }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          case "$BUILD_NETWORK" in
+            ''|host) ;;
+            *)
+              echo "::error title=Invalid build-network::build-network must be empty or host."
+              exit 1 ;;
+          esac
+          if [ -n "$EXTRA_FLOATING_TAG" ]; then
+            if [[ ! $EXTRA_FLOATING_TAG =~ ^[A-Za-z_][A-Za-z0-9._-]{0,127}$ ]]; then
+              echo "::error title=Invalid extra-floating-tag::extra-floating-tag must start with a letter or _, and may contain only A-Z a-z 0-9 . _ - characters (at most 128)."
+              exit 1
+            fi
+            if [[ $EXTRA_FLOATING_TAG =~ ^(latest|buildcache|v[0-9].*)$ ]]; then
+              echo "::error title=Invalid extra-floating-tag::extra-floating-tag must not be latest, buildcache or a version tag."
+              exit 1
+            fi
+          fi
       - name: Resolve tag
         id: resolve
         # Untrusted values (the dispatch input, the pushed tag name) reach the script only
@@ -229,7 +278,7 @@ jobs:
       needs.prepare.result == 'success' &&
       (inputs.has-frontend == false || needs.frontend.result == 'success')
     needs: [prepare, frontend]
-    timeout-minutes: 45
+    timeout-minutes: ${{ inputs.build-timeout-minutes }}
     steps:
       - name: Require a resolved release tag
         env:
@@ -314,6 +363,10 @@ jobs:
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # The builder container itself must be on the host network too. An empty value
+          # passes no option.
+          driver-opts: ${{ inputs.build-network == 'host' && 'network=host' || '' }}
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -335,6 +388,7 @@ jobs:
             type=raw,value=${{ needs.prepare.outputs.tag_name }}
             type=semver,pattern={{major}},value=${{ needs.prepare.outputs.tag_name }},enable=${{ steps.floating.outputs.float_major == 'true' }}
             type=raw,value=latest,enable=${{ steps.floating.outputs.float_latest == 'true' }}
+            type=raw,value=${{ inputs.extra-floating-tag }},enable=${{ inputs.extra-floating-tag != '' && steps.floating.outputs.float_latest == 'true' }}
 
       - name: Check the image tags
         # Refuse to push when the computed tags disagree with Resolve floating tags (for
@@ -343,15 +397,22 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag_name }}
           FLOAT_LATEST: ${{ steps.floating.outputs.float_latest }}
           FLOAT_MAJOR: ${{ steps.floating.outputs.float_major }}
+          EXTRA_FLOATING_TAG: ${{ inputs.extra-floating-tag }}
           META_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           set -euo pipefail
           shopt -s extglob
           # metadata-action replaces each run of characters a Docker tag cannot hold with '-'.
           expected=("${TAG//+([^A-Za-z0-9._-])/-}")
+          # A release tag with the name of the extra tag would move it without `latest`.
+          if [ -n "$EXTRA_FLOATING_TAG" ] && [ "${expected[0]}" = "$EXTRA_FLOATING_TAG" ]; then
+            echo "::error title=Release tag is the extra tag::The release tag and extra-floating-tag are both ${EXTRA_FLOATING_TAG}; refusing to push."
+            exit 1
+          fi
           major=${TAG#v}; major=${major%%.*}
           if [ "$FLOAT_MAJOR" = true ]; then expected+=("$major"); fi
           if [ "$FLOAT_LATEST" = true ]; then expected+=(latest); fi
+          if [ "$FLOAT_LATEST" = true ] && [ -n "$EXTRA_FLOATING_TAG" ]; then expected+=("$EXTRA_FLOATING_TAG"); fi
           declare -A want=() got=()
           for t in "${expected[@]}"; do want["$t"]=1; done
           while IFS= read -r ref; do
@@ -411,6 +472,8 @@ jobs:
           context: .
           push: true
           platforms: ${{ inputs.platforms }}
+          network: ${{ inputs.build-network }}
+          allow: ${{ inputs.build-network == 'host' && 'network.host' || '' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
@@ -626,7 +689,8 @@ jobs:
           ref: ${{ needs.prepare.outputs.tag_name }}
       - name: Write the release body
         # Lists the image tags Build & Push actually pushed (#116): the release tag, plus
-        # `latest` and the bare major (e.g. `2`, never `v2`) only when they were moved.
+        # `latest`, extra-floating-tag and the bare major (e.g. `2`, never `v2`) only when
+        # they were moved.
         env:
           TAG: ${{ needs.prepare.outputs.tag_name }}
           IMAGE_TAGS: ${{ needs.build-and-push.outputs.tags }}
