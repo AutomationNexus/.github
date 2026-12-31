@@ -783,6 +783,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - name: Trial, this step must fail
+        run: exit 1
+
       - name: No credential files tracked
         run: |
           bad=$(git ls-files | grep -E '^\.env$|\.pem$|(^|/)id_rsa' || true)
